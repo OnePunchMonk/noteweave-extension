@@ -12,6 +12,8 @@
     const approveBtn   = document.getElementById('btn-approve');
     const cycleBtn     = document.getElementById('btn-cycle');
     const agentBadge   = document.getElementById('agent-badge');
+    const statusDot    = document.getElementById('status-dot');
+    const statusText   = document.getElementById('status-text');
 
     // Keys panel elements
     const btnKeys       = document.getElementById('btn-keys');
@@ -23,11 +25,135 @@
     const keyS2         = document.getElementById('key-s2');
     const modeRadios    = document.querySelectorAll('input[name="keys-mode"]');
 
-    let currentStreamMsg = null;   // the message div currently being streamed into
+    // History panel elements
+    const btnHistory    = document.getElementById('btn-history');
+    const historyPanel  = document.getElementById('history-panel');
+    const historyList   = document.getElementById('history-list');
+    const btnClearHist  = document.getElementById('btn-clear-history');
+
+    let currentStreamMsg  = null;   // the message div currently being streamed into
+    let currentSessionMsgs = [];    // messages in current live session (for saving)
+    let viewingHistory    = false;  // true when showing a past session
+
+    // ── History storage helpers ───────────────────────────────────────────────
+    const HISTORY_KEY = 'nw_session_history';
+    const MAX_HISTORY = 20;
+
+    function loadHistory() {
+        try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); } catch { return []; }
+    }
+
+    function saveHistory(sessions) {
+        try { localStorage.setItem(HISTORY_KEY, JSON.stringify(sessions)); } catch {}
+    }
+
+    function recordSession(preview) {
+        if (!currentSessionMsgs.length) { return; }
+        const sessions = loadHistory();
+        sessions.unshift({
+            id:       Date.now(),
+            date:     new Date().toISOString(),
+            preview:  preview || '(no preview)',
+            messages: currentSessionMsgs.slice(),
+        });
+        if (sessions.length > MAX_HISTORY) { sessions.length = MAX_HISTORY; }
+        saveHistory(sessions);
+        currentSessionMsgs = [];
+    }
+
+    // ── History panel ─────────────────────────────────────────────────────────
+    btnHistory.addEventListener('click', () => {
+        historyPanel.classList.toggle('hidden');
+        if (!historyPanel.classList.contains('hidden')) {
+            renderHistoryList();
+            keysPanel.classList.add('hidden');
+        }
+    });
+
+    btnClearHist.addEventListener('click', () => {
+        saveHistory([]);
+        renderHistoryList();
+    });
+
+    function renderHistoryList() {
+        const sessions = loadHistory();
+        historyList.innerHTML = '';
+        if (!sessions.length) {
+            historyList.innerHTML = '<div class="history-empty">No previous sessions yet.</div>';
+            return;
+        }
+        sessions.forEach(sess => {
+            const item = document.createElement('div');
+            item.className = 'history-item';
+            const dateStr = new Date(sess.date).toLocaleString(undefined, {
+                month: 'short', day: 'numeric',
+                hour: '2-digit', minute: '2-digit',
+            });
+            item.innerHTML = `
+                <div class="history-item-dot"></div>
+                <div class="history-item-body">
+                    <div class="history-item-date">${dateStr}</div>
+                    <div class="history-item-preview">${escapeHtml(sess.preview)}</div>
+                </div>`;
+            item.addEventListener('click', () => restoreSession(sess, item));
+            historyList.appendChild(item);
+        });
+    }
+
+    function restoreSession(sess, itemEl) {
+        // Mark active
+        historyList.querySelectorAll('.history-item').forEach(i => i.classList.remove('active'));
+        itemEl.classList.add('active');
+        historyPanel.classList.add('hidden');
+
+        viewingHistory = true;
+        messagesEl.innerHTML = '';
+
+        // Banner
+        const banner = document.createElement('div');
+        banner.className = 'history-banner';
+        const dateStr = new Date(sess.date).toLocaleString(undefined, {
+            month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+        });
+        banner.innerHTML = `📂 Session from ${dateStr} — read only
+            <button class="history-banner-new" id="btn-new-session">+ New session</button>`;
+        messagesEl.appendChild(banner);
+
+        // Replay stored messages
+        (sess.messages || []).forEach(m => {
+            if (m.type === 'user') {
+                _appendUserMsgEl(m.text);
+            } else if (m.type === 'agent') {
+                _appendAgentMsgEl(m.agent, m.text);
+            } else if (m.type === 'switch') {
+                _appendAgentSwitchEl(m.agent, m.desc);
+            } else if (m.type === 'system') {
+                _appendSystemMsgEl(m.text);
+            }
+        });
+
+        document.getElementById('btn-new-session')?.addEventListener('click', startNewSession);
+        scrollBottom();
+        sendBtn.disabled = true;
+        inputEl.placeholder = 'Viewing history — click "+ New session" to start fresh.';
+    }
+
+    function startNewSession() {
+        viewingHistory = false;
+        messagesEl.innerHTML = '';
+        currentSessionMsgs = [];
+        sendBtn.disabled = false;
+        inputEl.placeholder = 'Describe your research goal…';
+        setStatus('ready', false);
+        setAgent('system');
+    }
 
     // ── Keys panel ────────────────────────────────────────────────────────────
     btnKeys.addEventListener('click', () => {
         keysPanel.classList.toggle('hidden');
+        if (!keysPanel.classList.contains('hidden')) {
+            historyPanel.classList.add('hidden');
+        }
     });
 
     modeRadios.forEach(radio => {
@@ -53,12 +179,14 @@
 
     // ── Send button / Enter key ───────────────────────────────────────────────
     function sendMessage() {
+        if (viewingHistory) { return; }
         const text = inputEl.value.trim();
         if (!text) { return; }
         appendUserMessage(text);
         vscode.postMessage({ type: 'userMessage', text });
         inputEl.value = '';
         sendBtn.disabled = true;
+        setStatus('active', true);
     }
 
     sendBtn.addEventListener('click', sendMessage);
@@ -88,11 +216,9 @@
 
         switch (msg.type) {
             case 'keys_loaded':
-                // Restore saved key settings into the panel (values masked as •••)
                 if (!msg.use_platform_keys) {
                     document.querySelector('input[name="keys-mode"][value="own"]').checked = true;
                     byokFields.classList.remove('hidden');
-                    // Show placeholder dots so user knows a key is stored; don't expose the value
                     if (msg.anthropic_api_key) { keyAnthropic.placeholder = '••••••••  (saved)'; }
                     if (msg.openai_api_key)    { keyOpenAI.placeholder    = '••••••••  (saved)'; }
                     if (msg.s2_api_key)        { keyS2.placeholder        = '••••••••  (saved)'; }
@@ -110,6 +236,7 @@
                 finalizeStream();
                 setAgent(msg.agent);
                 appendAgentSwitch(msg.agent, msg.description);
+                setStatus(msg.agent, true);
                 break;
 
             case 'stream':
@@ -138,22 +265,36 @@
                 finalizeStream();
                 sendBtn.disabled = false;
                 inputEl.focus();
-                appendSystemMessage('Your turn — please reply above.');
+                setStatus('ready', false);
                 break;
 
             case 'done':
                 finalizeStream();
                 sendBtn.disabled = false;
                 appendSystemMessage(`✓ ${msg.message}`);
+                setStatus('done', false);
+                setAgent('system');
+                // Save session to history
+                const firstUser = currentSessionMsgs.find(m => m.type === 'user');
+                recordSession(firstUser ? firstUser.text.slice(0, 80) : 'Session');
                 break;
 
             case 'error':
                 finalizeStream();
                 sendBtn.disabled = false;
                 appendErrorMessage(msg.message);
+                setStatus('ready', false);
+                setAgent('system');
+                recordSession('Error session');
                 break;
         }
     });
+
+    // ── Status indicator ──────────────────────────────────────────────────────
+    function setStatus(label, active) {
+        statusText.textContent = label;
+        statusDot.className = 'status-dot' + (active ? ' active' : (label === 'done' ? ' done' : ''));
+    }
 
     // ── DOM helpers ───────────────────────────────────────────────────────────
 
@@ -164,19 +305,31 @@
 
     function appendUserMessage(text) {
         finalizeStream();
-        const div = document.createElement('div');
-        div.className = 'msg user';
-        div.innerHTML = `<div class="msg-role">you</div><div class="msg-body">${escapeHtml(text)}</div>`;
-        messagesEl.appendChild(div);
+        _appendUserMsgEl(text);
+        currentSessionMsgs.push({ type: 'user', text });
         scrollBottom();
     }
 
+    function _appendUserMsgEl(text) {
+        const div = document.createElement('div');
+        div.className = 'msg user';
+        div.innerHTML = `<div class="msg-body">${escapeHtml(text)}</div>`;
+        messagesEl.appendChild(div);
+    }
+
     function appendAgentSwitch(agent, description) {
+        _appendAgentSwitchEl(agent, description);
+        currentSessionMsgs.push({ type: 'switch', agent, desc: description });
+        scrollBottom();
+    }
+
+    function _appendAgentSwitchEl(agent, description) {
         const div = document.createElement('div');
         div.className = 'agent-switch';
-        div.textContent = `${agent}  —  ${description}`;
+        div.innerHTML = `<span class="agent-dot ${escapeHtml(agent)}"></span>
+            <span class="agent-switch-name">${escapeHtml(agent)}</span>
+            <span class="agent-switch-desc">— ${escapeHtml(description)}</span>`;
         messagesEl.appendChild(div);
-        scrollBottom();
     }
 
     function appendStream(agent, text) {
@@ -196,17 +349,26 @@
     function finalizeStream() {
         if (currentStreamMsg) {
             const body = currentStreamMsg.querySelector('.msg-body');
-            if (body) { body.classList.remove('streaming'); }
+            if (body) {
+                body.classList.remove('streaming');
+                const agent = currentStreamMsg.dataset.agent || 'agent';
+                currentSessionMsgs.push({ type: 'agent', agent, text: body.textContent });
+            }
             currentStreamMsg = null;
         }
     }
 
     function appendAgentMessage(agent, text) {
+        _appendAgentMsgEl(agent, text);
+        currentSessionMsgs.push({ type: 'agent', agent, text });
+        scrollBottom();
+    }
+
+    function _appendAgentMsgEl(agent, text) {
         const div = document.createElement('div');
         div.className = 'msg agent';
         div.innerHTML = `<div class="msg-role">${escapeHtml(agent)}</div><div class="msg-body">${escapeHtml(text)}</div>`;
         messagesEl.appendChild(div);
-        scrollBottom();
     }
 
     function appendDraftSection(title, content) {
@@ -219,22 +381,29 @@
                 <pre>${escapeHtml(content)}</pre>
             </div>`;
         messagesEl.appendChild(div);
+        currentSessionMsgs.push({ type: 'agent', agent: 'draft', text: `${title}\n${content}` });
         scrollBottom();
     }
 
     function appendSystemMessage(text) {
+        _appendSystemMsgEl(text);
+        currentSessionMsgs.push({ type: 'system', text });
+        scrollBottom();
+    }
+
+    function _appendSystemMsgEl(text) {
         const div = document.createElement('div');
-        div.className = 'msg agent';
+        div.className = 'msg system';
         div.innerHTML = `<div class="msg-role">system</div><div class="msg-body">${escapeHtml(text)}</div>`;
         messagesEl.appendChild(div);
-        scrollBottom();
     }
 
     function appendErrorMessage(text) {
         const div = document.createElement('div');
-        div.className = 'msg agent';
-        div.innerHTML = `<div class="msg-role" style="color:var(--vscode-errorForeground)">error</div><div class="msg-body" style="border-color:var(--vscode-inputValidation-errorBorder)">${escapeHtml(text)}</div>`;
+        div.className = 'msg error';
+        div.innerHTML = `<div class="msg-role">error</div><div class="msg-body">${escapeHtml(text)}</div>`;
         messagesEl.appendChild(div);
+        currentSessionMsgs.push({ type: 'system', text: `[error] ${text}` });
         scrollBottom();
     }
 
@@ -245,8 +414,8 @@
     // ── Dataset picker ────────────────────────────────────────────────────────
 
     function renderDatasetPicker(msg) {
-        const results  = msg.results  || [];
-        const suggested = msg.suggested || null;  // {source, id} from instructions
+        const results   = msg.results   || [];
+        const suggested = msg.suggested || null;
         const fromInstructions = !!msg.from_instructions;
 
         const wrap = document.createElement('div');
@@ -283,7 +452,7 @@
                 html += `<p>No datasets found via search. Enter one manually or skip.</p>`;
             }
             html += `<div class="ds-manual-row">
-                <input class="ds-manual-id"     placeholder="owner/dataset-name" />
+                <input class="ds-manual-id" placeholder="owner/dataset-name" />
                 <select class="ds-manual-source">
                     <option value="huggingface">HuggingFace</option>
                     <option value="kaggle">Kaggle</option>
@@ -296,9 +465,7 @@
         html += `</div>`;
         wrap.innerHTML = html;
 
-        // ── Wire up interactions ──────────────────────────────────────────────
-
-        // Use suggested (from instructions)
+        // Wire up interactions
         const useSuggestedBtn = wrap.querySelector('.ds-use-suggested');
         if (useSuggestedBtn) {
             useSuggestedBtn.addEventListener('click', () => {
@@ -308,7 +475,6 @@
             });
         }
 
-        // Search for a different one — re-enable the manual row
         const searchOtherBtn = wrap.querySelector('.ds-search-other');
         if (searchOtherBtn) {
             searchOtherBtn.addEventListener('click', () => {
@@ -327,7 +493,6 @@
             });
         }
 
-        // Click a row from search results
         wrap.querySelectorAll('.ds-row').forEach(row => {
             row.addEventListener('click', () => {
                 const idx = row.dataset.idx;
@@ -338,7 +503,6 @@
             });
         });
 
-        // Manual entry + skip
         wireManualButton(wrap, results);
 
         wrap.querySelector('.ds-skip')?.addEventListener('click', () => {

@@ -152,7 +152,17 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     <div id="header">
       <span id="agent-badge">●  system</span>
       <span id="title">NoteWeave</span>
+      <button id="btn-history" title="Previous sessions" aria-label="Previous sessions">⏱</button>
       <button id="btn-keys" title="API Key settings" aria-label="API key settings">⚙</button>
+    </div>
+
+    <!-- History panel (hidden by default) -->
+    <div id="history-panel" class="hidden">
+      <div class="history-header">
+        Recent sessions
+        <button class="history-clear-btn" id="btn-clear-history">clear</button>
+      </div>
+      <div id="history-list"></div>
     </div>
 
     <!-- Keys panel (hidden by default) -->
@@ -189,7 +199,16 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     </div>
     <div id="input-area">
       <textarea id="input" placeholder="Describe your research goal…" rows="3"></textarea>
-      <button id="btn-send">Send</button>
+      <div class="input-actions">
+        <div class="input-left-actions">
+          <button class="input-icon-btn" title="Commands">/</button>
+        </div>
+        <span class="status-indicator">
+          <span id="status-dot" class="status-dot"></span>
+          <span id="status-text" class="status-text">ready</span>
+        </span>
+        <button id="btn-send">Send</button>
+      </div>
     </div>
   </div>
   <script nonce="${nonce}" src="${scriptUri}"></script>
