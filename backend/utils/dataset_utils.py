@@ -1,8 +1,8 @@
 """
 utils/dataset_utils.py — Async WebSocket-aware dataset picker.
 
-Wraps noteweave/dataset_picker.py logic for use in the extension backend.
-Instead of Rich console prompts, we communicate over the WebSocket:
+All dataset search and download logic is self-contained here.
+Communicates over the WebSocket instead of Rich console prompts:
 
   Backend → Extension:
     {type: "dataset_picker", query: "...", results: [...], from_instructions: bool}
@@ -15,16 +15,104 @@ Instead of Rich console prompts, we communicate over the WebSocket:
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import re
+import subprocess
+from typing import Optional
 
 from core.session import ConnectionState
-from noteweave.dataset_picker import (
-    _tavily_search,
-    _parse_dataset_results,
-    _download_huggingface,
-    _download_kaggle,
-    _build_idea_query,
-)
+
+
+# ── Tavily search ──────────────────────────────────────────────────────────────
+
+def _tavily_search(query: str, max_results: int = 8) -> list[dict]:
+    """Call Tavily search API. Returns list of {title, url, content} dicts."""
+    api_key = os.environ.get("TAVILY_API_KEY", "")
+    if not api_key:
+        return []
+    payload = json.dumps({
+        "api_key": api_key,
+        "query": query,
+        "max_results": max_results,
+        "search_depth": "basic",
+        "include_answer": False,
+        "include_domains": ["huggingface.co", "kaggle.com"],
+    })
+    cmd = ["curl", "-s", "-X", "POST", "https://api.tavily.com/search",
+           "-H", "Content-Type: application/json", "-d", payload]
+    try:
+        out = subprocess.check_output(cmd, timeout=15).decode()
+        return json.loads(out).get("results", [])
+    except Exception:
+        return []
+
+
+def _parse_dataset_results(results: list[dict]) -> list[dict]:
+    """Extract HuggingFace and Kaggle dataset hits from Tavily results."""
+    datasets = []
+    for r in results:
+        url = r.get("url", "")
+        snippet = r.get("content", "")[:200]
+        if "huggingface.co/datasets" in url:
+            parts = url.rstrip("/").split("/datasets/")
+            ds_id = parts[1].split("?")[0].split("#")[0] if len(parts) > 1 else ""
+            source = "huggingface"
+        elif "kaggle.com/datasets" in url:
+            parts = url.rstrip("/").split("/datasets/")
+            ds_id = parts[1].split("?")[0].split("#")[0] if len(parts) > 1 else ""
+            source = "kaggle"
+        else:
+            continue
+        if ds_id:
+            datasets.append({"source": source, "id": ds_id,
+                              "title": r.get("title", ""), "snippet": snippet, "url": url})
+    return datasets
+
+
+def _build_idea_query(idea: dict) -> str:
+    """Build a rich search query from the idea dict."""
+    parts = []
+    if idea.get("Title"):
+        parts.append(idea["Title"])
+    if idea.get("Short Hypothesis"):
+        parts.append(idea["Short Hypothesis"][:200])
+    if idea.get("Experiments"):
+        exps = idea["Experiments"]
+        parts.append(exps[0][:150] if isinstance(exps, list) and exps else str(exps)[:150])
+    return " ".join(p for p in parts if p).strip()
+
+
+def _download_huggingface(ds_id: str, data_dir: str) -> Optional[str]:
+    return f"""# ── Dataset: {ds_id} (HuggingFace) ──────────────────────────────────────────
+import os
+from datasets import load_dataset
+
+_HF_DATASET_ID = "{ds_id}"
+_DATA_DIR = "{data_dir}"
+os.makedirs(_DATA_DIR, exist_ok=True)
+
+print(f"Loading HuggingFace dataset: {{_HF_DATASET_ID}}")
+_dataset = load_dataset(_HF_DATASET_ID, cache_dir=_DATA_DIR)
+print(f"Dataset splits: {{list(_dataset.keys())}}")
+# Use _dataset['train'], _dataset['test'], etc. in your code
+"""
+
+
+def _download_kaggle(ds_id: str, data_dir: str) -> Optional[str]:
+    return f"""# ── Dataset: {ds_id} (Kaggle) ───────────────────────────────────────────────
+import os, subprocess, glob
+
+_KAGGLE_DATASET_ID = "{ds_id}"
+_DATA_DIR = os.path.join("{data_dir}", "kaggle_{ds_id.replace('/','_')}")
+os.makedirs(_DATA_DIR, exist_ok=True)
+
+print(f"Downloading Kaggle dataset: {{_KAGGLE_DATASET_ID}}")
+subprocess.run(["kaggle", "datasets", "download", "-d", _KAGGLE_DATASET_ID,
+                "-p", _DATA_DIR, "--unzip"], check=True)
+_files = glob.glob(os.path.join(_DATA_DIR, "**", "*"), recursive=True)
+print(f"Files: {{_files[:10]}}")
+"""
 
 
 # ── Instructions parser ────────────────────────────────────────────────────────

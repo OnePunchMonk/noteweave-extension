@@ -7,12 +7,12 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel
 
-from noteweave.llm import (
+from research.llm import (
     AVAILABLE_LLMS,
     create_client,
     get_structured_response_from_llm,
 )
-from noteweave.prompts.ideation import (
+from research.prompts.ideation import (
     SYSTEM_PROMPT_TEMPLATE,
     IDEA_GENERATION_PROMPT,
     IDEA_REFLECTION_PROMPT,
@@ -51,8 +51,8 @@ class IdeaOutput(BaseModel):
     Risk_Factors_and_Limitations: List[str]
 
 
-from noteweave.tools.semantic_scholar import SemanticScholarSearchTool
-from noteweave.tools.base_tool import BaseTool
+from research.tools.semantic_scholar import SemanticScholarSearchTool
+from research.tools.base_tool import BaseTool
 
 # Create tool instances
 semantic_scholar_tool = SemanticScholarSearchTool()
@@ -97,7 +97,7 @@ system_prompt = SYSTEM_PROMPT_TEMPLATE.format(
 def _run_extractor_on_pdfs(pdf_paths: List[str], output_dir: str) -> str:
     """Run extractor on downloaded PDFs concurrently and return combined analysis text."""
     try:
-        from noteweave.extractor.main import run_extractor_on_pdfs_async
+        from research.extractor.main import run_extractor_on_pdfs_async
         import asyncio
     except ImportError:
         print("[extractor] Could not import extractor module, skipping.")

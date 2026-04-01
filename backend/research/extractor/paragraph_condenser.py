@@ -17,7 +17,7 @@ import traceback
 
 from . import config
 from .openai.client import call_openai_chat_async, DEFAULT_MODEL
-from noteweave.prompts.extractor import PARAGRAPH_CONDENSER_SYSTEM, PARAGRAPH_CONDENSER_USER
+from research.prompts.extractor import PARAGRAPH_CONDENSER_SYSTEM, PARAGRAPH_CONDENSER_USER
 
 # Max concurrent paragraph calls to avoid rate limits
 MAX_CONCURRENCY = 10

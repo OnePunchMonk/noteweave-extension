@@ -163,7 +163,7 @@ def _openai_chat(
     format_schema: dict | None = None,
 ) -> str:
     """Call OpenAI gpt-5.4-nano with streaming. Tokens printed to stderr as they arrive."""
-    from noteweave.backends.openai_backend import (
+    from research.backends.openai_backend import (
         _get_sync_client,
         OPENAI_GENERAL_MODEL,
     )

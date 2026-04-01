@@ -9,19 +9,19 @@ import traceback
 import unicodedata
 import uuid
 
-from noteweave.llm import (
+from research.llm import (
     get_response_from_llm,
     extract_json_between_markers,
     create_client,
     AVAILABLE_LLMS,
 )
 
-from noteweave.tools.semantic_scholar import search_for_papers
+from research.tools.semantic_scholar import search_for_papers
 
-from noteweave.perform_vlm_review import generate_vlm_img_review
-from noteweave.vlm import create_client as create_vlm_client
+from research.perform_vlm_review import generate_vlm_img_review
+from research.vlm import create_client as create_vlm_client
 
-from noteweave.perform_sectional_writeup import run_sectional_writeup, SectionStore
+from research.perform_sectional_writeup import run_sectional_writeup, SectionStore
 
 
 def remove_accents_and_clean(s):

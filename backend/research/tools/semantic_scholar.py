@@ -6,7 +6,7 @@ import urllib.parse
 import warnings
 from typing import Dict, List, Optional, Union
 
-from noteweave.tools.base_tool import BaseTool
+from research.tools.base_tool import BaseTool
 
 # All fields we request from the S2 API
 S2_FIELDS = (

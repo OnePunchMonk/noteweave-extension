@@ -13,7 +13,7 @@ import asyncio
 import traceback
 
 from .openai.client import call_openai_chat_async, DEFAULT_MODEL
-from noteweave.prompts.extractor import (
+from research.prompts.extractor import (
     REVIEW_SYNTHESIZER_SYSTEM,
     REVIEW_SYNTHESIZER_USER,
     REFLECTION_SYSTEM,

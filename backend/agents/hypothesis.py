@@ -20,8 +20,7 @@ from core.session import registry
 from prompts.coding import INSTRUCTIONS_SYSTEM, INSTRUCTIONS_PROMPT_TEMPLATE
 from utils.llm_utils import llm_response
 
-from noteweave.llm import create_client
-from noteweave.perform_ideation_temp_free import generate_temp_free_idea
+from research.perform_ideation_temp_free import generate_temp_free_idea
 from utils.llm_utils import _resolve_key
 
 
@@ -55,7 +54,7 @@ async def hypothesis_node(state: dict) -> dict:
         idea_fname = os.path.join(tmp_dir, "ideas.json")
 
         s2_key     = _resolve_key("s2_api_key", "S2_API_KEY") or None
-        client, model = create_client("openai/gpt-5.4-nano")
+        client, model = None, "openai/gpt-5.4-nano"
 
         fn = functools.partial(
             generate_temp_free_idea,
