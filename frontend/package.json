@@ -1,0 +1,72 @@
+{
+  "name": "noteweave",
+  "displayName": "NoteWeave",
+  "description": "AI research agent: hypothesis → experiments → paper, inside VSCode.",
+  "version": "0.1.0",
+  "publisher": "noteweave",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["AI", "Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "noteweave-sidebar",
+          "title": "NoteWeave",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "noteweave-sidebar": [
+        {
+          "type": "webview",
+          "id": "noteweave.chatView",
+          "name": "Research Agent"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "noteweave.start",
+        "title": "NoteWeave: Start Research Session"
+      },
+      {
+        "command": "noteweave.openSettings",
+        "title": "NoteWeave: Open Settings"
+      }
+    ],
+    "configuration": {
+      "title": "NoteWeave",
+      "properties": {
+        "noteweave.backendUrl": {
+          "type": "string",
+          "default": "ws://localhost:7432",
+          "description": "NoteWeave backend WebSocket URL"
+        },
+        "noteweave.anthropicApiKey": {
+          "type": "string",
+          "default": "",
+          "description": "Anthropic API key (sent to backend on connect)"
+        },
+        "noteweave.openaiApiKey": {
+          "type": "string",
+          "default": "",
+          "description": "OpenAI API key (sent to backend on connect)"
+        }
+      }
+    }
+  },
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "vscode:prepublish": "pnpm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.3.0"
+  }
+}
