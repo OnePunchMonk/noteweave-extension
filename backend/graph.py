@@ -34,8 +34,9 @@ class ResearchState(TypedDict):
     workspace_path: str
 
     # Supervisor routing
-    next_agent:            str   # supervisor's latest routing decision
-    last_completed_agent:  str   # which agent just finished (read by supervisor)
+    next_agent:            str        # supervisor's latest routing decision
+    last_completed_agent:  str        # which agent just finished (read by supervisor)
+    completed_stages:      list[str]  # all agents that have run at least once
 
     # Conversation (used by supervisor + planner)
     messages:          list[dict]
@@ -68,6 +69,7 @@ def initial_state(session_id: str, workspace_path: str, first_message: str) -> R
         workspace_path=workspace_path,
         next_agent="",
         last_completed_agent="",
+        completed_stages=[],
         messages=[{"role": "user", "content": first_message}],
         user_requirements="",
         use_extractor=False,

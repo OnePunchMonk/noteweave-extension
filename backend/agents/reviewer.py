@@ -91,6 +91,7 @@ async def reviewer_node(state: dict) -> dict:
         "cycle_count":          cycle_count + 1,
         "approved":             approved,
         "last_completed_agent": "reviewer",
+        "completed_stages": state.get("completed_stages", []) + ["reviewer"],
     }
 
 

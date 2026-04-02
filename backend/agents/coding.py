@@ -126,6 +126,7 @@ async def coding_node(state: dict) -> dict:
         "experiment_results":   experiment_results,
         "plots":                plots,
         "last_completed_agent": "coding",
+        "completed_stages": state.get("completed_stages", []) + ["coding"],
     }
 
 

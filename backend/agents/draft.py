@@ -100,7 +100,12 @@ async def draft_node(state: dict) -> dict:
     full_draft = "\n\n".join(full_latex_parts)
     await conn.stream_text("draft", "\nPaper draft complete.\n")
 
-    return {**state, "draft": full_draft, "last_completed_agent": "draft"}
+    return {
+        **state,
+        "draft": full_draft,
+        "last_completed_agent": "draft",
+        "completed_stages": state.get("completed_stages", []) + ["draft"],
+    }
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────

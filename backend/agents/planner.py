@@ -76,4 +76,5 @@ async def planner_node(state: dict) -> dict:
         "user_requirements":   user_requirements,
         "use_extractor":       use_extractor,
         "last_completed_agent": "planner",
+        "completed_stages": state.get("completed_stages", []) + ["planner"],
     }

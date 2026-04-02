@@ -314,10 +314,26 @@ def get_structured_response_from_llm(
             model = f"ollama/{model}"
         content = _ollama_chat(model, messages, temperature, format_schema=schema)
 
-    instance = response_model.model_validate_json(content)
+    # Strip trailing characters that confuse Pydantic's JSON parser
+    # (some models append a newline or extra text after the closing brace)
+    clean = content.strip()
+    # Find the outermost JSON object and discard anything after it
+    brace_depth = 0
+    end_idx = len(clean)
+    for i, ch in enumerate(clean):
+        if ch == '{':
+            brace_depth += 1
+        elif ch == '}':
+            brace_depth -= 1
+            if brace_depth == 0:
+                end_idx = i + 1
+                break
+    clean = clean[:end_idx]
+
+    instance = response_model.model_validate_json(clean)
     new_history = msg_history + [
         {"role": "user", "content": prompt},
-        {"role": "assistant", "content": content},
+        {"role": "assistant", "content": clean},
     ]
     return instance, new_history
 

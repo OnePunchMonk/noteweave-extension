@@ -95,4 +95,5 @@ async def hypothesis_node(state: dict) -> dict:
         "instructions_md":     instructions_md,
         "papers":              [],
         "last_completed_agent": "hypothesis",
+        "completed_stages": state.get("completed_stages", []) + ["hypothesis"],
     }

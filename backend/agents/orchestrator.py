@@ -25,22 +25,23 @@ MAX_WAIT_TURNS = 15  # safety cap on the inner conversation loop
 
 def _state_summary(state: dict) -> str:
     """Build a compact plain-text summary of pipeline progress for the supervisor LLM."""
-    lines = ["## Pipeline state"]
-    lines.append(f"- requirements : {'✓ ready'  if state.get('user_requirements') else '✗ not gathered'}")
-    lines.append(f"- hypothesis   : {'✓ ready'  if state.get('idea')             else '✗ not generated'}")
-    lines.append(f"- experiments  : {'✓ done'   if state.get('experiment_results') else '✗ not run'}")
-    lines.append(f"- draft        : {'✓ written' if state.get('draft')            else '✗ not written'}")
+    done = set(state.get("completed_stages", []))
+    lines = ["## Pipeline state (use completed_stages as ground truth)"]
+    lines.append(f"- planner    : {'✓ ran' if 'planner'    in done else '✗ not run'}")
+    lines.append(f"- hypothesis : {'✓ ran' if 'hypothesis' in done else '✗ not run'}")
+    lines.append(f"- coding     : {'✓ ran' if 'coding'     in done else '✗ not run'}")
+    lines.append(f"- draft      : {'✓ ran' if 'draft'      in done else '✗ not run'}")
 
-    if state.get("review_feedback"):
-        approved   = state.get("approved", False)
-        cycles     = state.get("cycle_count", 0)
-        lines.append(f"- review       : ✓ done  (approved={approved}, cycles={cycles})")
+    if "reviewer" in done:
+        approved = state.get("approved", False)
+        cycles   = state.get("cycle_count", 0)
+        lines.append(f"- reviewer   : ✓ ran  (approved={approved}, cycles={cycles})")
     else:
-        lines.append("- review       : ✗ not reviewed")
+        lines.append("- reviewer   : ✗ not run")
 
     last = state.get("last_completed_agent", "")
     if last:
-        lines.append(f"\nLast completed agent: {last}")
+        lines.append(f"\nLast completed agent: {last}  ← route to the NEXT stage, not back to this one")
 
     return "\n".join(lines)
 
