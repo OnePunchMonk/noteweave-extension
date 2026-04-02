@@ -25,6 +25,7 @@ export class AgentClient {
     private _destroyed = false;
     private _reconnectAttempt = 0;
     private _reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    private _everConnected = false;  // true after first successful open
 
     constructor(
         private readonly onMessage: (msg: BackendMessage) => void,
@@ -46,14 +47,11 @@ export class AgentClient {
         this.ws = new WebSocket(url);
 
         this.ws.onopen = () => {
-            this._reconnectAttempt = 0; // reset backoff on successful connect
+            const isReconnect = this._everConnected;
+            this._everConnected = true;
+            this._reconnectAttempt = 0;
 
-            // Tell the backend which workspace we're in
             this.send({ type: 'workspace_path', path: this.workspacePath });
-
-            // Send API keys — empty strings are ignored by the backend.
-            // When use_platform_keys is true all values are empty strings,
-            // so the backend falls back to its own .env config.
             this.send({
                 type: 'keys',
                 anthropic_api_key: this.userKeys.anthropic_api_key,
@@ -61,7 +59,13 @@ export class AgentClient {
                 s2_api_key:        this.userKeys.s2_api_key,
             });
 
-            this.onMessage({ type: 'stream', agent: 'system', text: 'Connected to NoteWeave backend.\n' });
+            if (isReconnect) {
+                // Backend restarted — all pipeline state was wiped.
+                // Tell the UI to show a session-reset banner.
+                this.onMessage({ type: 'backend_restarted' } as any);
+            } else {
+                this.onMessage({ type: 'stream', agent: 'system', text: 'Connected to NoteWeave backend.\n' });
+            }
         };
 
         this.ws.onmessage = async (event) => {

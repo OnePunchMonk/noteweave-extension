@@ -261,6 +261,11 @@
                 }
                 break;
 
+            case 'backend_restarted':
+                finalizeStream();
+                showBackendRestartedBanner();
+                break;
+
             case 'waiting_input':
                 finalizeStream();
                 sendBtn.disabled = false;
@@ -404,6 +409,47 @@
         div.innerHTML = `<div class="msg-role">error</div><div class="msg-body">${escapeHtml(text)}</div>`;
         messagesEl.appendChild(div);
         currentSessionMsgs.push({ type: 'system', text: `[error] ${text}` });
+        scrollBottom();
+    }
+
+    function showBackendRestartedBanner() {
+        // Find the last session from history to offer as resume context
+        const sessions = loadHistory();
+        const last = sessions[0] || null;
+
+        const banner = document.createElement('div');
+        banner.className = 'restart-banner';
+
+        let resumeHtml = '';
+        if (last) {
+            const dateStr = new Date(last.date).toLocaleString(undefined, {
+                month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+            });
+            resumeHtml = `
+                <div class="restart-last">
+                    <span class="restart-last-label">Last session (${dateStr}):</span>
+                    <span class="restart-last-preview">${escapeHtml(last.preview)}</span>
+                </div>
+                <button class="restart-resume-btn" id="btn-resume-session">↩ Resume this context</button>`;
+        }
+
+        banner.innerHTML = `
+            <div class="restart-title">⚠ Backend restarted — session reset</div>
+            <div class="restart-sub">Previous pipeline state was lost. Start a new research goal below.</div>
+            ${resumeHtml}`;
+        messagesEl.appendChild(banner);
+
+        // Wire resume button — prefills input with the last session's preview
+        if (last) {
+            document.getElementById('btn-resume-session')?.addEventListener('click', () => {
+                inputEl.value = `Resume research from last session:\n\n${last.preview}`;
+                inputEl.focus();
+                sendBtn.disabled = false;
+                banner.querySelector('.restart-resume-btn')?.remove();
+            });
+        }
+
+        sendBtn.disabled = false;
         scrollBottom();
     }
 
