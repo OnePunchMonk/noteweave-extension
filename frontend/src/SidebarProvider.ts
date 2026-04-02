@@ -192,6 +192,34 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       </div>
     </div>
 
+    <!-- Pipeline progress bar -->
+    <div id="pipeline-bar">
+      <div class="pipe-step pending" id="pipe-plan">
+        <div class="pipe-dot"></div>
+        <span class="pipe-label">Plan</span>
+      </div>
+      <div class="pipe-line" id="pipe-line-1"></div>
+      <div class="pipe-step pending" id="pipe-research">
+        <div class="pipe-dot"></div>
+        <span class="pipe-label">Research</span>
+      </div>
+      <div class="pipe-line" id="pipe-line-2"></div>
+      <div class="pipe-step pending" id="pipe-code">
+        <div class="pipe-dot"></div>
+        <span class="pipe-label">Code</span>
+      </div>
+      <div class="pipe-line" id="pipe-line-3"></div>
+      <div class="pipe-step pending" id="pipe-write">
+        <div class="pipe-dot"></div>
+        <span class="pipe-label">Write</span>
+      </div>
+      <div class="pipe-line" id="pipe-line-4"></div>
+      <div class="pipe-step pending" id="pipe-review">
+        <div class="pipe-dot"></div>
+        <span class="pipe-label">Review</span>
+      </div>
+    </div>
+
     <div id="messages"></div>
     <div id="review-panel" class="hidden">
       <button id="btn-approve">✓ Accept &amp; Finish</button>

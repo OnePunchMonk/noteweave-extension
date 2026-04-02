@@ -18,10 +18,9 @@ import tempfile
 
 from core.session import registry
 from prompts.coding import INSTRUCTIONS_SYSTEM, INSTRUCTIONS_PROMPT_TEMPLATE
-from utils.llm_utils import llm_response
+from utils.llm_utils import llm_stream, _resolve_key
 
 from research.perform_ideation_temp_free import generate_temp_free_idea
-from utils.llm_utils import _resolve_key
 
 
 async def hypothesis_node(state: dict) -> dict:
@@ -79,18 +78,21 @@ async def hypothesis_node(state: dict) -> dict:
     )
 
     # Build instructions.md so the coding agent knows exactly what to implement
-    await conn.stream_text("hypothesis", "\n\nGenerating experiment instructions...")
     instructions_prompt = INSTRUCTIONS_PROMPT_TEMPLATE.format(
         idea_json=json.dumps(idea, indent=2)
     )
-    instructions_md, _ = await llm_response(
+    await conn.stream_text("hypothesis", "\n\nGenerating experiment instructions...\n")
+    instructions_md, _ = await llm_stream(
         prompt=instructions_prompt,
         system=INSTRUCTIONS_SYSTEM,
+        agent="hypothesis",
+        conn=conn,
     )
 
     return {
         **state,
-        "idea": idea,
-        "instructions_md": instructions_md,
-        "papers": [],
+        "idea":                idea,
+        "instructions_md":     instructions_md,
+        "papers":              [],
+        "last_completed_agent": "hypothesis",
     }

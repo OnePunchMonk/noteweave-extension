@@ -72,7 +72,8 @@ async def planner_node(state: dict) -> dict:
 
     return {
         **state,
-        "messages": history,
-        "user_requirements": user_requirements,
-        "use_extractor": use_extractor,
+        "messages":            history,
+        "user_requirements":   user_requirements,
+        "use_extractor":       use_extractor,
+        "last_completed_agent": "planner",
     }

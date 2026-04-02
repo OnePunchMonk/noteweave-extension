@@ -31,9 +31,45 @@
     const historyList   = document.getElementById('history-list');
     const btnClearHist  = document.getElementById('btn-clear-history');
 
-    let currentStreamMsg  = null;   // the message div currently being streamed into
+    let currentStreamMsg   = null;   // the message div currently being streamed into
     let currentSessionMsgs = [];    // messages in current live session (for saving)
-    let viewingHistory    = false;  // true when showing a past session
+    let viewingHistory     = false;  // true when showing a past session
+
+    // ── Pipeline bar ──────────────────────────────────────────────────────────
+    const AGENT_TO_STAGE = {
+        orchestrator: 'plan', planner: 'plan',
+        hypothesis: 'research', coding: 'code',
+        draft: 'write', reviewer: 'review',
+    };
+    const STAGE_ORDER = ['plan', 'research', 'code', 'write', 'review'];
+
+    function updatePipelineBar(agent, allDone = false) {
+        const currentStage = allDone ? null : AGENT_TO_STAGE[agent];
+        const currentIdx   = currentStage ? STAGE_ORDER.indexOf(currentStage) : STAGE_ORDER.length;
+
+        STAGE_ORDER.forEach((stage, i) => {
+            const el = document.getElementById(`pipe-${stage}`);
+            if (!el) { return; }
+            el.classList.remove('done', 'active', 'pending');
+            if (allDone || i < currentIdx)      { el.classList.add('done'); }
+            else if (i === currentIdx)           { el.classList.add('active'); }
+            else                                 { el.classList.add('pending'); }
+        });
+        for (let i = 1; i <= 4; i++) {
+            const line = document.getElementById(`pipe-line-${i}`);
+            if (line) { line.classList.toggle('done', allDone || i <= currentIdx); }
+        }
+    }
+
+    function resetPipelineBar() {
+        STAGE_ORDER.forEach(s => {
+            const el = document.getElementById(`pipe-${s}`);
+            if (el) { el.classList.remove('done', 'active'); el.classList.add('pending'); }
+        });
+        for (let i = 1; i <= 4; i++) {
+            document.getElementById(`pipe-line-${i}`)?.classList.remove('done');
+        }
+    }
 
     // ── History storage helpers ───────────────────────────────────────────────
     const HISTORY_KEY = 'nw_session_history';
@@ -146,6 +182,7 @@
         inputEl.placeholder = 'Describe your research goal…';
         setStatus('ready', false);
         setAgent('system');
+        resetPipelineBar();
     }
 
     // ── Keys panel ────────────────────────────────────────────────────────────
@@ -237,6 +274,7 @@
                 setAgent(msg.agent);
                 appendAgentSwitch(msg.agent, msg.description);
                 setStatus(msg.agent, true);
+                updatePipelineBar(msg.agent);
                 break;
 
             case 'stream':
@@ -279,6 +317,7 @@
                 appendSystemMessage(`✓ ${msg.message}`);
                 setStatus('done', false);
                 setAgent('system');
+                updatePipelineBar('', true);
                 // Save session to history
                 const firstUser = currentSessionMsgs.find(m => m.type === 'user');
                 recordSession(firstUser ? firstUser.text.slice(0, 80) : 'Session');
@@ -322,8 +361,13 @@
         messagesEl.appendChild(div);
     }
 
+    let _lastAgentSwitchEl = null;   // track for streaming class
+
     function appendAgentSwitch(agent, description) {
-        _appendAgentSwitchEl(agent, description);
+        // Remove streaming class from previous switch row
+        if (_lastAgentSwitchEl) { _lastAgentSwitchEl.classList.remove('streaming'); }
+        _lastAgentSwitchEl = _appendAgentSwitchEl(agent, description);
+        _lastAgentSwitchEl.classList.add('streaming');
         currentSessionMsgs.push({ type: 'switch', agent, desc: description });
         scrollBottom();
     }
@@ -335,6 +379,7 @@
             <span class="agent-switch-name">${escapeHtml(agent)}</span>
             <span class="agent-switch-desc">— ${escapeHtml(description)}</span>`;
         messagesEl.appendChild(div);
+        return div;
     }
 
     function appendStream(agent, text) {
@@ -360,6 +405,11 @@
                 currentSessionMsgs.push({ type: 'agent', agent, text: body.textContent });
             }
             currentStreamMsg = null;
+        }
+        // Remove streaming indicator from the agent-switch row
+        if (_lastAgentSwitchEl) {
+            _lastAgentSwitchEl.classList.remove('streaming');
+            _lastAgentSwitchEl = null;
         }
     }
 

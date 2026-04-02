@@ -19,7 +19,7 @@ from prompts.reviewer import (
     REVIEWER_REFLECTION_PROMPT,
     REVIEW_PROMPT_TEMPLATE,
 )
-from utils.llm_utils import llm_response
+from utils.llm_utils import llm_response, llm_stream
 
 NUM_REFLECTIONS = 2
 
@@ -34,36 +34,38 @@ async def reviewer_node(state: dict) -> dict:
 
     results_json = json.dumps(experiment_results, indent=2)
 
-    # Initial review
+    # Initial review — stream token by token
     review_prompt = REVIEW_PROMPT_TEMPLATE.format(
         draft=draft,
         results_json=results_json,
         neurips_form=NEURIPS_FORM,
     )
-    review_text, history = await llm_response(
+    review_text, history = await llm_stream(
         prompt=review_prompt,
         system=REVIEWER_SYSTEM_NEG,
+        agent="reviewer",
+        conn=conn,
     )
 
-    # Reflection rounds (same as perform_llm_review.py)
+    # Reflection rounds
     for round_idx in range(1, NUM_REFLECTIONS + 1):
         reflection_prompt = REVIEWER_REFLECTION_PROMPT.format(
             current_round=round_idx,
             num_reflections=NUM_REFLECTIONS,
         )
-        review_text, history = await llm_response(
+        review_text, history = await llm_stream(
             prompt=reflection_prompt,
             system=REVIEWER_SYSTEM_NEG,
+            agent="reviewer",
+            conn=conn,
             history=history,
         )
         if "I am done" in review_text:
             break
 
-    # Parse the JSON review block
+    # Parse the JSON review block and send structured summary
     review_json = _extract_review_json(review_text)
     feedback = _format_feedback(review_text, review_json)
-
-    await conn.stream_text("reviewer", feedback)
 
     # Ask user: continue another cycle or accept?
     decision_str = review_json.get("Decision", "Reject") if review_json else "Reject"
@@ -85,9 +87,10 @@ async def reviewer_node(state: dict) -> dict:
 
     return {
         **state,
-        "review_feedback": feedback,
-        "cycle_count": cycle_count + 1,
-        "approved": approved,
+        "review_feedback":      feedback,
+        "cycle_count":          cycle_count + 1,
+        "approved":             approved,
+        "last_completed_agent": "reviewer",
     }
 
 

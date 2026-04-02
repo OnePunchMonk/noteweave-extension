@@ -1,67 +1,111 @@
 """
-agents/orchestrator.py — Orchestrator agent node.
+agents/orchestrator.py — Supervisor / routing brain.
 
-Sits at START of the pipeline. Handles:
-  - Greeting and answering questions about NoteWeave
-  - Understanding the user's research intent via natural conversation
-  - Asking the user to explicitly confirm they want to start the pipeline
-  - Writing a conversation_summary.md which the planner uses as pre-context
+Sits at every junction of the pipeline (START and after each agent).
+Reads the current state, optionally interacts with the user, then decides
+which specialist agent to call next (or ends the session).
 
-Transitions to the planner node only after the user says yes.
+Hub-and-spoke topology:
+  START → supervisor ──► planner ─┐
+                      ──► hypothesis ─┤
+                      ──► coding ─────┤──► supervisor (loop)
+                      ──► draft ──────┤
+                      ──► reviewer ───┘
+                      ──► END
 """
 from __future__ import annotations
 
 from core.session import registry
-from prompts.orchestrator import ORCHESTRATOR_SYSTEM
-from schemas.orchestrator import OrchestratorDecision
+from prompts.orchestrator import SUPERVISOR_SYSTEM
+from schemas.orchestrator import SupervisorDecision
 from utils.llm_utils import llm_structured
 
-MAX_TURNS = 10  # safety limit — orchestrator should hand off well before this
+MAX_WAIT_TURNS = 15  # safety cap on the inner conversation loop
 
 
-async def orchestrator_node(state: dict) -> dict:
-    conn = registry[state["session_id"]]
-    await conn.agent_banner("orchestrator", "Hello! I'm NoteWeave — your AI research assistant.")
+def _state_summary(state: dict) -> str:
+    """Build a compact plain-text summary of pipeline progress for the supervisor LLM."""
+    lines = ["## Pipeline state"]
+    lines.append(f"- requirements : {'✓ ready'  if state.get('user_requirements') else '✗ not gathered'}")
+    lines.append(f"- hypothesis   : {'✓ ready'  if state.get('idea')             else '✗ not generated'}")
+    lines.append(f"- experiments  : {'✓ done'   if state.get('experiment_results') else '✗ not run'}")
+    lines.append(f"- draft        : {'✓ written' if state.get('draft')            else '✗ not written'}")
 
-    history: list[dict] = list(state.get("messages", []))
-    conversation_summary = ""
+    if state.get("review_feedback"):
+        approved   = state.get("approved", False)
+        cycles     = state.get("cycle_count", 0)
+        lines.append(f"- review       : ✓ done  (approved={approved}, cycles={cycles})")
+    else:
+        lines.append("- review       : ✗ not reviewed")
 
-    for turn in range(MAX_TURNS):
-        if turn == 0:
-            # First user message is already in state
-            user_msg = history[-1]["content"]
-        else:
+    last = state.get("last_completed_agent", "")
+    if last:
+        lines.append(f"\nLast completed agent: {last}")
+
+    return "\n".join(lines)
+
+
+async def supervisor_node(state: dict) -> dict:
+    conn      = registry[state["session_id"]]
+    history   = list(state.get("messages", []))
+    last_done = state.get("last_completed_agent", "")
+
+    # Show the agent banner only on first entry (no agent has run yet)
+    if not last_done and not state.get("user_requirements"):
+        await conn.agent_banner("orchestrator", "Hello! I'm NoteWeave — your AI research supervisor.")
+
+    state_ctx = _state_summary(state)
+
+    for _ in range(MAX_WAIT_TURNS):
+        # ── Determine the "input" for this supervisor turn ────────────────────
+        if last_done:
+            # An agent just finished — build a synthetic system message so the
+            # supervisor LLM knows what happened without requiring user input.
+            user_msg = f"[PIPELINE] {last_done} agent completed.\n\n{state_ctx}"
+            last_done = ""          # consume so we don't repeat
+        elif not history or history[-1].get("role") == "assistant":
+            # We need a real user message before we can decide anything
             await conn.send({"type": "waiting_input"})
-            user_msg = await conn.wait_user_message()
-            history.append({"role": "user", "content": user_msg})
+            raw = await conn.wait_user_message()
+            history.append({"role": "user", "content": raw})
+            user_msg = raw
+        else:
+            # There is already an unprocessed user message at the end of history
+            user_msg = history[-1]["content"]
 
+        # ── Ask the supervisor LLM ────────────────────────────────────────────
+        prompt = f"{state_ctx}\n\nInput: {user_msg}"
         decision, history = await llm_structured(
-            prompt=user_msg,
-            response_model=OrchestratorDecision,
-            system=ORCHESTRATOR_SYSTEM,
-            history=history[:-1],
+            prompt=prompt,
+            response_model=SupervisorDecision,
+            system=SUPERVISOR_SYSTEM,
+            history=history[:-1] if len(history) > 1 else [],
         )
 
-        await conn.stream_text("orchestrator", decision.response)
+        if decision.response:
+            await conn.stream_text("orchestrator", decision.response)
 
-        if decision.ready_to_research:
-            conversation_summary = decision.summary
+        if decision.next_agent != "wait":
             break
 
-    # Write conversation_summary.md to the workspace so the user can read it
-    if conversation_summary:
+        # next_agent == "wait" — loop and collect the user's reply
+
+    # Safety: if we exhausted MAX_WAIT_TURNS without routing, end gracefully
+    next_agent = decision.next_agent if decision.next_agent != "wait" else "end"
+
+    # Write a session summary file to the workspace when first handing off to planner
+    if next_agent == "planner" and not state.get("user_requirements"):
+        summary_lines = [m["content"] for m in history if m.get("role") == "user"]
+        summary = "\n\n".join(summary_lines[:3])
         await conn.send({
             "type": "write_file",
             "path": "conversation_summary.md",
-            "content": f"# Research Session Summary\n\n{conversation_summary}\n",
+            "content": f"# Research Session Context\n\n{summary}\n",
         })
-        await conn.stream_text(
-            "orchestrator",
-            "\n\nGreat — starting the research pipeline now...",
-        )
 
     return {
         **state,
-        "messages": history,
-        "conversation_summary": conversation_summary,
+        "messages":             history,
+        "next_agent":           next_agent,
+        "last_completed_agent": "",   # clear so next supervisor turn starts clean
     }

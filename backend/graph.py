@@ -1,13 +1,19 @@
 """
-graph.py — LangGraph research pipeline definition.
+graph.py — LangGraph multi-agent research pipeline.
 
-Pipeline:
-  START → orchestrator → planner → hypothesis → coding → draft → reviewer
-                                        ↑__________________________________|
-                                               (feedback loop, max 3 cycles)
+Topology (hub-and-spoke / supervisor pattern):
 
-State flows through the graph; each node is an async function that
-communicates with the VSCode extension via core.session.registry.
+  START → supervisor ──(conditional)──► planner ─┐
+                                     ► hypothesis ┤
+                                     ► coding     ├──► supervisor (loop)
+                                     ► draft      ┤
+                                     ► reviewer   ┘
+                                     ► END
+
+The supervisor (orchestrator) is the routing brain.  It reads the current
+pipeline state (what agents have run, what's still missing) plus any user
+message and decides which specialist agent to invoke next.  Every agent
+returns control to the supervisor after it finishes.
 """
 from __future__ import annotations
 
@@ -20,51 +26,51 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
 
-# ── State definition ───────────────────────────────────────────────────────────
+# ── State ──────────────────────────────────────────────────────────────────────
 
 class ResearchState(TypedDict):
     # Identity
-    session_id: str
+    session_id:    str
     workspace_path: str
 
-    # Orchestrator output
-    conversation_summary: str   # markdown bullet summary written before handing off to planner
+    # Supervisor routing
+    next_agent:            str   # supervisor's latest routing decision
+    last_completed_agent:  str   # which agent just finished (read by supervisor)
 
-    # Planner output
-    messages: list[dict]
+    # Conversation (used by supervisor + planner)
+    messages:          list[dict]
     user_requirements: str
-    use_extractor: bool
+    use_extractor:     bool
 
     # Hypothesis output
-    idea_file_path: str
-    idea: dict
+    idea:            dict
     instructions_md: str
-    papers: list[dict]
+    papers:          list[dict]
 
     # Coding output
-    dataset_snippet: str        # Python code prepended to run.py for dataset loading
-    experiment_dir: str
+    dataset_snippet:    str
+    experiment_dir:     str
     experiment_results: dict
-    plots: list[str]
+    plots:              list[str]
 
     # Draft output
     draft: str
 
     # Reviewer output
     review_feedback: str
-    cycle_count: int
-    approved: bool
+    cycle_count:     int
+    approved:        bool
 
 
 def initial_state(session_id: str, workspace_path: str, first_message: str) -> ResearchState:
     return ResearchState(
         session_id=session_id,
         workspace_path=workspace_path,
-        conversation_summary="",
+        next_agent="",
+        last_completed_agent="",
         messages=[{"role": "user", "content": first_message}],
         user_requirements="",
         use_extractor=False,
-        idea_file_path="",
         idea={},
         instructions_md="",
         papers=[],
@@ -79,47 +85,56 @@ def initial_state(session_id: str, workspace_path: str, first_message: str) -> R
     )
 
 
-# ── Routing logic ──────────────────────────────────────────────────────────────
+# ── Routing ────────────────────────────────────────────────────────────────────
 
-def _route_after_review(state: ResearchState) -> str:
-    if state.get("approved") or state.get("cycle_count", 0) >= 3:
-        return END
-    return "hypothesis"
+def _route_from_supervisor(state: ResearchState) -> str:
+    """Read the supervisor's decision and map it to a graph node."""
+    target = state.get("next_agent", "end")
+    valid  = {"planner", "hypothesis", "coding", "draft", "reviewer"}
+    return target if target in valid else END
 
 
 # ── Graph factory ──────────────────────────────────────────────────────────────
 
 def build_graph():
-    """Import agent nodes and compile the graph. Called once at startup."""
-    from agents.orchestrator import orchestrator_node
-    from agents.planner import planner_node
-    from agents.hypothesis import hypothesis_node
-    from agents.coding import coding_node
-    from agents.draft import draft_node
-    from agents.reviewer import reviewer_node
+    from agents.orchestrator import supervisor_node
+    from agents.planner     import planner_node
+    from agents.hypothesis  import hypothesis_node
+    from agents.coding      import coding_node
+    from agents.draft       import draft_node
+    from agents.reviewer    import reviewer_node
 
-    builder = StateGraph(ResearchState)
+    b = StateGraph(ResearchState)
 
-    builder.add_node("orchestrator", orchestrator_node)
-    builder.add_node("planner",      planner_node)
-    builder.add_node("hypothesis",   hypothesis_node)
-    builder.add_node("coding",       coding_node)
-    builder.add_node("draft",        draft_node)
-    builder.add_node("reviewer",     reviewer_node)
+    b.add_node("supervisor",  supervisor_node)
+    b.add_node("planner",     planner_node)
+    b.add_node("hypothesis",  hypothesis_node)
+    b.add_node("coding",      coding_node)
+    b.add_node("draft",       draft_node)
+    b.add_node("reviewer",    reviewer_node)
 
-    builder.add_edge(START,          "orchestrator")
-    builder.add_edge("orchestrator", "planner")
-    builder.add_edge("planner",      "hypothesis")
-    builder.add_edge("hypothesis", "coding")
-    builder.add_edge("coding",     "draft")
-    builder.add_edge("draft",      "reviewer")
-    builder.add_conditional_edges(
-        "reviewer",
-        _route_after_review,
-        {END: END, "hypothesis": "hypothesis"},
+    # Entry point
+    b.add_edge(START, "supervisor")
+
+    # Supervisor → any agent (conditional) or END
+    b.add_conditional_edges(
+        "supervisor",
+        _route_from_supervisor,
+        {
+            "planner":    "planner",
+            "hypothesis": "hypothesis",
+            "coding":     "coding",
+            "draft":      "draft",
+            "reviewer":   "reviewer",
+            END:           END,
+        },
     )
 
-    return builder.compile(checkpointer=MemorySaver())
+    # Every agent returns to supervisor
+    for agent in ("planner", "hypothesis", "coding", "draft", "reviewer"):
+        b.add_edge(agent, "supervisor")
+
+    return b.compile(checkpointer=MemorySaver())
 
 
 research_graph = build_graph()

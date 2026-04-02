@@ -21,7 +21,7 @@ from prompts.draft import (
     SECTION_WRITE_SYSTEM,
     SECTION_WRITE_PROMPT,
 )
-from utils.llm_utils import llm_response
+from utils.llm_utils import llm_response, llm_stream
 
 
 async def draft_node(state: dict) -> dict:
@@ -58,7 +58,7 @@ async def draft_node(state: dict) -> dict:
         description = section.get("description", "")
         depends_on = section.get("depends_on", [])
 
-        await conn.stream_text("draft", f"Writing: {title}...\n")
+        await conn.stream_text("draft", f"\n### {title}\n")
 
         prior_sections = "\n\n".join(
             f"### {dep}\n{written[dep]}"
@@ -74,14 +74,17 @@ async def draft_node(state: dict) -> dict:
             plot_list=plot_list,
             prior_sections=prior_sections,
         )
-        section_text, _ = await llm_response(
+        # Stream each section token-by-token as it is generated
+        section_text, _ = await llm_stream(
             prompt=write_prompt,
             system=SECTION_WRITE_SYSTEM,
+            agent="draft",
+            conn=conn,
         )
         body = _extract_latex(section_text)
         written[key] = body
 
-        # Send section to extension for display
+        # Also send a structured draft_section event for the UI panel
         await conn.send({
             "type": "draft_section",
             "section_key": key,
@@ -97,7 +100,7 @@ async def draft_node(state: dict) -> dict:
     full_draft = "\n\n".join(full_latex_parts)
     await conn.stream_text("draft", "\nPaper draft complete.\n")
 
-    return {**state, "draft": full_draft}
+    return {**state, "draft": full_draft, "last_completed_agent": "draft"}
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────

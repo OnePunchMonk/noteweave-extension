@@ -50,6 +50,11 @@ def _openai_client(api_key: str):
     return OpenAI(api_key=api_key)
 
 
+def _async_openai_client(api_key: str):
+    from openai import AsyncOpenAI
+    return AsyncOpenAI(api_key=api_key)
+
+
 async def llm_response(
     prompt: str,
     system: str,
@@ -86,6 +91,49 @@ async def llm_response(
         {"role": "assistant", "content": text},
     ]
     return text, new_history
+
+
+async def llm_stream(
+    prompt: str,
+    system: str,
+    agent: str,
+    conn,                           # core.session.ConnectionState
+    history: list[dict] | None = None,
+    temperature: float = 0.7,
+) -> tuple[str, list[dict]]:
+    """
+    Async OpenAI streaming call — sends each token directly to the WebSocket
+    as it arrives (real streaming, not fake chunking).
+    Returns (full_text, updated_history).
+    """
+    api_key = _resolve_key("openai_api_key", "OPENAI_API_KEY")
+
+    messages: list[dict] = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.extend(history or [])
+    messages.append({"role": "user", "content": prompt})
+
+    client = _async_openai_client(api_key)
+    full = ""
+
+    stream = await client.chat.completions.create(
+        model=GENERAL_MODEL,
+        messages=messages,
+        temperature=temperature,
+        stream=True,
+    )
+    async for chunk in stream:
+        delta = chunk.choices[0].delta.content or ""
+        if delta:
+            full += delta
+            await conn.send({"type": "stream", "agent": agent, "text": delta})
+
+    new_history = list(history or []) + [
+        {"role": "user",      "content": prompt},
+        {"role": "assistant", "content": full},
+    ]
+    return full, new_history
 
 
 async def llm_structured(

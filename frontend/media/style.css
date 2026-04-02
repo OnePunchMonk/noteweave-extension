@@ -257,6 +257,73 @@ body {
 }
 #btn-save-keys:hover { background: var(--rose); color: var(--text); }
 
+/* ── Pipeline progress bar ──────────────────────────────────────────────────── */
+#pipeline-bar {
+    display: flex;
+    align-items: center;
+    padding: 7px 14px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    gap: 0;
+}
+
+.pipe-step {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+}
+
+.pipe-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--faint);
+    border: 1.5px solid var(--border-soft);
+    transition: background 0.35s, border-color 0.35s, box-shadow 0.35s;
+}
+
+.pipe-label {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    color: var(--faint);
+    transition: color 0.35s;
+    user-select: none;
+}
+
+.pipe-line {
+    flex: 1;
+    height: 1.5px;
+    background: var(--border-soft);
+    margin-bottom: 13px;   /* aligns with dot center */
+    transition: background 0.5s;
+    min-width: 8px;
+}
+.pipe-line.done { background: var(--olive); }
+
+/* done state */
+.pipe-step.done .pipe-dot   { background: var(--olive); border-color: var(--olive); }
+.pipe-step.done .pipe-label { color: var(--olive); }
+
+/* active state — per-stage colors */
+.pipe-step.active .pipe-label { color: var(--text); font-weight: 800; }
+.pipe-step.active .pipe-dot   { animation: pipePulse 1.1s ease-in-out infinite; }
+
+#pipe-plan.active     .pipe-dot { background: var(--rose);  border-color: var(--rose);  box-shadow: 0 0 5px var(--rose); }
+#pipe-research.active .pipe-dot { background: #7a9a60;      border-color: #7a9a60;      box-shadow: 0 0 5px #7a9a60; }
+#pipe-code.active     .pipe-dot { background: #9a8a3a;      border-color: #9a8a3a;      box-shadow: 0 0 5px #9a8a3a; }
+#pipe-write.active    .pipe-dot { background: #8060a0;      border-color: #8060a0;      box-shadow: 0 0 5px #8060a0; }
+#pipe-review.active   .pipe-dot { background: #c07050;      border-color: #c07050;      box-shadow: 0 0 5px #c07050; }
+
+@keyframes pipePulse {
+    0%, 100% { opacity: 1;   transform: scale(1); }
+    50%       { opacity: 0.4; transform: scale(0.75); }
+}
+
 /* ── Messages ───────────────────────────────────────────────────────────────── */
 #messages {
     flex: 1;
@@ -394,6 +461,19 @@ body {
 .agent-switch-desc {
     font-size: 11px;
     color: var(--faint);
+}
+
+/* Active streaming indicator on agent-switch row */
+.agent-switch.streaming::after {
+    content: '';
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: currentColor;
+    margin-left: auto;
+    opacity: 0.7;
+    animation: pipePulse 0.9s ease-in-out infinite;
 }
 
 /* ── Draft sections ─────────────────────────────────────────────────────────── */

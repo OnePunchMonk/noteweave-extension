@@ -122,9 +122,10 @@ async def coding_node(state: dict) -> dict:
 
     return {
         **state,
-        "dataset_snippet": dataset_snippet,
-        "experiment_results": experiment_results,
-        "plots": plots,
+        "dataset_snippet":      dataset_snippet,
+        "experiment_results":   experiment_results,
+        "plots":                plots,
+        "last_completed_agent": "coding",
     }
 
 
