@@ -26,11 +26,14 @@ async def planner_node(state: dict) -> dict:
 
     for turn in range(3):  # up to 3 turns — high-level already covered by orchestrator
         if turn == 0:
-            # Seed with the conversation summary so planner has full context
+            # Seed with the conversation summary so planner has full context.
+            # Instruct the LLM to check what is already covered before asking anything.
             seed_prompt = (
-                f"Here is the conversation summary from the user's onboarding:\n\n"
-                f"{conversation_summary}\n\n"
-                f"Please ask any remaining clarifying questions to finalize the research plan."
+                f"Conversation summary:\n\n{conversation_summary}\n\n"
+                f"Check the summary against the five required items (topic, dataset, baselines, "
+                f"compute, PDF preference). If all are covered, set ready=true immediately and "
+                f"write the requirements paragraph — ask nothing. "
+                f"If any item is missing, ask only about those gaps."
                 if conversation_summary
                 else history[-1]["content"]
             )
