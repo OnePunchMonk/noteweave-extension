@@ -15,11 +15,16 @@ export type BackendMessage =
     | { type: 'done';           message: string }
     | { type: 'error';          message: string };
 
+const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 16000]; // 5 attempts
+
 /** Manages the WebSocket connection to the NoteWeave backend. */
 export class AgentClient {
     private ws: WebSocket | null = null;
     private sessionId: string;
     private fsBridge: FileSystemBridge;
+    private _destroyed = false;
+    private _reconnectAttempt = 0;
+    private _reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
     constructor(
         private readonly onMessage: (msg: BackendMessage) => void,
@@ -32,6 +37,8 @@ export class AgentClient {
     }
 
     connect(): void {
+        if (this._destroyed) { return; }
+
         const config = vscode.workspace.getConfiguration('noteweave');
         const backendUrl: string = config.get('backendUrl', 'ws://localhost:7432');
         const url = `${backendUrl}/ws/${this.sessionId}`;
@@ -39,6 +46,8 @@ export class AgentClient {
         this.ws = new WebSocket(url);
 
         this.ws.onopen = () => {
+            this._reconnectAttempt = 0; // reset backoff on successful connect
+
             // Tell the backend which workspace we're in
             this.send({ type: 'workspace_path', path: this.workspacePath });
 
@@ -61,11 +70,26 @@ export class AgentClient {
         };
 
         this.ws.onerror = () => {
-            this.onMessage({ type: 'error', message: 'WebSocket connection error. Is the backend running?' });
+            // onerror is always followed by onclose — let onclose handle reconnect
         };
 
         this.ws.onclose = () => {
-            this.onMessage({ type: 'stream', agent: 'system', text: '\nDisconnected from backend.\n' });
+            if (this._destroyed) { return; }
+
+            if (this._reconnectAttempt < RECONNECT_DELAYS_MS.length) {
+                const delay = RECONNECT_DELAYS_MS[this._reconnectAttempt];
+                this._reconnectAttempt++;
+                this.onMessage({
+                    type: 'stream', agent: 'system',
+                    text: `\nDisconnected — reconnecting in ${delay / 1000}s (attempt ${this._reconnectAttempt}/${RECONNECT_DELAYS_MS.length})...\n`,
+                });
+                this._reconnectTimer = setTimeout(() => this.connect(), delay);
+            } else {
+                this.onMessage({
+                    type: 'error',
+                    message: 'Backend unreachable after 5 attempts. Restart the backend, then reload the panel.',
+                });
+            }
         };
     }
 
@@ -84,6 +108,8 @@ export class AgentClient {
     }
 
     disconnect(): void {
+        this._destroyed = true;
+        if (this._reconnectTimer) { clearTimeout(this._reconnectTimer); }
         this.ws?.close();
     }
 
