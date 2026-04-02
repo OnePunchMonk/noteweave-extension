@@ -10,7 +10,7 @@ from __future__ import annotations
 from core.session import registry
 from prompts.planner import planner_system_with_summary
 from schemas.planner import PlannerDecision
-from utils.llm_utils import llm_structured
+from utils.llm_utils import llm_stream, llm_structured
 
 
 async def planner_node(state: dict) -> dict:
@@ -43,14 +43,29 @@ async def planner_node(state: dict) -> dict:
             user_msg = await conn.wait_user_message()
             history.append({"role": "user", "content": user_msg})
 
-        decision, history = await llm_structured(
+        # Stream the visible response token-by-token first
+        response_text, _ = await llm_stream(
             prompt=user_msg,
+            system=system,
+            agent="planner",
+            conn=conn,
+            history=history[:-1] if turn > 0 else [],
+        )
+
+        # Then do a structured call to check readiness and extract requirements
+        # (compact prompt — just the streamed response + state check)
+        routing_prompt = (
+            f"You just responded to the user with:\n\n{response_text}\n\n"
+            f"Based on that response and the context, fill in the PlannerDecision fields. "
+            f"Set ready=true only if you have all five items from the system prompt. "
+            f"Copy your response text into the response field."
+        )
+        decision, history = await llm_structured(
+            prompt=routing_prompt,
             response_model=PlannerDecision,
             system=system,
             history=history[:-1] if turn > 0 else [],
         )
-
-        await conn.stream_text("planner", decision.response)
 
         if decision.ready:
             user_requirements = decision.requirements

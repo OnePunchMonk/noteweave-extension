@@ -183,6 +183,7 @@
         setStatus('ready', 'connected');
         setAgent('system');
         resetPipelineBar();
+        _currentGroup = _currentGroupContent = _currentSwitchRow = null;
     }
 
     // ── Keys panel ────────────────────────────────────────────────────────────
@@ -326,6 +327,9 @@
                 setStatus('done', 'done');
                 setAgent('system');
                 updatePipelineBar('', true);
+                if (_currentGroup) { _currentGroup.classList.add('done'); }
+                _currentSwitchRow && _currentSwitchRow.classList.remove('streaming');
+                _currentGroup = _currentGroupContent = _currentSwitchRow = null;
                 // Save session to history
                 const firstUser = currentSessionMsgs.find(m => m.type === 'user');
                 recordSession(firstUser ? firstUser.text.slice(0, 80) : 'Session');
@@ -369,25 +373,61 @@
         messagesEl.appendChild(div);
     }
 
-    let _lastAgentSwitchEl = null;   // track for streaming class
+    let _currentGroup     = null;   // .agent-group wrapper for the active agent
+    let _currentGroupContent = null;  // .agent-group-content div (messages go here)
+    let _currentSwitchRow = null;   // .agent-switch-row header for streaming indicator
+
+    // Append agent content to the current group, or fall back to messagesEl
+    function _groupAppend(el) {
+        (_currentGroupContent || messagesEl).appendChild(el);
+    }
 
     function appendAgentSwitch(agent, description) {
-        // Remove streaming class from previous switch row
-        if (_lastAgentSwitchEl) { _lastAgentSwitchEl.classList.remove('streaming'); }
-        _lastAgentSwitchEl = _appendAgentSwitchEl(agent, description);
-        _lastAgentSwitchEl.classList.add('streaming');
+        finalizeStream();
+
+        // Mark previous group as done
+        if (_currentGroup) { _currentGroup.classList.add('done'); }
+        if (_currentSwitchRow) { _currentSwitchRow.classList.remove('streaming'); }
+
+        // Build new group
+        const group = document.createElement('div');
+        group.className = `agent-group`;
+        group.dataset.agent = agent;
+
+        const row = document.createElement('div');
+        row.className = 'agent-switch-row streaming';
+        row.innerHTML = `<span class="agent-group-dot ${escapeHtml(agent)}"></span>
+            <span class="agent-switch-name">${escapeHtml(agent)}</span>
+            <span class="agent-switch-desc">— ${escapeHtml(description)}</span>`;
+
+        const content = document.createElement('div');
+        content.className = 'agent-group-content';
+
+        group.appendChild(row);
+        group.appendChild(content);
+        messagesEl.appendChild(group);
+
+        _currentGroup       = group;
+        _currentGroupContent = content;
+        _currentSwitchRow   = row;
+
         currentSessionMsgs.push({ type: 'switch', agent, desc: description });
         scrollBottom();
     }
 
     function _appendAgentSwitchEl(agent, description) {
-        const div = document.createElement('div');
-        div.className = 'agent-switch';
-        div.innerHTML = `<span class="agent-dot ${escapeHtml(agent)}"></span>
-            <span class="agent-switch-name">${escapeHtml(agent)}</span>
-            <span class="agent-switch-desc">— ${escapeHtml(description)}</span>`;
-        messagesEl.appendChild(div);
-        return div;
+        // Used by history replay — creates a group without setting current state
+        const group = document.createElement('div');
+        group.className = 'agent-group done';
+        group.innerHTML = `
+            <div class="agent-switch-row">
+                <span class="agent-group-dot ${escapeHtml(agent)}"></span>
+                <span class="agent-switch-name">${escapeHtml(agent)}</span>
+                <span class="agent-switch-desc">— ${escapeHtml(description)}</span>
+            </div>
+            <div class="agent-group-content"></div>`;
+        messagesEl.appendChild(group);
+        return group;
     }
 
     function appendStream(agent, text) {
@@ -397,10 +437,9 @@
             currentStreamMsg.className = 'msg agent';
             currentStreamMsg.dataset.agent = agent;
             currentStreamMsg.innerHTML = `<div class="msg-role">${escapeHtml(agent)}</div><div class="msg-body streaming"></div>`;
-            messagesEl.appendChild(currentStreamMsg);
+            _groupAppend(currentStreamMsg);
         }
-        const body = currentStreamMsg.querySelector('.msg-body');
-        body.textContent += text;
+        currentStreamMsg.querySelector('.msg-body').textContent += text;
         scrollBottom();
     }
 
@@ -409,16 +448,15 @@
             const body = currentStreamMsg.querySelector('.msg-body');
             if (body) {
                 body.classList.remove('streaming');
-                const agent = currentStreamMsg.dataset.agent || 'agent';
-                currentSessionMsgs.push({ type: 'agent', agent, text: body.textContent });
+                currentSessionMsgs.push({
+                    type: 'agent',
+                    agent: currentStreamMsg.dataset.agent || 'agent',
+                    text: body.textContent,
+                });
             }
             currentStreamMsg = null;
         }
-        // Remove streaming indicator from the agent-switch row
-        if (_lastAgentSwitchEl) {
-            _lastAgentSwitchEl.classList.remove('streaming');
-            _lastAgentSwitchEl = null;
-        }
+        if (_currentSwitchRow) { _currentSwitchRow.classList.remove('streaming'); }
     }
 
     function appendAgentMessage(agent, text) {
@@ -431,7 +469,7 @@
         const div = document.createElement('div');
         div.className = 'msg agent';
         div.innerHTML = `<div class="msg-role">${escapeHtml(agent)}</div><div class="msg-body">${escapeHtml(text)}</div>`;
-        messagesEl.appendChild(div);
+        _groupAppend(div);
     }
 
     function appendDraftSection(title, content) {
@@ -443,7 +481,7 @@
                 <div class="draft-section-title">${escapeHtml(title)}</div>
                 <pre>${escapeHtml(content)}</pre>
             </div>`;
-        messagesEl.appendChild(div);
+        _groupAppend(div);
         currentSessionMsgs.push({ type: 'agent', agent: 'draft', text: `${title}\n${content}` });
         scrollBottom();
     }

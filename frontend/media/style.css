@@ -422,33 +422,69 @@ body {
 }
 .history-banner-new:hover { background: var(--rose-dk); }
 
-/* ── Agent switch divider ───────────────────────────────────────────────────── */
-.agent-switch {
+/* ── Vertical agent timeline ────────────────────────────────────────────────── */
+.agent-group {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Vertical connecting line from dot downward to next group */
+.agent-group::after {
+    content: '';
+    position: absolute;
+    left: 19px;          /* center of the 10px dot (8px left-pad + 5px) */
+    top: 26px;           /* just below the dot */
+    bottom: 0;
+    width: 1.5px;
+    background: var(--border-soft);
+    transition: background 0.4s;
+}
+.agent-group.done::after { background: var(--olive); opacity: 0.5; }
+
+/* Header row: dot + name + description */
+.agent-switch-row {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 6px 12px;
-    margin: 6px 0 2px;
+    padding: 7px 12px 7px 8px;
+    background: var(--surface);
     border-top: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
-    background: var(--surface);
-    font-size: 11px;
+    position: relative;
+    z-index: 1;
 }
 
-.agent-dot {
-    width: 7px;
-    height: 7px;
+/* Animated trailing dot while streaming */
+.agent-switch-row.streaming::after {
+    content: '';
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--muted);
+    margin-left: auto;
+    animation: pipePulse 0.9s ease-in-out infinite;
+}
+
+/* The colored dot */
+.agent-group-dot {
+    width: 10px;
+    height: 10px;
     border-radius: 50%;
     flex-shrink: 0;
+    border: 1.5px solid var(--border-soft);
+    background: var(--faint);
+    transition: background 0.3s, border-color 0.3s, box-shadow 0.3s;
 }
 
-.agent-dot.orchestrator { background: var(--rose); }
-.agent-dot.planner      { background: var(--blue); }
-.agent-dot.hypothesis   { background: #7a9a60; }
-.agent-dot.coding       { background: #9a8a3a; }
-.agent-dot.draft        { background: #8060a0; }
-.agent-dot.reviewer     { background: #c07050; }
-.agent-dot.system       { background: var(--faint); }
+.agent-group-dot.orchestrator { background: var(--rose);  border-color: var(--rose);  box-shadow: 0 0 5px var(--rose); }
+.agent-group-dot.planner      { background: var(--blue);  border-color: var(--blue);  box-shadow: 0 0 5px var(--blue); }
+.agent-group-dot.hypothesis   { background: #7a9a60;      border-color: #7a9a60;      box-shadow: 0 0 5px #7a9a60; }
+.agent-group-dot.coding       { background: #9a8a3a;      border-color: #9a8a3a;      box-shadow: 0 0 5px #9a8a3a; }
+.agent-group-dot.draft        { background: #8060a0;      border-color: #8060a0;      box-shadow: 0 0 5px #8060a0; }
+.agent-group-dot.reviewer     { background: #c07050;      border-color: #c07050;      box-shadow: 0 0 5px #c07050; }
+.agent-group.done .agent-group-dot { background: var(--olive); border-color: var(--olive); box-shadow: none; }
 
 .agent-switch-name {
     font-weight: 700;
@@ -463,18 +499,21 @@ body {
     color: var(--faint);
 }
 
-/* Active streaming indicator on agent-switch row */
-.agent-switch.streaming::after {
-    content: '';
-    display: inline-block;
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: currentColor;
-    margin-left: auto;
-    opacity: 0.7;
-    animation: pipePulse 0.9s ease-in-out infinite;
+/* Content area — indented past the vertical line */
+.agent-group-content {
+    padding: 4px 12px 6px 34px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    position: relative;
+    z-index: 1;
 }
+
+/* Messages inside groups: no side padding (already indented by group-content) */
+.agent-group-content .msg.agent  { padding: 2px 0; }
+.agent-group-content .msg.system { padding: 2px 0; }
+/* Hide redundant role label inside groups — the header row already shows the agent */
+.agent-group-content .msg-role   { display: none; }
 
 /* ── Draft sections ─────────────────────────────────────────────────────────── */
 .draft-section {
