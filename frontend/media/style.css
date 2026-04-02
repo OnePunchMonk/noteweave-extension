@@ -587,15 +587,20 @@ body {
 }
 
 .status-dot {
-    width: 6px;
-    height: 6px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
-    background: var(--faint);
-    transition: background 0.3s;
+    background: #c04040;   /* default: disconnected = red */
+    transition: background 0.3s, box-shadow 0.3s;
 }
 
-.status-dot.active { background: var(--rose); animation: pulse 1.2s ease-in-out infinite; }
-.status-dot.done   { background: var(--olive); }
+/* WebSocket states */
+.status-dot.connected    { background: #4a9a4a; box-shadow: 0 0 4px #4a9a4a; }   /* green = connected/ready */
+.status-dot.waiting      { background: #a09030; box-shadow: 0 0 4px #a09030; }   /* yellow = waiting for user */
+.status-dot.active       { background: var(--rose); box-shadow: 0 0 4px var(--rose); animation: pulse 1.2s ease-in-out infinite; }  /* rose = agent running */
+.status-dot.done         { background: var(--olive); box-shadow: 0 0 4px var(--olive); }  /* olive = session done */
+.status-dot.disconnected { background: #c04040; box-shadow: none; }               /* red = disconnected */
+
 @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.35} }
 
 #btn-send {

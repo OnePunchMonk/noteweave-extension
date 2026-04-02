@@ -70,8 +70,20 @@ async def supervisor_node(state: dict) -> dict:
             history.append({"role": "user", "content": raw})
             user_msg = raw
         else:
-            # There is already an unprocessed user message at the end of history
             user_msg = history[-1]["content"]
+
+        # ── On session_init just greet and wait — no LLM routing needed ──────
+        if user_msg == "[SYSTEM: session_init]":
+            await conn.stream_text(
+                "orchestrator",
+                "Hey! I'm NoteWeave — your AI research assistant.\n\n"
+                "Tell me what you'd like to research and I'll search the literature, "
+                "run experiments, and draft a paper for you.",
+            )
+            await conn.send({"type": "waiting_input"})
+            raw = await conn.wait_user_message()
+            history = [{"role": "user", "content": raw}]
+            user_msg = raw
 
         # ── Ask the supervisor LLM ────────────────────────────────────────────
         prompt = f"{state_ctx}\n\nInput: {user_msg}"

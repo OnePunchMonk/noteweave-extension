@@ -57,12 +57,18 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str) -> None:
             if t == "workspace_path":
                 conn.workspace_path = msg["path"]
 
+            elif t == "init":
+                # Frontend signals it's ready — start the supervisor immediately
+                # so it can greet the user without waiting for a first message.
+                if not runner.is_running():
+                    runner.start("[SYSTEM: session_init]")
+
             elif t == "message":
                 if not runner.is_running():
-                    # First message — start the pipeline
+                    # Fallback: user typed before init was handled
                     runner.start(msg["text"])
                 else:
-                    # Follow-up during planner multi-turn conversation
+                    # Follow-up during conversation
                     await conn.user_queue.put(msg["text"])
 
             elif t == "exec_result":

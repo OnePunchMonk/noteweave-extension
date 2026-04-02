@@ -59,12 +59,15 @@ export class AgentClient {
                 s2_api_key:        this.userKeys.s2_api_key,
             });
 
+            // Signal the UI: WebSocket is live (green dot)
+            this.onMessage({ type: 'ws_status', state: 'connected' } as any);
+
             if (isReconnect) {
                 // Backend restarted — all pipeline state was wiped.
-                // Tell the UI to show a session-reset banner.
                 this.onMessage({ type: 'backend_restarted' } as any);
             } else {
-                this.onMessage({ type: 'stream', agent: 'system', text: 'Connected to NoteWeave backend.\n' });
+                // Kick off the supervisor immediately — no need for user to type first.
+                this.send({ type: 'init' });
             }
         };
 
@@ -79,6 +82,9 @@ export class AgentClient {
 
         this.ws.onclose = () => {
             if (this._destroyed) { return; }
+
+            // Signal disconnected state (red dot)
+            this.onMessage({ type: 'ws_status', state: 'disconnected' } as any);
 
             if (this._reconnectAttempt < RECONNECT_DELAYS_MS.length) {
                 const delay = RECONNECT_DELAYS_MS[this._reconnectAttempt];

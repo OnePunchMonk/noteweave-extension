@@ -180,7 +180,7 @@
         currentSessionMsgs = [];
         sendBtn.disabled = false;
         inputEl.placeholder = 'Describe your research goal…';
-        setStatus('ready', false);
+        setStatus('ready', 'connected');
         setAgent('system');
         resetPipelineBar();
     }
@@ -223,7 +223,7 @@
         vscode.postMessage({ type: 'userMessage', text });
         inputEl.value = '';
         sendBtn.disabled = true;
-        setStatus('active', true);
+        setStatus('thinking', 'active');
     }
 
     sendBtn.addEventListener('click', sendMessage);
@@ -273,7 +273,7 @@
                 finalizeStream();
                 setAgent(msg.agent);
                 appendAgentSwitch(msg.agent, msg.description);
-                setStatus(msg.agent, true);
+                setStatus(msg.agent, 'active');
                 updatePipelineBar(msg.agent);
                 break;
 
@@ -299,6 +299,14 @@
                 }
                 break;
 
+            case 'ws_status':
+                if (msg.state === 'connected') {
+                    setStatus('ready', 'connected');
+                } else {
+                    setStatus('offline', 'disconnected');
+                }
+                break;
+
             case 'backend_restarted':
                 finalizeStream();
                 showBackendRestartedBanner();
@@ -308,14 +316,14 @@
                 finalizeStream();
                 sendBtn.disabled = false;
                 inputEl.focus();
-                setStatus('ready', false);
+                setStatus('waiting', 'waiting');
                 break;
 
             case 'done':
                 finalizeStream();
                 sendBtn.disabled = false;
                 appendSystemMessage(`✓ ${msg.message}`);
-                setStatus('done', false);
+                setStatus('done', 'done');
                 setAgent('system');
                 updatePipelineBar('', true);
                 // Save session to history
@@ -327,7 +335,7 @@
                 finalizeStream();
                 sendBtn.disabled = false;
                 appendErrorMessage(msg.message);
-                setStatus('ready', false);
+                setStatus('waiting', 'waiting');
                 setAgent('system');
                 recordSession('Error session');
                 break;
@@ -335,9 +343,9 @@
     });
 
     // ── Status indicator ──────────────────────────────────────────────────────
-    function setStatus(label, active) {
+    function setStatus(label, dotClass) {
         statusText.textContent = label;
-        statusDot.className = 'status-dot' + (active ? ' active' : (label === 'done' ? ' done' : ''));
+        statusDot.className = `status-dot ${dotClass || ''}`.trim();
     }
 
     // ── DOM helpers ───────────────────────────────────────────────────────────
