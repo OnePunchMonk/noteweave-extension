@@ -25,12 +25,18 @@ class ConnectionState:
     # Only non-empty strings are stored (empty strings are ignored).
     user_keys: dict = field(default_factory=dict)
 
+    # Agent behaviour mode set by the frontend ("auto" | "ask" | "plan")
+    agent_mode: str = "auto"
+    # Effort level set by the frontend ("low" | "medium" | "high")
+    agent_effort: str = "medium"
+
     # Queues — messages arriving FROM the extension are routed here by the WS handler
     user_queue: asyncio.Queue = field(default_factory=asyncio.Queue)
     exec_queue: asyncio.Queue = field(default_factory=asyncio.Queue)
     approval_queue: asyncio.Queue = field(default_factory=asyncio.Queue)
     file_queue: asyncio.Queue = field(default_factory=asyncio.Queue)
     dataset_queue: asyncio.Queue = field(default_factory=asyncio.Queue)
+    tool_approval_queue: asyncio.Queue = field(default_factory=asyncio.Queue)
 
     def __repr__(self) -> str:
         """Exclude user_keys from repr so API keys never appear in logs/tracebacks."""

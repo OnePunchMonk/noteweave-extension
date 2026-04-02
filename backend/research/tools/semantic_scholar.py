@@ -287,6 +287,7 @@ class SemanticScholarSearchTool(BaseTool):
                 continue
 
             print(f"[S2] Downloading: {title[:60]}...")
+            print(f"[S2]   url: {pdf_url}")
             cmd = [
                 "curl", "-s", "-L", "--max-time", "120",
                 "-o", local_path,
@@ -297,7 +298,11 @@ class SemanticScholarSearchTool(BaseTool):
                 print(f"[S2] Saved: {filename}")
                 downloaded.append(local_path)
             else:
+                size = os.path.getsize(local_path) if os.path.exists(local_path) else 0
                 print(f"[S2] Failed to download: {title[:60]}")
+                print(f"[S2]   returncode={result.returncode}, file_size={size}B")
+                if result.stderr.strip():
+                    print(f"[S2]   stderr: {result.stderr.strip()[:300]}")
                 if os.path.exists(local_path):
                     os.remove(local_path)
 

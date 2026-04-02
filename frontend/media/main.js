@@ -97,14 +97,6 @@
         currentSessionMsgs = [];
     }
 
-    // ── History panel ─────────────────────────────────────────────────────────
-    btnHistory.addEventListener('click', () => {
-        historyPanel.classList.toggle('hidden');
-        if (!historyPanel.classList.contains('hidden')) {
-            renderHistoryList();
-            keysPanel.classList.add('hidden');
-        }
-    });
 
     btnClearHist.addEventListener('click', () => {
         saveHistory([]);
@@ -186,11 +178,122 @@
         _currentGroup = _currentGroupContent = _currentSwitchRow = null;
     }
 
+    // ── New-chat button ───────────────────────────────────────────────────────
+    document.getElementById('btn-new-chat')?.addEventListener('click', () => {
+        historyPanel.classList.add('hidden');
+        keysPanel.classList.add('hidden');
+        modesPanel.classList.add('hidden');
+        startNewSession();
+    });
+
+    // ── History panel ─────────────────────────────────────────────────────────
+    btnHistory.addEventListener('click', () => {
+        historyPanel.classList.toggle('hidden');
+        if (!historyPanel.classList.contains('hidden')) {
+            keysPanel.classList.add('hidden');
+            modesPanel.classList.add('hidden');
+            renderHistoryList();
+        }
+    });
+
+    // ── Modes panel ───────────────────────────────────────────────────────────
+    const modesPanel       = document.getElementById('modes-panel');
+    const btnMode          = document.getElementById('btn-mode');
+    const toolApprovalPanel = document.getElementById('tool-approval-panel');
+    const btnToolApprove   = document.getElementById('btn-tool-approve');
+    const btnToolDeny      = document.getElementById('btn-tool-deny');
+
+    let currentMode   = 'auto';   // 'ask' | 'auto' | 'plan'
+    let currentEffort = 'medium'; // 'low' | 'medium' | 'high'
+    let _pendingToolCallId = null;
+
+    const MODE_LABELS = { ask: '✋ Ask', auto: '⚡ Auto', plan: '🗺 Plan' };
+
+    function setMode(mode) {
+        currentMode = mode;
+        btnMode.textContent = MODE_LABELS[mode] || mode;
+        btnMode.className = `input-icon-btn mode-btn ${mode}`;
+
+        // Update checkmarks
+        modesPanel.querySelectorAll('.mode-item').forEach(item => {
+            const check = item.querySelector('.mode-check');
+            const isSelected = item.dataset.mode === mode;
+            item.classList.toggle('selected', isSelected);
+            check.classList.toggle('hidden', !isSelected);
+        });
+
+        // Notify backend
+        vscode.postMessage({ type: 'agent_mode', mode, effort: currentEffort });
+        modesPanel.classList.add('hidden');
+    }
+
+    // Init default selection
+    setMode('auto');
+
+    btnMode.addEventListener('click', (e) => {
+        e.stopPropagation();
+        modesPanel.classList.toggle('hidden');
+        if (!modesPanel.classList.contains('hidden')) {
+            historyPanel.classList.add('hidden');
+            keysPanel.classList.add('hidden');
+        }
+    });
+
+    modesPanel.querySelectorAll('.mode-item').forEach(item => {
+        item.addEventListener('click', () => setMode(item.dataset.mode));
+    });
+
+    modesPanel.querySelectorAll('.effort-pill').forEach(pill => {
+        pill.addEventListener('click', () => {
+            modesPanel.querySelectorAll('.effort-pill').forEach(p => p.classList.remove('active'));
+            pill.classList.add('active');
+            currentEffort = pill.dataset.effort;
+            vscode.postMessage({ type: 'agent_mode', mode: currentMode, effort: currentEffort });
+        });
+    });
+
+    // Close modes panel when clicking outside
+    document.addEventListener('click', (e) => {
+        if (!modesPanel.contains(e.target) && e.target !== btnMode) {
+            modesPanel.classList.add('hidden');
+        }
+    });
+
+    // ── Tool approval ─────────────────────────────────────────────────────────
+    btnToolApprove.addEventListener('click', () => {
+        toolApprovalPanel.classList.add('hidden');
+        vscode.postMessage({ type: 'tool_approval', approved: true, id: _pendingToolCallId });
+        _pendingToolCallId = null;
+    });
+
+    btnToolDeny.addEventListener('click', () => {
+        toolApprovalPanel.classList.add('hidden');
+        vscode.postMessage({ type: 'tool_approval', approved: false, id: _pendingToolCallId });
+        _pendingToolCallId = null;
+    });
+
+    function showToolApproval(tool, args, callId) {
+        _pendingToolCallId = callId;
+        const icon = { read_file: '📄', write_file: '✏️', bash: '⬡', grep: '🔍' }[tool] || '⚙';
+        let argPreview = args;
+        try {
+            const parsed = JSON.parse(args);
+            argPreview = parsed.command || parsed.path || parsed.pattern || args;
+        } catch (_) {}
+
+        toolApprovalPanel.querySelector('.tool-approval-icon').textContent = icon;
+        toolApprovalPanel.querySelector('.tool-approval-name').textContent = tool;
+        toolApprovalPanel.querySelector('.tool-approval-args').textContent = String(argPreview).slice(0, 80);
+        toolApprovalPanel.classList.remove('hidden');
+        scrollBottom();
+    }
+
     // ── Keys panel ────────────────────────────────────────────────────────────
     btnKeys.addEventListener('click', () => {
         keysPanel.classList.toggle('hidden');
         if (!keysPanel.classList.contains('hidden')) {
             historyPanel.classList.add('hidden');
+            modesPanel.classList.add('hidden');
         }
     });
 
@@ -221,7 +324,7 @@
         const text = inputEl.value.trim();
         if (!text) { return; }
         appendUserMessage(text);
-        vscode.postMessage({ type: 'userMessage', text });
+        vscode.postMessage({ type: 'userMessage', text, mode: currentMode, effort: currentEffort });
         inputEl.value = '';
         sendBtn.disabled = true;
         setStatus('thinking', 'active');
@@ -280,6 +383,19 @@
 
             case 'stream':
                 appendStream(msg.agent, msg.text);
+                break;
+
+            case 'tool_call':
+                finalizeStream();
+                appendToolCall(msg.agent, msg.tool, msg.args);
+                break;
+
+            case 'tool_result':
+                appendToolResult(msg.tool, msg.result);
+                break;
+
+            case 'tool_approval_request':
+                showToolApproval(msg.tool, msg.args, msg.id);
                 break;
 
             case 'dataset_picker':
@@ -470,6 +586,60 @@
         div.className = 'msg agent';
         div.innerHTML = `<div class="msg-role">${escapeHtml(agent)}</div><div class="msg-body">${escapeHtml(text)}</div>`;
         _groupAppend(div);
+    }
+
+    // ── Tool call blocks (Claude Code style) ─────────────────────────────────
+
+    let _lastToolBlock = null;  // reuse when appending result to same tool call
+
+    const TOOL_ICONS = {
+        read_file:  '📄',
+        write_file: '✏️',
+        bash:       '⬡',
+        grep:       '🔍',
+    };
+
+    function appendToolCall(_agent, tool, argsJson) {
+        finalizeStream();
+        let argsDisplay = argsJson;
+        try {
+            const parsed = JSON.parse(argsJson);
+            // Show the most relevant arg as a short label
+            argsDisplay = parsed.command || parsed.path || parsed.pattern || argsJson;
+        } catch (_) {}
+
+        const block = document.createElement('div');
+        block.className = 'tool-block';
+        block.innerHTML = `
+            <div class="tool-header" title="${escapeHtml(argsJson)}">
+                <span class="tool-icon">${TOOL_ICONS[tool] || '⚙'}</span>
+                <span class="tool-name">${escapeHtml(tool)}</span>
+                <span class="tool-args">${escapeHtml(String(argsDisplay).slice(0, 80))}</span>
+                <span class="tool-spinner">…</span>
+            </div>
+            <div class="tool-output hidden"></div>`;
+
+        block.querySelector('.tool-header').addEventListener('click', () => {
+            block.querySelector('.tool-output').classList.toggle('hidden');
+        });
+
+        _groupAppend(block);
+        _lastToolBlock = block;
+        scrollBottom();
+    }
+
+    function appendToolResult(_tool, result) {
+        if (!_lastToolBlock) { return; }
+        const spinner = _lastToolBlock.querySelector('.tool-spinner');
+        if (spinner) { spinner.textContent = '✓'; spinner.className = 'tool-done'; }
+        const output = _lastToolBlock.querySelector('.tool-output');
+        if (output) {
+            output.textContent = result;
+            // Auto-expand if output is short enough to be useful at a glance
+            if (result.length < 300) { output.classList.remove('hidden'); }
+        }
+        _lastToolBlock = null;
+        scrollBottom();
     }
 
     function appendDraftSection(title, content) {

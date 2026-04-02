@@ -5,6 +5,8 @@ import { UserKeys } from './SidebarProvider';
 export type BackendMessage =
     | { type: 'agent_switch';   agent: string; description: string }
     | { type: 'stream';         agent: string; text: string }
+    | { type: 'tool_call';      agent: string; tool: string; args: string }
+    | { type: 'tool_result';    agent: string; tool: string; result: string }
     | { type: 'write_file';     path: string;  content: string }
     | { type: 'run_code';       command: string; cwd: string; iteration: number }
     | { type: 'request_file';   path: string }

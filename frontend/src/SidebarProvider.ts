@@ -53,6 +53,12 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 case 'dataset_choice':
                     this.client?.send(msg);
                     break;
+                case 'agent_mode':
+                    this.client?.send(msg);
+                    break;
+                case 'tool_approval':
+                    this.client?.send(msg);
+                    break;
             }
         });
 
@@ -152,8 +158,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     <div id="header">
       <span id="agent-badge">●  system</span>
       <span id="title">NoteWeave</span>
-      <button id="btn-history" title="Previous sessions" aria-label="Previous sessions">⏱</button>
-      <button id="btn-keys" title="API Key settings" aria-label="API key settings">⚙</button>
+      <div class="header-right">
+        <button id="btn-new-chat" title="New session" aria-label="New session">✎</button>
+        <button id="btn-history" title="Previous sessions" aria-label="Previous sessions">⏱</button>
+        <button id="btn-keys" title="API Key settings" aria-label="API key settings">⚙</button>
+      </div>
     </div>
 
     <!-- History panel (hidden by default) -->
@@ -225,11 +234,64 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       <button id="btn-approve">✓ Accept &amp; Finish</button>
       <button id="btn-cycle">↺ Revise (new cycle)</button>
     </div>
+    <!-- Modes panel (popup above input) -->
+    <div id="modes-panel" class="hidden">
+      <div class="modes-title">Mode</div>
+      <div class="mode-item" data-mode="ask">
+        <div class="mode-icon">✋</div>
+        <div class="mode-text">
+          <div class="mode-name">Ask before tools</div>
+          <div class="mode-desc">Approve each tool call before it runs</div>
+        </div>
+        <span class="mode-check hidden">✓</span>
+      </div>
+      <div class="mode-item" data-mode="auto">
+        <div class="mode-icon">⚡</div>
+        <div class="mode-text">
+          <div class="mode-name">Auto</div>
+          <div class="mode-desc">Run tools automatically without asking</div>
+        </div>
+        <span class="mode-check hidden">✓</span>
+      </div>
+      <div class="mode-item" data-mode="plan">
+        <div class="mode-icon">🗺</div>
+        <div class="mode-text">
+          <div class="mode-name">Plan mode</div>
+          <div class="mode-desc">Agents plan and describe actions — no execution</div>
+        </div>
+        <span class="mode-check hidden">✓</span>
+      </div>
+      <div class="modes-divider"></div>
+      <div class="effort-row">
+        <span class="effort-label">Effort</span>
+        <div class="effort-pills">
+          <button class="effort-pill" data-effort="low">Low</button>
+          <button class="effort-pill active" data-effort="medium">Medium</button>
+          <button class="effort-pill" data-effort="high">High</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tool approval panel (shown inline when mode=ask) -->
+    <div id="tool-approval-panel" class="hidden">
+      <div class="tool-approval-info">
+        <span class="tool-approval-icon">⚙</span>
+        <div class="tool-approval-body">
+          <span class="tool-approval-name"></span>
+          <span class="tool-approval-args"></span>
+        </div>
+      </div>
+      <div class="tool-approval-actions">
+        <button id="btn-tool-deny" class="tool-deny-btn">Deny</button>
+        <button id="btn-tool-approve" class="tool-approve-btn">Allow</button>
+      </div>
+    </div>
+
     <div id="input-area">
       <textarea id="input" placeholder="Describe your research goal…" rows="3"></textarea>
       <div class="input-actions">
         <div class="input-left-actions">
-          <button class="input-icon-btn" title="Commands">/</button>
+          <button id="btn-mode" class="input-icon-btn mode-btn" title="Agent mode">⚡ Auto</button>
         </div>
         <span class="status-indicator">
           <span id="status-dot" class="status-dot"></span>

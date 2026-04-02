@@ -85,6 +85,13 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str) -> None:
                     if k != "type" and isinstance(v, str) and v.strip()
                 }
 
+            elif t == "agent_mode":
+                conn.agent_mode   = msg.get("mode",   "auto")
+                conn.agent_effort = msg.get("effort", "medium")
+
+            elif t == "tool_approval":
+                await conn.tool_approval_queue.put(msg)
+
             elif t == "dataset_choice":
                 await conn.dataset_queue.put(msg)
 
