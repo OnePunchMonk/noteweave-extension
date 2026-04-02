@@ -43,10 +43,13 @@ class GraphRunner:
     async def _run(self, state: dict, config: dict) -> None:
         try:
             await research_graph.ainvoke(state, config=config)
+            await self.conn.send({"type": "done", "message": "Research session complete."})
         except asyncio.CancelledError:
             pass
         except Exception as exc:
-            await self.conn.send({"type": "error", "message": str(exc)})
-            raise
-        finally:
-            await self.conn.send({"type": "done", "message": "Research session complete."})
+            import traceback
+            detail = f"{type(exc).__name__}: {exc}"
+            tb = traceback.format_exc()
+            # Send full traceback to stderr for server logs; send readable summary to UI
+            print(f"[GraphRunner] pipeline error:\n{tb}", flush=True)
+            await self.conn.send({"type": "error", "message": detail})
