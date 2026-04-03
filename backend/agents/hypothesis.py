@@ -1,104 +1,192 @@
 """
-agents/hypothesis.py — Hypothesis agent node.
+agents/hypothesis.py — Hypothesis ReACT agent.
 
-Wraps noteweave's generate_temp_free_idea() which uses:
-  - noteweave/prompts/ideation.py  (SYSTEM_PROMPT_TEMPLATE, IDEA_GENERATION_PROMPT, IDEA_REFLECTION_PROMPT)
-  - SemanticScholarSearchTool for literature search
-  - AgentAction Pydantic model for structured dispatch
+Uses resxiv's full Orchestrator.run(brief) — one call that does:
+  search → rerank → select → download PDFs → E3 deep analysis → recommendation plan
 
-After ideation, generates instructions.md using prompts/coding.py::INSTRUCTIONS_SYSTEM.
+Returns: QuerySession with papers, analyses, and experimental plan.
 """
 from __future__ import annotations
 
 import asyncio
 import functools
 import json
-import os
+import logging
 
-from core.session import registry
-from prompts.coding import INSTRUCTIONS_SYSTEM, INSTRUCTIONS_PROMPT_TEMPLATE
-from utils.llm_utils import llm_with_tools, _resolve_key
+from agents.base import ReACTAgent, Tool, AgentResult
+from prompts.base import HYPOTHESIS_STATIC
 
-from research.perform_ideation_temp_free import generate_temp_free_idea
+logger = logging.getLogger(__name__)
 
 
-async def hypothesis_node(state: dict) -> dict:
-    conn = registry[state["session_id"]]
-    await conn.agent_banner(
-        "hypothesis",
-        "Searching literature and forming a research hypothesis...",
-    )
+class HypothesisAgent(ReACTAgent):
+    name = "hypothesis"
+    max_iterations = 6
+    static_prompt = HYPOTHESIS_STATIC
+    enable_bash = False
+    enable_read_file = True
+    enable_write_file = False
 
-    requirements = state.get("user_requirements", "")
-    use_extractor: bool = state.get("use_extractor", False)
-    cycle = state.get("cycle_count", 0)
-    prior_feedback = state.get("review_feedback", "")
+    def __init__(self, session) -> None:
+        super().__init__(session)
 
-    # On revision cycles, incorporate reviewer feedback into the workshop description
-    workshop_description = requirements
-    if cycle > 0 and prior_feedback:
-        workshop_description = (
-            f"{requirements}\n\n"
-            f"## Reviewer Feedback (Cycle {cycle})\n{prior_feedback}\n\n"
-            "Refine the hypothesis to address this feedback."
+        self.register_tool(Tool(
+            name="run_e3_critic",
+            description=(
+                "Run E3 enhanced two-pass critic on a paper or text. "
+                "Use this to deeply analyze a specific paper's content. "
+                "Returns a 13-section structured review."
+            ),
+            parameters={
+                "text": {"type": "string", "description": "Paper content to analyze"},
+                "domain": {"type": "string", "description": "Research domain (auto, nlp, cv, rl)"},
+                "title": {"type": "string", "description": "Paper title for display"},
+            },
+            execute=self._run_e3_critic,
+        ))
+
+        self.register_tool(Tool(
+            name="run_full_pipeline",
+            description=(
+                "Run the full resxiv pipeline: search S2+arXiv → rerank (SPECTER2) → "
+                "select papers → download PDFs → E3 deep analysis → trust ranking → "
+                "experimental plan generation. Takes the ResearchBrief and returns everything."
+            ),
+            parameters={
+                "brief_json": {"type": "string", "description": "ResearchBrief as JSON string"},
+            },
+            execute=self._run_full_pipeline,
+        ))
+
+    async def _run_e3_critic(self, session, text: str = "", domain: str = "auto", title: str = "") -> str:
+        from agents.tools_e3 import run_e3_critic
+        return await run_e3_critic(session, text=text, domain=domain, title=title)
+
+    async def _run_full_pipeline(self, session, brief_json: str = "") -> str:
+        """Run resxiv Orchestrator.run() — the full end-to-end pipeline."""
+        from resxiv.search.orchestrator import Orchestrator
+        from resxiv.search.models import ResearchBrief
+
+        brief_data = json.loads(brief_json) if brief_json else session.state.get("brief", {})
+
+        # Build ResearchBrief from stored data
+        brief = ResearchBrief(
+            system_description=brief_data.get("system_description", ""),
+            primary_metric=brief_data.get("primary_metric", "performance"),
+            current_value=float(brief_data.get("current_value", 0.0)),
+            target_value=float(brief_data.get("target_value", 0.0)),
+            dataset=brief_data.get("dataset", ""),
+            tried_so_far=brief_data.get("tried_so_far", ""),
+            prior_results=brief_data.get("prior_results", ""),
+            hardware=brief_data.get("hardware", "1x GPU"),
+            timeline_days=int(brief_data.get("timeline_days", 14)),
+            failure_condition=brief_data.get("failure_condition", "No improvement"),
+        )
+        # Optional fields
+        for field in ("current_method", "current_library", "domain", "falsifiable_question"):
+            if brief_data.get(field):
+                setattr(brief, field, brief_data[field])
+
+        await session.send_stream(
+            self.name,
+            "Running full resxiv pipeline: search → rerank → select → download → "
+            "deep analysis → recommendation...\nThis may take a few minutes.\n",
         )
 
-    extractor_note = " (+ deep PDF analysis)" if use_extractor else ""
-    await conn.stream_text("hypothesis", f"Searching Semantic Scholar for related work{extractor_note}...\n")
+        # Build config with S2 key and conservative rate limits
+        from resxiv.search.config import (
+            SearchConfig, RetrievalConfig, SourcesConfig,
+        )
+        from utils.llm_utils import _resolve_key
 
-    # generate_temp_free_idea is sync — run in thread pool so we don't block the event loop.
-    # Save ideas.json to the workspace so the user can inspect generated ideas.
-    workspace = conn.workspace_path or "."
-    idea_fname = os.path.join(workspace, "ideas.json")
+        cfg = SearchConfig()
+        cfg.semantic_scholar_key = _resolve_key("s2_api_key", "S2_API_KEY")
+        cfg.openai_key = _resolve_key("openai_api_key", "OPENAI_API_KEY")
+        # Conservative: fewer results per query to avoid S2 rate limits
+        cfg.retrieval = RetrievalConfig(results_per_query=10, top_n_after_rerank=8)
+        cfg.sources = SourcesConfig(semantic_scholar=True, arxiv=True)
 
-    s2_key     = _resolve_key("s2_api_key", "S2_API_KEY") or None
-    client, model = None, "openai/gpt-5.4-nano"
+        # Run orchestrator in thread pool (it's sync + blocking HTTP)
+        loop = asyncio.get_event_loop()
+        orchestrator = Orchestrator(cfg=cfg)
 
-    fn = functools.partial(
-        generate_temp_free_idea,
-        idea_fname,
-        client,
-        model,
-        workshop_description,
-        1,             # max_num_generations
-        3,             # num_reflections
-        False,         # reload_ideas
-        False,         # verbose
-        use_extractor, # download PDFs + run deep analysis if user opted in
-        s2_key,        # per-session S2 key — no os.environ mutation
-    )
-    loop = asyncio.get_event_loop()
-    ideas: list[dict] = await loop.run_in_executor(None, fn)
+        try:
+            query_session = await loop.run_in_executor(
+                None, functools.partial(orchestrator.run, brief),
+            )
+        except Exception as exc:
+            logger.exception("Resxiv orchestrator failed")
+            return f"Pipeline failed: {type(exc).__name__}: {exc}"
 
-    idea = ideas[0] if ideas else {}
-    await conn.stream_text(
-        "hypothesis",
-        f"**Idea:** {idea.get('Title', 'Untitled')}\n\n{idea.get('Abstract', '')}",
-    )
+        # Extract results
+        num_candidates = len(query_session.all_candidates) if hasattr(query_session, 'all_candidates') else 0
+        selected = query_session.selected_papers if hasattr(query_session, 'selected_papers') else []
+        records = query_session.paper_records if hasattr(query_session, 'paper_records') else []
 
-    # Build instructions.md — LLM can call run_extractor if user asked for deep PDF analysis
-    instructions_prompt = INSTRUCTIONS_PROMPT_TEMPLATE.format(
-        idea_json=json.dumps(idea, indent=2)
-    )
-    extractor_hint = (
-        "\n\nIMPORTANT: The user requested deep PDF analysis. "
-        "Call run_extractor with the paper IDs from the research to get full-paper analysis "
-        "before writing the instructions."
-        if use_extractor else ""
-    )
-    await conn.stream_text("hypothesis", "\n\nGenerating experiment instructions...\n")
-    instructions_md, _ = await llm_with_tools(
-        prompt=instructions_prompt + extractor_hint,
-        system=INSTRUCTIONS_SYSTEM,
-        agent="hypothesis",
-        conn=conn,
-    )
+        analyzed = sum(1 for r in records if r.analysis_complete) if records else 0
+        downloaded = sum(1 for r in records if r.pdf_downloaded) if records else 0
 
-    return {
-        **state,
-        "idea":                idea,
-        "instructions_md":     instructions_md,
-        "papers":              [],
-        "last_completed_agent": "hypothesis",
-        "completed_stages": state.get("completed_stages", []) + ["hypothesis"],
-    }
+        await session.send_stream(
+            self.name,
+            f"\nPipeline complete:\n"
+            f"  Papers found: {num_candidates}\n"
+            f"  Selected: {len(selected)}\n"
+            f"  Downloaded: {downloaded}\n"
+            f"  Analyzed (E3 critic): {analyzed}\n",
+        )
+
+        # Store in session state
+        session.state["query_session_id"] = str(query_session.session_id) if hasattr(query_session, 'session_id') else ""
+        session.state["papers"] = [
+            {
+                "title": getattr(p, 'title', ''),
+                "year": getattr(p, 'year', None),
+                "abstract": getattr(p, 'abstract', '')[:500],
+                "authors": getattr(p, 'authors', [])[:3],
+                "rerank_score": getattr(p, 'rerank_score', None),
+            }
+            for p in selected
+        ]
+        session.state["paper_records"] = [
+            {
+                "title": r.title,
+                "slug": r.slug,
+                "analysis_complete": r.analysis_complete,
+                "analysis_summary": r.analysis_summary if hasattr(r, 'analysis_summary') else {},
+            }
+            for r in records
+        ]
+
+        # Build summary
+        paper_list = "\n".join(
+            f"  {i}. {p['title']} ({p.get('year', '?')})"
+            for i, p in enumerate(session.state["papers"], 1)
+        )
+        return (
+            f"Pipeline complete. {len(selected)} papers selected and analyzed.\n"
+            f"Papers:\n{paper_list}\n"
+            f"Session ID: {session.state['query_session_id']}\n"
+            f"The experimental plan and analyses are stored on disk."
+        )
+
+    async def run(self, task: str, context: dict | None = None) -> AgentResult:
+        # Inject brief into task if available
+        brief = self.session.state.get("brief", {})
+        if brief:
+            task = f"{task}\n\nResearchBrief (from planner):\n```json\n{json.dumps(brief, indent=2, default=str)}\n```"
+            task += "\n\nThe brief is ready. Call run_full_pipeline immediately with this brief_json. Do NOT read files or ask questions."
+        else:
+            # No brief in session — tell agent to read it from workspace
+            task = (
+                f"{task}\n\n"
+                "No ResearchBrief in session state. Use read_file to load .noteweave/context_planner.md "
+                "(set limit=8000 to get the full file), extract the JSON brief from it, "
+                "then call run_full_pipeline with that brief_json."
+            )
+
+        result = await super().run(task, context)
+        return AgentResult(output={
+            "papers": self.session.state.get("papers", []),
+            "paper_records": self.session.state.get("paper_records", []),
+            "query_session_id": self.session.state.get("query_session_id", ""),
+        })

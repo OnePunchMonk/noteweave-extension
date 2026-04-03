@@ -1,8 +1,12 @@
 """
-main.py — FastAPI application entry point.
+main.py — NoteWeave backend server.
+
+All business logic, API keys, agents, and LLM calls live here.
+CLI and extension are thin clients that talk to this server.
 
 Start with:
-  uvicorn main:app --host 0.0.0.0 --port 7432 --reload
+  python main.py
+  # or: uvicorn main:app --host 0.0.0.0 --port 7432 --reload
 """
 from __future__ import annotations
 
@@ -14,20 +18,22 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from core.config import apply_env, get_settings
 from routes.health import router as health_router
+from routes.auth import router as auth_router
+from routes.chat import router as chat_router
+from routes.agents import router as agents_router
 from routes.websocket import router as ws_router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Push env vars so noteweave modules pick up API keys before first import
     apply_env()
     yield
 
 
 app = FastAPI(
-    title="NoteWeave Extension Backend",
-    description="Research pipeline backend for the NoteWeave VSCode extension.",
-    version="0.1.0",
+    title="NoteWeave Backend",
+    description="Research pipeline server — handles auth, LLM calls, agents, and search.",
+    version="0.2.0",
     lifespan=lifespan,
 )
 
@@ -39,9 +45,16 @@ app.add_middleware(
 )
 
 app.include_router(health_router)
+app.include_router(auth_router)
+app.include_router(chat_router)
+app.include_router(agents_router)
 app.include_router(ws_router)
 
 
 if __name__ == "__main__":
     s = get_settings()
+    print(f"\n  NoteWeave Backend — http://{s.host}:{s.port}")
+    print(f"  HTTP:  POST /auth/signup, /auth/login, /chat")
+    print(f"  HTTP:  POST /agents/hypothesis, /agents/coding, /agents/draft, /agents/review")
+    print(f"  WS:    ws://...:{s.port}/ws/{{session_id}}?token=... (full ReACT pipeline)\n")
     uvicorn.run("main:app", host=s.host, port=s.port, reload=True)

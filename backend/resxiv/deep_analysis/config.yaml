@@ -1,0 +1,50 @@
+# ============================================================
+# deep_analysis/config.yaml
+# Central configuration for the Deep Adversarial Paper Analysis engine
+# ============================================================
+
+# ---- API Keys -----------------------------------------------
+# Set these via environment variables or in config.yaml (project root)
+api_keys:
+  openai:    ""   # or set OPENAI_API_KEY env var
+  anthropic: ""   # or set ANTHROPIC_API_KEY env var
+  gemini:    ""   # or set GEMINI_API_KEY env var
+
+# ---- Provider & Model Selection -----------------------------
+# provider: one of  openai | anthropic | gemini
+provider: openai  # switched from gemini to gpt-5.4
+
+models:
+  openai:
+    model: "gpt-5.4"
+    max_tokens: 16384
+    temperature: 0
+    max_context_tokens: 128000
+
+  anthropic:
+    model: "claude-sonnet-4-6"
+    max_tokens: 4096
+    temperature: 0
+    max_context_tokens: 200000
+    # budget_tokens controls extended-thinking token budget (Anthropic only)
+    budget_tokens: 0
+
+  gemini:
+    model: "gemini-3.1-pro-preview"
+    max_tokens: 4096
+    temperature: 0
+    max_context_tokens: 1000000
+
+# ---- Runtime Behaviour --------------------------------------
+retry:
+  max_attempts: 3
+  backoff_seconds: 2
+
+logging:
+  level: "INFO"           # DEBUG | INFO | WARNING | ERROR
+  log_file: "deep_analysis.log"
+  structured_json: true   # emit structured JSON log lines
+
+output:
+  save_intermediate: true   # persist each pass output to disk
+  output_dir: "outputs"     # relative to project root

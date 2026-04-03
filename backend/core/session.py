@@ -1,84 +1,109 @@
 """
-core/session.py — Per-WebSocket connection state and async queues.
+core/session.py — WebSocket session state.
 
-Each connected VSCode extension instance gets one ConnectionState.
-Agents await on these queues to receive data from the extension
-(execution results, user follow-ups, approval decisions).
+Each connected client (CLI/extension) gets one Session.
+Handles bi-directional communication for the ReACT agent loop.
 """
 from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass, field
 
 from fastapi import WebSocket
 
+class Session:
+    """Manages one client session over WebSocket."""
 
-@dataclass
-class ConnectionState:
-    ws: WebSocket
-    session_id: str
-    workspace_path: str = ""
+    def __init__(self, ws: WebSocket, session_id: str, user: dict) -> None:
+        self.ws = ws
+        self.session_id = session_id
+        self.user = user  # {user_id, email, plan}
+        self.workspace_path: str = ""
+        self.workspace_summary: str = ""  # Client-provided workspace scan
 
-    # Per-session API key overrides (populated by the 'keys' WS message).
-    # Keys present here take precedence over the global .env config.
-    # Only non-empty strings are stored (empty strings are ignored).
-    user_keys: dict = field(default_factory=dict)
+        # Pipeline state (accumulated across agents)
+        self.state: dict = {
+            "requirements": "",
+            "idea": {},
+            "instructions_md": "",
+            "papers": [],
+            "experiment_results": {},
+            "plots": [],
+            "draft": "",
+            "review": "",
+            "cycle_count": 0,
+        }
 
-    # Agent behaviour mode set by the frontend ("auto" | "ask" | "plan")
-    agent_mode: str = "auto"
-    # Effort level set by the frontend ("low" | "medium" | "high")
-    agent_effort: str = "medium"
+        # Queue for client responses (observations, user answers, approvals)
+        self._observation_queue: asyncio.Queue = asyncio.Queue()
+        self._user_answer_queue: asyncio.Queue = asyncio.Queue()
 
-    # Queues — messages arriving FROM the extension are routed here by the WS handler
-    user_queue: asyncio.Queue = field(default_factory=asyncio.Queue)
-    exec_queue: asyncio.Queue = field(default_factory=asyncio.Queue)
-    approval_queue: asyncio.Queue = field(default_factory=asyncio.Queue)
-    file_queue: asyncio.Queue = field(default_factory=asyncio.Queue)
-    dataset_queue: asyncio.Queue = field(default_factory=asyncio.Queue)
-    tool_approval_queue: asyncio.Queue = field(default_factory=asyncio.Queue)
-
-    def __repr__(self) -> str:
-        """Exclude user_keys from repr so API keys never appear in logs/tracebacks."""
-        key_names = list(self.user_keys.keys()) if self.user_keys else []
-        return (
-            f"ConnectionState(session_id={self.session_id!r}, "
-            f"workspace_path={self.workspace_path!r}, "
-            f"user_keys=[{', '.join(key_names)}])"
-        )
-
-    # ── Send helpers ──────────────────────────────────────────────────────────
+    # ── Send to client ────────────────────────────────────────────────────────
 
     async def send(self, msg: dict) -> None:
         await self.ws.send_text(json.dumps(msg))
 
-    async def stream_text(self, agent: str, text: str) -> None:
-        """Emit text in small chunks for streaming UI effect."""
-        chunk_size = 30
-        for i in range(0, len(text), chunk_size):
-            await self.send({"type": "stream", "agent": agent, "text": text[i : i + chunk_size]})
-            await asyncio.sleep(0)
-
-    async def agent_banner(self, agent: str, description: str) -> None:
+    async def send_agent_switch(self, agent: str, description: str) -> None:
         await self.send({"type": "agent_switch", "agent": agent, "description": description})
 
-    # ── Receive helpers ───────────────────────────────────────────────────────
+    async def send_thought(self, agent: str, text: str) -> None:
+        await self.send({"type": "thought", "agent": agent, "text": text})
 
-    async def wait_user_message(self, timeout: float = 300.0) -> str:
-        return await asyncio.wait_for(self.user_queue.get(), timeout=timeout)
+    async def send_action(self, agent: str, tool: str, args: dict) -> None:
+        await self.send({"type": "action", "agent": agent, "tool": tool, "args": args})
 
-    async def wait_exec_result(self, timeout: float = 300.0) -> dict:
-        return await asyncio.wait_for(self.exec_queue.get(), timeout=timeout)
+    async def send_stream(self, agent: str, text: str) -> None:
+        await self.send({"type": "stream", "agent": agent, "text": text})
 
-    async def wait_approval(self, timeout: float = 600.0) -> str:
-        """Returns 'approve' or 'cycle'."""
-        return await asyncio.wait_for(self.approval_queue.get(), timeout=timeout)
+    async def send_done(self, message: str = "Research complete.") -> None:
+        await self.send({"type": "done", "message": message})
 
-    async def wait_dataset_choice(self, timeout: float = 300.0) -> dict:
-        """Returns the user's dataset choice: {choice, manual_id?, manual_source?}."""
-        return await asyncio.wait_for(self.dataset_queue.get(), timeout=timeout)
+    async def send_error(self, message: str) -> None:
+        await self.send({"type": "error", "message": message})
+
+    # ── Receive from client ───────────────────────────────────────────────────
+
+    async def wait_observation(self, tool: str, timeout: float = 300.0) -> str:
+        """Wait for the client to send back a tool observation."""
+        result = await asyncio.wait_for(self._observation_queue.get(), timeout=timeout)
+        return result
+
+    async def wait_user_answer(self, timeout: float = 300.0) -> str:
+        """Wait for the user to answer a question (ask_user tool)."""
+        result = await asyncio.wait_for(self._user_answer_queue.get(), timeout=timeout)
+        return result
+
+    # ── Route incoming client messages ────────────────────────────────────────
+
+    async def route_client_message(self, msg: dict) -> None:
+        """Called by the WS handler when a message arrives from the client."""
+        t = msg.get("type")
+
+        if t == "workspace_path":
+            self.workspace_path = msg.get("path", "")
+            # Workspace context scan is optional — client can send it
+            self.workspace_summary = msg.get("workspace_summary", "")
+
+        elif t == "workspace_scan":
+            # Client sends a workspace scan result
+            self.workspace_summary = msg.get("summary", "")
+
+        elif t == "observation":
+            # Client completed a tool call (run_code, read_file, write_file)
+            result = msg.get("result", "")
+            if isinstance(result, dict):
+                result = json.dumps(result)
+            await self._observation_queue.put(result)
+
+        elif t == "message":
+            # User typed something (answer to ask_user, or new instruction)
+            text = msg.get("text", "")
+            await self._user_answer_queue.put(text)
+
+        elif t == "approval":
+            decision = msg.get("decision", "approve")
+            await self._user_answer_queue.put(decision)
 
 
-# Global registry: session_id → ConnectionState
-# Populated by the WebSocket route, read by agents.
-registry: dict[str, ConnectionState] = {}
+# Global registry
+sessions: dict[str, Session] = {}

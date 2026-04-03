@@ -1,0 +1,110 @@
+# search/config.yaml
+# ==================
+# Configuration for the literature search pipeline.
+# All keys here can be overridden via environment variables or at call time.
+
+# ---------------------------------------------------------------------------
+# API Keys
+# ---------------------------------------------------------------------------
+semantic_scholar_key: ""  # or set SEMANTIC_SCHOLAR_API_KEY env var
+
+# ---------------------------------------------------------------------------
+# LLM provider for query generation
+# Options: "openai" | "anthropic" | "gemini"
+# ---------------------------------------------------------------------------
+query_generator:
+  provider: "openai"          # swap to "anthropic" or "gemini" without code changes
+  model: "gpt-5.4-nano"       # cheap model — query gen is low-stakes
+  temperature: 0
+  max_tokens: 2048
+
+# ---------------------------------------------------------------------------
+# Reranker — LLM-based (used as second stage in tiered reranker)
+# ---------------------------------------------------------------------------
+reranker:
+  provider: "openai"
+  model: "gpt-5.4-nano"
+  temperature: 0
+  max_tokens: 40960
+
+# ---------------------------------------------------------------------------
+# Tiered reranker — embedding-only (Stage 2 LLM disabled per benchmark results)
+# Benchmark showed SPECTER2 cosine-sim (8.10 judge) > MiniLM+LLM (7.05)
+# and SPECTER2+LLM (7.47), so Stage 2 is off.
+# ---------------------------------------------------------------------------
+tiered_reranker:
+  stage1_model: "allenai/specter2_base"   # scientific paper embeddings, 768-dim
+  stage1_top_n: 10                         # final top-N (no LLM stage downstream)
+  stage2_enabled: false                    # LLM rerank disabled — SPECTER2 alone is better
+  compare_against: "root_query"            # always compare against root query, not search queries
+
+# ---------------------------------------------------------------------------
+# Paper selector — LLM decides how many papers (1–7) are needed
+# ---------------------------------------------------------------------------
+paper_selector:
+  provider: "openai"
+  model: "gpt-5.4-nano"
+  temperature: 0
+  max_tokens: 4096
+  min_papers: 3
+  max_papers: 10
+
+# ---------------------------------------------------------------------------
+# Downloads / cache
+# ---------------------------------------------------------------------------
+downloads:
+  base_dir: "downloads"            # relative to cwd or absolute
+  download_pdf: true               # download PDFs from arXiv
+  pdf_timeout_sec: 60
+  skip_if_cached: true             # skip download + analysis if folder exists
+  pdf_max_size_mb: 20.0            # reject PDFs larger than this (docling is slow on CPU for big files)
+
+# ---------------------------------------------------------------------------
+# Deep analysis integration
+# ---------------------------------------------------------------------------
+analysis:
+  enabled: true
+  config_path: null                # null = use deep_analysis/config.yaml default
+  domain: "auto"
+
+# ---------------------------------------------------------------------------
+# Search sources to enable
+# ---------------------------------------------------------------------------
+sources:
+  semantic_scholar: true
+  arxiv: false
+
+# ---------------------------------------------------------------------------
+# Hard filters applied before reranking
+# ---------------------------------------------------------------------------
+filters:
+  max_age_months: 36          # papers older than this are excluded unless highly cited
+  high_citation_threshold: 100  # papers cited >= this bypass the age filter
+  require_abstract: true
+  require_open_access: true   # only papers with open access PDF or arxiv link
+  language: "en"
+
+# ---------------------------------------------------------------------------
+# Retrieval limits
+# ---------------------------------------------------------------------------
+retrieval:
+  results_per_query: 40       # max results fetched per query per source
+  top_n_after_rerank: 20      # final papers passed downstream
+
+# ---------------------------------------------------------------------------
+# Recommendation engine — Haiku generates action plan from analysis
+# ---------------------------------------------------------------------------
+recommendation:
+  enabled: true
+  provider: "anthropic"           # Haiku for cost-effective reasoning
+  model: "claude-haiku-4-5"       # matches benchmark1 production model
+  temperature: 0.1                 # slight creativity for action plans
+  max_tokens: 64000                # merged plan + progress tracking + hypothesis synthesis
+  output_dir: "recommendations"    # UUID.md files land here
+
+# ---------------------------------------------------------------------------
+# Output
+# ---------------------------------------------------------------------------
+output:
+  results_dir: "search_results"   # relative to cwd, or absolute path
+  pretty_json: true

@@ -1,16 +1,22 @@
 # Python
 backend/.venv/
-backend/__pycache__/
-backend/**/__pycache__/
-backend/**/*.pyc
+**/__pycache__/
+**/*.pyc
+
+# Secrets
 backend/.env
 backend/.env.*
 !backend/.env.example
 
+# Runtime data (generated at runtime, user-specific)
+backend/data/
+backend/downloads/
+backend/search_results/
+
 # Node / VSCode extension
-frontend/node_modules/
-frontend/out/
-frontend/.vscode/settings.json
+frontend/extension/node_modules/
+frontend/extension/out/
+frontend/extension/.vscode/
 
 # OS
 .DS_Store

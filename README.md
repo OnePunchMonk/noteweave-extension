@@ -1,169 +1,152 @@
-# NoteWeave Extension
+# NoteWeave
 
-AI research agent inside VSCode — hypothesis → experiments → paper draft, powered by Claude and GPT.
+AI-powered research assistant — from hypothesis to paper, automated.
 
-**Pipeline:** Orchestrator → Planner → Hypothesis → Coding → Draft → Reviewer
-
----
+```
+User → CLI / VS Code Extension → Backend Server → OpenAI / Anthropic / S2 / arXiv
+         (thin client)            (all logic)       (LLM + search APIs)
+```
 
 ## Architecture
 
 ```
-VSCode Extension (frontend/)          FastAPI Backend (backend/)
-─────────────────────────────         ──────────────────────────
-Webview UI (main.js)                  LangGraph pipeline
-AgentClient.ts  ←──WebSocket──►  routes/websocket.py
-FileSystemBridge.ts                   agents/ (6 nodes)
-  writes files to workspace           utils/llm_utils.py
-  runs python locally                   → OpenAI  gpt-5.4-nano
-  sends exec_result back                → Anthropic claude-sonnet-4-6
+noteweave-extension/
+├── backend/                    # FastAPI server (deploy on server)
+│   ├── agents/                 # ReACT agents
+│   ├── resxiv/                 # Paper search + deep analysis + recommendation
+│   ├── treesearch/             # BFTS coding agent (Best-First Tree Search)
+│   ├── prompts/                # Cacheable static prompts per agent
+│   ├── core/                   # Auth, config, session
+│   ├── routes/                 # HTTP + WebSocket endpoints
+│   └── .env                    # API keys (not committed)
+│
+├── frontend/
+│   ├── cli/                    # Terminal client (Python + Rich)
+│   │   └── treesearch/         # Bundled BFTS (runs on user's machine)
+│   └── extension/              # VS Code extension (TypeScript)
+│       └── treesearch/         # Bundled BFTS (runs on user's machine)
 ```
+
+## Pipeline
+
+```
+Orchestrator
+  → Planner       — gathers requirements, builds ResearchBrief
+  → Hypothesis    — resxiv: search S2+arXiv → rerank → download → E3 deep analysis → plan
+  → Coding        — BFTS: 4-stage tree search (implement → tune → research → ablate)
+  → Draft         — writes paper section by section (LaTeX)
+  → Reviewer      — E3 two-pass critic, approve or cycle
+```
+
+Each agent is a **ReACT loop** (Thought → Action → Observation) with per-agent tool permissions.
 
 ---
 
-## Prerequisites
+## Quick Start
 
-- Python 3.11+
-- Node.js 18+ and pnpm (`npm install -g pnpm`)
-- VSCode 1.85+
-- API keys: Anthropic, OpenAI, Semantic Scholar (optional), Tavily
-
----
-
-## Backend
-
-### 1. Install dependencies
+### 1. Backend
 
 ```bash
 cd backend
-python -m venv .venv
-source .venv/bin/activate       # Windows: .venv\Scripts\activate
-pip install -e .
-```
 
-Or with `uv` (faster):
-```bash
-cd backend
-uv sync
+# Create venv and install deps
+uv venv .venv --python 3.12
 source .venv/bin/activate
-```
+uv pip install fastapi uvicorn pydantic pydantic-settings PyJWT requests websockets openai anthropic pyyaml numpy tiktoken tenacity aiohttp pandas markdown arxiv
 
-### 2. Configure environment
+# For SPECTER2 reranker + E3 critic (optional, needs PyTorch + GPU)
+uv pip install torch --index-url https://download.pytorch.org/whl/cu130
+uv pip install sentence-transformers
 
-```bash
+# Set API keys
 cp .env.example .env
-# Edit .env and fill in your API keys:
-#   ANTHROPIC_API_KEY=sk-ant-...
-#   OPENAI_API_KEY=sk-...
-#   S2_API_KEY=...         (Semantic Scholar — optional but recommended)
-#   TAVILY_API_KEY=tvly-... (required for dataset search)
-```
+# Edit .env with your keys
 
-### 3. Start the server
-
-```bash
+# Start server
 python main.py
-# → Uvicorn running on http://0.0.0.0:7432
 ```
 
-Verify:
-```bash
-curl http://localhost:7432/health
-# {"status":"ok","sessions":0}
-```
-
----
-
-## Frontend (VSCode Extension)
-
-### 1. Install dependencies
+### 2. CLI
 
 ```bash
 cd frontend
-pnpm install
+source ../backend/.venv/bin/activate
+uv pip install rich requests websockets
+python -m cli --server http://localhost:7432
 ```
 
-### 2. Compile TypeScript
+### 3. VS Code Extension
 
 ```bash
-pnpm run compile
+cd frontend/extension
+npm install && npx tsc
+# Press F5 in VS Code to launch Extension Development Host
 ```
 
-### 3. Launch in Extension Development Host
-
-Open `frontend/` as a workspace in VSCode, then press **F5**.
-
-A new Extension Development Host window opens with NoteWeave loaded.
-
-In that window:
-1. `File → Open Folder` — open the folder where experiment files will be written
-2. Click the NoteWeave icon in the Activity Bar (or right-click → Move to Secondary Side Bar)
-3. Click ⚙ to configure API keys (use platform keys or BYOK)
-4. Start chatting
+Set `noteweave.serverUrl` in VS Code Settings to `ws://localhost:7432`.
 
 ---
 
-## BYOK (Bring Your Own Keys)
+## Testing
 
-Users can provide their own API keys directly in the sidebar:
+### Backend (curl)
 
-1. Click ⚙ in the NoteWeave header
-2. Select **"Use my own keys"**
-3. Enter Anthropic, OpenAI, and/or S2 keys
-4. Click Save — keys are stored in VSCode's encrypted SecretStorage (OS keychain)
+```bash
+# Health
+curl http://localhost:7432/health
 
-Keys are sent to the backend over WebSocket on connect and stored per-session — never logged, never persisted server-side.
+# Signup + Login
+curl -X POST http://localhost:7432/auth/signup \
+  -H "Content-Type: application/json" \
+  -d '{"email":"test@test.com","password":"test123"}'
+
+TOKEN=$(curl -s -X POST http://localhost:7432/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"test@test.com","password":"test123"}' \
+  | python3 -c "import sys,json; print(json.load(sys.stdin)['token'])")
+
+# Chat (SSE)
+curl -N -X POST http://localhost:7432/chat \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"message":"What is attention in transformers?"}'
+
+# WebSocket (needs wscat)
+wscat -c "ws://localhost:7432/ws/test?token=$TOKEN"
+```
+
+### CLI
+
+```bash
+python -m cli --server http://localhost:7432
+# /help, /files, @pipeline <topic>, @hypothesis <topic>, ! ls, /quit
+```
+
+### Extension
+
+Press F5 → Login → Type message → Watch agent terminal.
 
 ---
 
-## Agent Pipeline
+## Agent Tool Permissions
 
-| Agent | Role |
-|---|---|
-| **Orchestrator** | Greets user, answers questions, confirms research intent, writes `conversation_summary.md` |
-| **Planner** | Reads summary, asks targeted follow-up questions, finalizes research spec |
-| **Hypothesis** | Searches Semantic Scholar, generates idea + `instructions.md` |
-| **Coding** | Picks dataset (HuggingFace/Kaggle), generates & runs Python experiments via WebSocket |
-| **Draft** | Writes paper section by section in LaTeX |
-| **Reviewer** | NeurIPS rubric review — user can approve or trigger another cycle |
-
----
-
-## Models
-
-| Usage | Model |
-|---|---|
-| General (planning, hypothesis, draft, review) | `gpt-5.4-nano` |
-| Code generation (experiment scripts) | `claude-sonnet-4-6` |
+| Agent | bash | write | read | list | grep | ask_user | Specific |
+|-------|------|-------|------|------|------|----------|----------|
+| Orchestrator | - | - | - | - | - | Yes | route_to_agent |
+| Planner | - | - | Yes | Yes | Yes | Yes | finalize_brief |
+| Hypothesis | - | - | Yes | Yes | Yes | - | run_full_pipeline, run_e3_critic |
+| Coding | **Yes** | **Yes** | Yes | Yes | Yes | - | prepare_bfts, run_bfts |
+| Draft | - | - | Yes | Yes | Yes | - | write_section |
+| Reviewer | - | - | Yes | Yes | Yes | Yes | review_with_e3 |
 
 ---
 
-## Project Structure
+## Environment Variables (.env)
 
 ```
-noteweave-extension/
-├── backend/
-│   ├── agents/          # LangGraph nodes
-│   ├── core/            # Config, session state
-│   ├── prompts/         # All LLM prompts
-│   ├── routes/          # FastAPI WebSocket + health
-│   ├── schemas/         # Pydantic models
-│   ├── services/        # GraphRunner
-│   ├── utils/           # LLM utils, dataset utils
-│   ├── noteweave/       # Copied core logic (S2 tool, ideation, writeup)
-│   ├── main.py
-│   ├── graph.py
-│   ├── pyproject.toml
-│   └── .env.example
-└── frontend/
-    ├── src/
-    │   ├── extension.ts
-    │   ├── SidebarProvider.ts
-    │   ├── AgentClient.ts
-    │   └── FileSystemBridge.ts
-    ├── media/
-    │   ├── main.js
-    │   ├── style.css
-    │   └── icon.svg
-    └── package.json
+OPENAI_API_KEY=sk-...
+ANTHROPIC_API_KEY=sk-ant-...
+S2_API_KEY=...
+TAVILY_API_KEY=tvly-...
+JWT_SECRET=<32+ chars>
 ```

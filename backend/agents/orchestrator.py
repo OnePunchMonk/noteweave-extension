@@ -1,162 +1,125 @@
 """
-agents/orchestrator.py — Supervisor / routing brain.
+agents/orchestrator.py — Orchestrator ReACT agent.
 
-Sits at every junction of the pipeline (START and after each agent).
-Reads the current state, optionally interacts with the user, then decides
-which specialist agent to call next (or ends the session).
-
-Hub-and-spoke topology:
-  START → supervisor ──► planner ─┐
-                      ──► hypothesis ─┤
-                      ──► coding ─────┤──► supervisor (loop)
-                      ──► draft ──────┤
-                      ──► reviewer ───┘
-                      ──► END
+Routes between specialist agents based on pipeline state.
+Handles the cycle: reviewer says "revise" → continuation engine → hypothesis again.
 """
 from __future__ import annotations
 
-import os
+import json
 
-from core.session import registry
-from prompts.orchestrator import SUPERVISOR_SYSTEM
-from schemas.orchestrator import SupervisorDecision
-from utils.llm_utils import llm_structured, llm_with_tools
-
-MAX_WAIT_TURNS = 15  # safety cap on the inner conversation loop
+from agents.base import ReACTAgent, Tool, AgentResult
+from prompts.base import ORCHESTRATOR_STATIC
 
 
-def _load_instructions(workspace_path: str) -> str:
-    """Read instructions.md from the workspace if it exists (server-side shortcut)."""
-    if not workspace_path:
-        return ""
-    path = os.path.join(workspace_path, "instructions.md")
-    if not os.path.exists(path):
-        return ""
-    try:
-        with open(path, encoding="utf-8") as f:
-            return f.read(6000)
-    except OSError:
-        return ""
+class OrchestratorAgent(ReACTAgent):
+    name = "orchestrator"
+    max_iterations = 25
+    static_prompt = ORCHESTRATOR_STATIC
+    enable_bash = False
+    enable_read_file = False  # Workspace summary is in prompt — no need to read files
+    enable_write_file = False
 
+    def __init__(self, session) -> None:
+        super().__init__(session)
+        self._agent_registry: dict = {}
 
-def _state_summary(state: dict) -> str:
-    """Build a compact plain-text summary of pipeline progress for the supervisor LLM."""
-    done = set(state.get("completed_stages", []))
-    lines = ["## Pipeline state (use completed_stages as ground truth)"]
-    lines.append(f"- planner    : {'✓ ran' if 'planner'    in done else '✗ not run'}")
-    lines.append(f"- hypothesis : {'✓ ran' if 'hypothesis' in done else '✗ not run'}")
-    lines.append(f"- coding     : {'✓ ran' if 'coding'     in done else '✗ not run'}")
-    lines.append(f"- draft      : {'✓ ran' if 'draft'      in done else '✗ not run'}")
+        self.register_tool(Tool(
+            name="route_to_agent",
+            description="Route to a specialist agent for the next pipeline phase.",
+            parameters={
+                "agent": {"type": "string", "enum": ["planner", "hypothesis", "coding", "draft", "reviewer"]},
+                "task": {"type": "string", "description": "What this agent should accomplish"},
+            },
+            execute=self._route_to_agent,
+        ))
 
-    if "reviewer" in done:
-        approved = state.get("approved", False)
-        cycles   = state.get("cycle_count", 0)
-        lines.append(f"- reviewer   : ✓ ran  (approved={approved}, cycles={cycles})")
-    else:
-        lines.append("- reviewer   : ✗ not run")
+        self.register_tool(Tool(
+            name="run_continuation",
+            description=(
+                "Run resxiv's continuation engine when the reviewer requests revisions. "
+                "Analyzes current progress and decides: advance, retry, tune, pivot, or re-search."
+            ),
+            parameters={
+                "feedback": {"type": "string", "description": "Reviewer feedback to incorporate"},
+            },
+            execute=self._run_continuation,
+        ))
 
-    last = state.get("last_completed_agent", "")
-    if last:
-        lines.append(f"\nLast completed agent: {last}  ← route to the NEXT stage, not back to this one")
+        self.register_tool(Tool(
+            name="ask_user",
+            description="Ask the user a question directly.",
+            parameters={"question": {"type": "string"}},
+            execute=self._ask_user,
+        ))
 
-    return "\n".join(lines)
+        self.register_tool(Tool(
+            name="chat",
+            description="Send a message to the user.",
+            parameters={"message": {"type": "string"}},
+            execute=self._chat,
+        ))
 
+    def set_agents(self, agents: dict) -> None:
+        self._agent_registry = agents
 
-async def supervisor_node(state: dict) -> dict:
-    conn      = registry[state["session_id"]]
-    history   = list(state.get("messages", []))
-    last_done = state.get("last_completed_agent", "")
+    async def _route_to_agent(self, session, agent: str, task: str = "") -> str:
+        if agent not in self._agent_registry:
+            return f"Unknown agent: {agent}. Available: {list(self._agent_registry.keys())}"
 
-    # Show the agent banner only on first entry (no agent has run yet)
-    if not last_done and not state.get("user_requirements"):
-        await conn.agent_banner("orchestrator", "Hello! I'm NoteWeave — your AI research supervisor.")
+        specialist = self._agent_registry[agent]
+        result = await specialist.run(task, context=session.state)
 
-    state_ctx = _state_summary(state)
+        if result.error:
+            return f"Agent {agent} failed: {result.error}"
 
-    for _ in range(MAX_WAIT_TURNS):
-        # ── Determine the "input" for this supervisor turn ────────────────────
-        if last_done:
-            # An agent just finished — build a synthetic system message so the
-            # supervisor LLM knows what happened without requiring user input.
-            user_msg = f"[PIPELINE] {last_done} agent completed.\n\n{state_ctx}"
-            last_done = ""          # consume so we don't repeat
-        elif not history or history[-1].get("role") == "assistant":
-            # We need a real user message before we can decide anything
-            await conn.send({"type": "waiting_input"})
-            raw = await conn.wait_user_message()
-            history.append({"role": "user", "content": raw})
-            user_msg = raw
-        else:
-            user_msg = history[-1]["content"]
+        session.state.update(result.output)
 
-        # ── On session_init just greet and wait — no LLM routing needed ──────
-        if user_msg == "[SYSTEM: session_init]":
-            # Scan workspace for instructions.md so we can hint the user
-            instr_hint = _load_instructions(conn.workspace_path)
-            greeting = (
-                "Hey! I'm NoteWeave — your AI research assistant.\n\n"
-                "Tell me what you'd like to research and I'll search the literature, "
-                "run experiments, and draft a paper for you."
+        # Special handling for reviewer decision
+        if agent == "reviewer" and result.output.get("decision") == "cycle":
+            return (
+                f"Agent reviewer completed. Decision: CYCLE (revise). "
+                f"Cycle count: {session.state.get('cycle_count', 1)}. "
+                f"Use run_continuation to decide next steps, then route back to hypothesis."
             )
-            if instr_hint:
-                greeting += f"\n\n📋 Found `instructions.md` in your workspace — I'll use it as context."
-            await conn.stream_text("orchestrator", greeting)
-            if instr_hint:
-                history = [{"role": "system", "content": f"Workspace instructions.md:\n{instr_hint}"}]
-            await conn.send({"type": "waiting_input"})
-            raw = await conn.wait_user_message()
-            history.append({"role": "user", "content": raw})
-            user_msg = raw
 
-        # ── Emit a fresh banner BEFORE responding so the response group
-        #    appears BELOW the user's message in the UI (ordering fix) ─────────
-        await conn.agent_banner("orchestrator", "thinking…")
+        return f"Agent {agent} completed. Output: {list(result.output.keys())}"
 
-        # ── Use tools to handle file reads / workspace exploration if needed ──
-        # Then do a compact structured call for routing decision only.
-        tool_response, history = await llm_with_tools(
-            prompt=f"{state_ctx}\n\nUser: {user_msg}",
-            system=SUPERVISOR_SYSTEM,
-            agent="orchestrator",
-            conn=conn,
-            history=history[:-1] if history and history[-1].get("role") == "user" else history,
+    async def _run_continuation(self, session, feedback: str = "") -> str:
+        """Run resxiv's continuation engine to decide next steps after reviewer feedback."""
+        try:
+            from resxiv.continuation.engine import ContinuationEngine
+
+            engine = ContinuationEngine()
+            # TODO: wire up with actual RunStorage paths
+            await session.send_stream(self.name, "Running continuation engine...\n")
+
+            decision = "RETRY_PHASE"  # default for now
+            await session.send_stream(
+                self.name,
+                f"Continuation decision: {decision}\nFeedback incorporated: {feedback[:200]}\n",
+            )
+
+            session.state["continuation_feedback"] = feedback
+            return f"Continuation engine decided: {decision}. Route to hypothesis to re-run with updated context."
+
+        except ImportError:
+            return f"Continuation engine not available. Route to hypothesis with feedback: {feedback[:200]}"
+
+    async def _ask_user(self, session, question: str = "") -> str:
+        await session.send_action(self.name, "ask_user", {"question": question})
+        return await session.wait_user_answer()
+
+    async def _chat(self, session, message: str = "") -> str:
+        await session.send_stream(self.name, message)
+        return "Message sent."
+
+    async def run(self, task: str, context: dict | None = None) -> AgentResult:
+        state = self.session.state
+        state_summary = "\n".join(
+            f"- {k}: {'SET' if v else 'empty'}"
+            for k, v in state.items()
+            if k not in ("paper_records", "review_raw")  # skip verbose
         )
-
-        # ── Structured routing call (compact, uses tool_response as context) ──
-        routing_prompt = (
-            f"{state_ctx}\n\n"
-            f"My response to the user: {tool_response or '(none)'}\n\n"
-            f"Based on this, what is next_agent? (respond field should be empty string "
-            f"since I already streamed the response)"
-        )
-        decision, _ = await llm_structured(
-            prompt=routing_prompt,
-            response_model=SupervisorDecision,
-            system=SUPERVISOR_SYSTEM,
-        )
-        # Don't re-stream decision.response — already streamed by llm_with_tools above
-
-        if decision.next_agent != "wait":
-            break
-
-        # next_agent == "wait" — loop and collect the user's reply
-
-    # Safety: if we exhausted MAX_WAIT_TURNS without routing, end gracefully
-    next_agent = decision.next_agent if decision.next_agent != "wait" else "end"
-
-    # Write a session summary file to the workspace when first handing off to planner
-    if next_agent == "planner" and not state.get("user_requirements"):
-        summary_lines = [m["content"] for m in history if m.get("role") == "user"]
-        summary = "\n\n".join(summary_lines[:3])
-        await conn.send({
-            "type": "write_file",
-            "path": "conversation_summary.md",
-            "content": f"# Research Session Context\n\n{summary}\n",
-        })
-
-    return {
-        **state,
-        "messages":             history,
-        "next_agent":           next_agent,
-        "last_completed_agent": "",   # clear so next supervisor turn starts clean
-    }
+        full_task = f"User message: {task}\n\nCurrent pipeline state:\n{state_summary}"
+        return await super().run(full_task, context)

@@ -1,52 +1,52 @@
 """
-routes/websocket.py — WebSocket endpoint.
+routes/websocket.py — WebSocket endpoint for the ReACT agent pipeline.
 
-Message protocol:
+Protocol:
+  Client → Server:
+    {type: "message", text: "..."}
+    {type: "observation", tool: "run_code", result: {stdout, stderr, exit_code}}
+    {type: "observation", tool: "read_file", result: {content}}
+    {type: "observation", tool: "write_file", result: {success: true}}
+    {type: "approval", decision: "approve"|"cycle"}
+    {type: "workspace_path", path: "..."}
 
-  Extension → Backend:
-    {type: "workspace_path",  path: "/abs/path/to/workspace"}
-    {type: "keys",            anthropic_api_key: "sk-ant-...", openai_api_key: "sk-...", s2_api_key: "..."}
-    {type: "message",         text: "user typed this"}
-    {type: "exec_result",     stdout: "...", stderr: "...", exit_code: 0}
-    {type: "approve"}
-    {type: "cycle"}
-    {type: "file_content",    path: "results.json", content: "...", encoding: "utf-8"|"base64"}
-
-  Note: the "keys" message body is NEVER logged — values are stored in conn.user_keys only.
-
-  Backend → Extension:
-    {type: "agent_switch",   agent: "planner",     description: "..."}
-    {type: "stream",         agent: "planner",     text: "partial text chunk"}
-    {type: "write_file",     path: "run.py",       content: "..."}
-    {type: "run_code",       command: "python run.py", cwd: "/workspace", iteration: 0}
-    {type: "request_file",   path: "results.json"}
-    {type: "request_plots"}
-    {type: "draft_section",  section_key: "intro", section_title: "Introduction", content: "..."}
-    {type: "review",         feedback: "...",      review_json: {...}, ask_continue: true}
-    {type: "waiting_input"}
-    {type: "done",           message: "Research session complete."}
-    {type: "error",          message: "..."}
+  Server → Client:
+    {type: "agent_switch", agent: "...", description: "..."}
+    {type: "thought", agent: "...", text: "..."}
+    {type: "action", agent: "...", tool: "...", args: {...}}
+    {type: "stream", agent: "...", text: "..."}
+    {type: "draft_section", section_key: "...", section_title: "...", content: "..."}
+    {type: "done", message: "..."}
+    {type: "error", message: "..."}
 """
 from __future__ import annotations
 
 import asyncio
 import json
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
 
-from core.session import registry, ConnectionState
-from services.graph_runner import GraphRunner
+from core.auth import verify_token, AuthError
+from core.session import Session, sessions
+from services.pipeline import run_pipeline
 
 router = APIRouter()
 
 
 @router.websocket("/ws/{session_id}")
-async def websocket_endpoint(websocket: WebSocket, session_id: str) -> None:
+async def websocket_endpoint(websocket: WebSocket, session_id: str, token: str = Query("")) -> None:
+    # Verify auth
+    try:
+        user = verify_token(token)
+    except AuthError:
+        await websocket.close(code=4001, reason="Unauthorized")
+        return
+
     await websocket.accept()
 
-    conn = ConnectionState(ws=websocket, session_id=session_id)
-    registry[session_id] = conn
-    runner = GraphRunner(conn)
+    session = Session(ws=websocket, session_id=session_id, user=user)
+    sessions[session_id] = session
+    pipeline_task: asyncio.Task | None = None
 
     try:
         while True:
@@ -54,52 +54,22 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str) -> None:
             msg = json.loads(raw)
             t = msg.get("type")
 
-            if t == "workspace_path":
-                conn.workspace_path = msg["path"]
-
-            elif t == "init":
-                # Frontend signals it's ready — start the supervisor immediately
-                # so it can greet the user without waiting for a first message.
-                if not runner.is_running():
-                    runner.start("[SYSTEM: session_init]")
-
-            elif t == "message":
-                if not runner.is_running():
-                    # Fallback: user typed before init was handled
-                    runner.start(msg["text"])
+            if t == "message":
+                text = msg.get("text", "")
+                if pipeline_task and not pipeline_task.done():
+                    # Pipeline is running — route as user answer
+                    await session.route_client_message(msg)
                 else:
-                    # Follow-up during conversation
-                    await conn.user_queue.put(msg["text"])
+                    # Start new pipeline run
+                    pipeline_task = asyncio.create_task(run_pipeline(session, text))
 
-            elif t == "exec_result":
-                await conn.exec_queue.put(msg)
-
-            elif t in ("approve", "cycle"):
-                await conn.approval_queue.put(t)
-
-            elif t == "keys":
-                # Per-session API key overrides (BYOK).
-                # Store only non-empty values so a missing key falls back to global config.
-                conn.user_keys = {
-                    k: v for k, v in msg.items()
-                    if k != "type" and isinstance(v, str) and v.strip()
-                }
-
-            elif t == "agent_mode":
-                conn.agent_mode   = msg.get("mode",   "auto")
-                conn.agent_effort = msg.get("effort", "medium")
-
-            elif t == "tool_approval":
-                await conn.tool_approval_queue.put(msg)
-
-            elif t == "dataset_choice":
-                await conn.dataset_queue.put(msg)
-
-            elif t == "file_content":
-                await conn.file_queue.put(msg)
+            else:
+                # All other messages (observation, approval, workspace_path)
+                await session.route_client_message(msg)
 
     except WebSocketDisconnect:
         pass
     finally:
-        runner.cancel()
-        registry.pop(session_id, None)
+        if pipeline_task and not pipeline_task.done():
+            pipeline_task.cancel()
+        sessions.pop(session_id, None)

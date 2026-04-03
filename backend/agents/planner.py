@@ -1,96 +1,84 @@
 """
-agents/planner.py — Planner agent node.
+agents/planner.py — Planner ReACT agent.
 
-Multi-turn conversation (up to 3 turns) to finalize research requirements.
-Receives conversation_summary from the orchestrator as pre-context so it
-doesn't re-ask questions already answered.
+Gathers info from user and builds a resxiv ResearchBrief (10-point struct).
 """
 from __future__ import annotations
 
-from core.session import registry
-from prompts.planner import planner_system_with_summary, planner_conversation_system_with_summary
-from schemas.planner import PlannerDecision
-from utils.llm_utils import llm_with_tools, llm_structured
+import json
+from agents.base import ReACTAgent, Tool, AgentResult
+from prompts.base import PLANNER_STATIC
 
 
-async def planner_node(state: dict) -> dict:
-    conn = registry[state["session_id"]]
-    await conn.agent_banner("planner", "Finalizing your research specification...")
+class PlannerAgent(ReACTAgent):
+    name = "planner"
+    max_iterations = 15
+    static_prompt = PLANNER_STATIC
+    enable_bash = False
+    enable_read_file = True   # Can read workspace files for context
+    enable_write_file = False
 
-    history: list[dict] = list(state.get("messages", []))
-    conversation_summary: str = state.get("conversation_summary", "")
-    # Two separate prompts: conversation (no JSON) and routing (JSON schema)
-    conv_system    = planner_conversation_system_with_summary(conversation_summary)
-    routing_system = planner_system_with_summary(conversation_summary)
+    def __init__(self, session) -> None:
+        super().__init__(session)
 
-    user_requirements = ""
-    use_extractor = False
+        self.register_tool(Tool(
+            name="ask_user",
+            description="Ask the user a question to gather info for the research brief.",
+            parameters={"question": {"type": "string"}},
+            execute=self._ask_user,
+        ))
 
-    for turn in range(3):  # up to 3 turns — high-level already covered by orchestrator
-        if turn == 0:
-            seed_prompt = (
-                f"Conversation so far:\n\n{conversation_summary}\n\n"
-                f"Check which of the 5 items (topic, dataset, baselines, compute, PDF preference) "
-                f"are covered. Ask only about what's missing, or say you have everything."
-                if conversation_summary
-                else (history[-1]["content"] if history else "What would you like to research?")
-            )
-            user_msg = seed_prompt
-        else:
-            await conn.send({"type": "waiting_input"})
-            user_msg = await conn.wait_user_message()
-            history.append({"role": "user", "content": user_msg})
-            # Re-emit banner so the response group appears BELOW the user message in UI
-            await conn.agent_banner("planner", "Processing your input...")
+        self.register_tool(Tool(
+            name="finalize_brief",
+            description="Finalize the ResearchBrief when all info is gathered.",
+            parameters={
+                "system_description": {"type": "string"},
+                "primary_metric": {"type": "string"},
+                "current_value": {"type": "number"},
+                "target_value": {"type": "number"},
+                "dataset": {"type": "string"},
+                "tried_so_far": {"type": "string"},
+                "prior_results": {"type": "string"},
+                "hardware": {"type": "string"},
+                "timeline_days": {"type": "integer"},
+                "failure_condition": {"type": "string"},
+                "current_method": {"type": "string"},
+                "current_library": {"type": "string"},
+                "domain": {"type": "string"},
+            },
+            execute=self._finalize_brief,
+        ))
 
-        # Stream conversational response (no JSON leaking — uses conversation-only system prompt)
-        response_text, _ = await llm_with_tools(
-            prompt=user_msg,
-            system=conv_system,
-            agent="planner",
-            conn=conn,
-            history=history[:-1] if turn > 0 else [],
+    async def _ask_user(self, session, question: str = "") -> str:
+        await session.send_action(self.name, "ask_user", {"question": question})
+        return await session.wait_user_answer()
+
+    async def _finalize_brief(self, session, **kwargs) -> str:
+        from resxiv.search.models import ResearchBrief
+
+        brief = ResearchBrief(
+            system_description=kwargs.get("system_description", ""),
+            primary_metric=kwargs.get("primary_metric", "performance"),
+            current_value=float(kwargs.get("current_value", 0.0)),
+            target_value=float(kwargs.get("target_value", 0.0)),
+            dataset=kwargs.get("dataset", ""),
+            tried_so_far=kwargs.get("tried_so_far", ""),
+            prior_results=kwargs.get("prior_results", ""),
+            hardware=kwargs.get("hardware", "1x GPU"),
+            timeline_days=int(kwargs.get("timeline_days", 14)),
+            failure_condition=kwargs.get("failure_condition", "No improvement over baseline"),
+            current_method=kwargs.get("current_method", ""),
+            current_library=kwargs.get("current_library", ""),
+            domain=kwargs.get("domain", ""),
         )
 
-        # Silent structured call to check readiness + extract requirements (not streamed)
-        routing_prompt = (
-            f"Conversation so far:\n{conversation_summary}\n\n"
-            f"Planner just said:\n{response_text}\n\n"
-            f"Set ready=true ONLY if all five items are now known. "
-            f"If ready, write the requirements paragraph. Otherwise ready=false.\n\n"
-            f"For use_extractor: default to True if instructions.md was provided or if the "
-            f"research involves literature review — only set False if the user explicitly said no."
-        )
-        decision, history = await llm_structured(
-            prompt=routing_prompt,
-            response_model=PlannerDecision,
-            system=routing_system,
-            history=[],  # stateless — just inspecting the response
-        )
+        # Store in session state
+        session.state["brief"] = brief.__dict__ if hasattr(brief, '__dict__') else kwargs
+        session.state["requirements"] = json.dumps(session.state["brief"], indent=2, default=str)
 
-        if decision.ready:
-            user_requirements = decision.requirements
-            use_extractor = decision.use_extractor
-            break
+        return "ResearchBrief finalized."
 
-    # Fallback if LLM never set ready=True
-    if not user_requirements:
-        user_requirements = conversation_summary or next(
-            (m["content"] for m in reversed(history) if m["role"] == "user"), ""
-        )
-
-    if use_extractor:
-        await conn.stream_text(
-            "planner",
-            "\n\nDeep PDF analysis enabled — the hypothesis agent will download "
-            "and analyse full papers before finalising the idea.",
-        )
-
-    return {
-        **state,
-        "messages":            history,
-        "user_requirements":   user_requirements,
-        "use_extractor":       use_extractor,
-        "last_completed_agent": "planner",
-        "completed_stages": state.get("completed_stages", []) + ["planner"],
-    }
+    async def run(self, task: str, context: dict | None = None) -> AgentResult:
+        result = await super().run(task, context)
+        return AgentResult(output={"brief": self.session.state.get("brief", {}),
+                                    "requirements": self.session.state.get("requirements", "")})

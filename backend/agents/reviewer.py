@@ -1,124 +1,89 @@
 """
-agents/reviewer.py — Reviewer agent node.
+agents/reviewer.py — Reviewer ReACT agent.
 
-Uses the same NeurIPS review rubric from noteweave/prompts/review.py.
-Runs 2 reflection rounds (same pattern as perform_llm_review.py).
-
-After generating a structured review, sends it to the extension and
-waits for the user to decide: approve (END) or cycle (back to hypothesis).
+Uses resxiv's E3 enhanced two-pass critic to review the draft paper.
+The same system used to analyze downloaded papers — now applied to our own draft.
 """
 from __future__ import annotations
 
+import asyncio
+import functools
 import json
-import re
+import logging
 
-from core.session import registry
-from prompts.reviewer import (
-    REVIEWER_SYSTEM_NEG,
-    NEURIPS_FORM,
-    REVIEWER_REFLECTION_PROMPT,
-    REVIEW_PROMPT_TEMPLATE,
-)
-from utils.llm_utils import llm_response, llm_with_tools
+from agents.base import ReACTAgent, Tool, AgentResult
+from prompts.base import REVIEWER_STATIC
 
-NUM_REFLECTIONS = 2
+logger = logging.getLogger(__name__)
 
 
-async def reviewer_node(state: dict) -> dict:
-    conn = registry[state["session_id"]]
-    await conn.agent_banner("reviewer", "Reviewing the paper draft...")
+class ReviewerAgent(ReACTAgent):
+    name = "reviewer"
+    max_iterations = 8
+    static_prompt = REVIEWER_STATIC
+    enable_bash = False
+    enable_read_file = True   # Read draft from workspace
+    enable_write_file = False
 
-    draft = state.get("draft", "")
-    experiment_results = state.get("experiment_results", {})
-    cycle_count = state.get("cycle_count", 0)
+    def __init__(self, session) -> None:
+        super().__init__(session)
 
-    results_json = json.dumps(experiment_results, indent=2)
+        self.register_tool(Tool(
+            name="review_with_e3",
+            description=(
+                "Run resxiv's E3 enhanced two-pass critic on the paper draft. "
+                "Returns a structured 13-section review with scores and recommendations."
+            ),
+            parameters={
+                "draft": {"type": "string", "description": "The paper draft to review (LaTeX or plain text)"},
+                "domain": {"type": "string", "description": "Research domain (auto, nlp, cv, rl, etc.)"},
+            },
+            execute=self._review_with_e3,
+        ))
 
-    # Initial review — stream token by token
-    review_prompt = REVIEW_PROMPT_TEMPLATE.format(
-        draft=draft,
-        results_json=results_json,
-        neurips_form=NEURIPS_FORM,
-    )
-    review_text, history = await llm_with_tools(
-        prompt=review_prompt,
-        system=REVIEWER_SYSTEM_NEG,
-        agent="reviewer",
-        conn=conn,
-    )
+        self.register_tool(Tool(
+            name="ask_user",
+            description="Ask the user whether to approve the paper or cycle for revision.",
+            parameters={"question": {"type": "string"}},
+            execute=self._ask_user,
+        ))
 
-    # Reflection rounds
-    for round_idx in range(1, NUM_REFLECTIONS + 1):
-        reflection_prompt = REVIEWER_REFLECTION_PROMPT.format(
-            current_round=round_idx,
-            num_reflections=NUM_REFLECTIONS,
-        )
-        review_text, history = await llm_with_tools(
-            prompt=reflection_prompt,
-            system=REVIEWER_SYSTEM_NEG,
-            agent="reviewer",
-            conn=conn,
-            history=history,
-        )
-        if "I am done" in review_text:
-            break
+    async def _review_with_e3(self, session, draft: str = "", domain: str = "auto") -> str:
+        """Run E3 two-pass critic on the draft using shared tool."""
+        if not draft:
+            draft = session.state.get("draft", "")
+        if not draft:
+            return "No draft available to review."
 
-    # Parse the JSON review block and send structured summary
-    review_json = _extract_review_json(review_text)
-    feedback = _format_feedback(review_text, review_json)
+        from agents.tools_e3 import run_e3_critic
+        review_text = await run_e3_critic(session, text=draft, domain=domain, title="Paper Draft")
+        session.state["review"] = review_text
+        return review_text
 
-    # Ask user: continue another cycle or accept?
-    decision_str = review_json.get("Decision", "Reject") if review_json else "Reject"
-    ask_continue = decision_str.lower() != "accept"
+    async def _ask_user(self, session, question: str = "") -> str:
+        await session.send_action(self.name, "ask_user", {"question": question})
+        return await session.wait_user_answer()
 
-    await conn.send({
-        "type": "review",
-        "feedback": feedback,
-        "review_json": review_json,
-        "ask_continue": ask_continue,
-    })
+    async def run(self, task: str, context: dict | None = None) -> AgentResult:
+        # Inject draft into task
+        draft = self.session.state.get("draft", "")
+        if draft:
+            task = f"{task}\n\nDraft to review:\n{draft[:3000]}..."
 
-    if ask_continue:
-        await conn.stream_text("reviewer", "\nWaiting for your decision: approve or run another cycle...")
-        decision = await conn.wait_approval()
-        approved = decision == "approve"
-    else:
-        approved = True
+        result = await super().run(task, context)
 
-    return {
-        **state,
-        "review_feedback":      feedback,
-        "cycle_count":          cycle_count + 1,
-        "approved":             approved,
-        "last_completed_agent": "reviewer",
-        "completed_stages": state.get("completed_stages", []) + ["reviewer"],
-    }
+        # Check if user approved or wants to cycle
+        decision = "approve"  # default
+        if result.output:
+            text = str(result.output)
+            if "cycle" in text.lower() or "revise" in text.lower():
+                decision = "cycle"
+
+        return AgentResult(output={
+            "review": self.session.state.get("review", ""),
+            "decision": decision,
+            "cycle_count": self.session.state.get("cycle_count", 0) + (1 if decision == "cycle" else 0),
+        })
 
 
-# ── Helpers ────────────────────────────────────────────────────────────────────
-
-def _extract_review_json(text: str) -> dict | None:
-    match = re.search(r"```json\s*(.*?)```", text, re.DOTALL)
-    if match:
-        try:
-            return json.loads(match.group(1))
-        except json.JSONDecodeError:
-            pass
-    return None
-
-
-def _format_feedback(raw_text: str, review_json: dict | None) -> str:
-    if not review_json:
-        return raw_text
-    lines = [
-        f"**Overall Score:** {review_json.get('Overall', '?')}/10",
-        f"**Decision:** {review_json.get('Decision', '?')}",
-        f"\n**Summary:** {review_json.get('Summary', '')}",
-        "\n**Strengths:**",
-        *[f"- {s}" for s in review_json.get("Strengths", [])],
-        "\n**Weaknesses:**",
-        *[f"- {w}" for w in review_json.get("Weaknesses", [])],
-        "\n**Questions for authors:**",
-        *[f"- {q}" for q in review_json.get("Questions", [])],
-    ]
-    return "\n".join(lines)
+    # Helper functions moved to agents/tools_e3.py

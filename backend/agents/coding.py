@@ -1,170 +1,148 @@
 """
-agents/coding.py — Coding agent node.
+agents/coding.py — Coding ReACT agent.
 
-Generates experiment code using Claude (via claude_stream), then delegates
-execution to the VSCode extension over WebSocket:
+Uses AI Scientist's BFTS (Best-First Tree Search) for experiment code generation.
 
-  1. Send instructions.md as write_file so user can read it
-  2. Plan the experiment (structured output → CodePlan)
-  3. Generate baseline code → send write_file + run_code → wait exec_result
-  4. Iterate up to MAX_ITERATIONS times, improving code each round
-  5. Collect result metrics and plot paths from the workspace
+4-stage pipeline:
+  Stage 1: Initial implementation (get working code)
+  Stage 2: Baseline tuning (hyperparameters)
+  Stage 3: Creative research (novel improvements)
+  Stage 4: Ablation studies
+
+Code execution happens on the CLIENT side — server generates, client runs.
+For BFTS, the whole thing runs as a subprocess delegated to the client.
 """
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 
-from core.session import registry
-from prompts.coding import (
-    CODING_SYSTEM,
-    PLAN_PROMPT_TEMPLATE,
-    BASELINE_CODE_PROMPT,
-    IMPROVE_CODE_PROMPT,
-)
-from schemas.coding import CodePlan
-from utils.llm_utils import claude_stream, llm_structured, llm_with_tools
-
-MAX_ITERATIONS = 3
-DATA_DIR = "data"  # relative to workspace root
+from agents.base import ReACTAgent, Tool, AgentResult
+from prompts.base import CODING_STATIC
 
 
-async def coding_node(state: dict) -> dict:
-    conn = registry[state["session_id"]]
-    await conn.agent_banner("coding", "Writing and running experiments in your workspace...")
+class CodingAgent(ReACTAgent):
+    name = "coding"
+    max_iterations = 10
+    static_prompt = CODING_STATIC
+    enable_bash = True       # Can install packages, create venvs, run commands
+    enable_read_file = True
+    enable_write_file = True
 
-    instructions_md = state.get("instructions_md", "")
-    idea = state.get("idea", {})
-    workspace = state.get("workspace_path", ".")
+    def __init__(self, session) -> None:
+        super().__init__(session)
 
-    # Step 1 — write instructions.md to workspace so the user can follow along
-    await conn.send({
-        "type": "write_file",
-        "path": "instructions.md",
-        "content": instructions_md,
-    })
+        self.register_tool(Tool(
+            name="prepare_bfts",
+            description=(
+                "Prepare BFTS experiment files: creates idea.json and bfts_config.yaml "
+                "from the research plan and papers. Must be called before run_bfts."
+            ),
+            parameters={
+                "idea_title": {"type": "string"},
+                "idea_abstract": {"type": "string"},
+                "idea_experiments": {"type": "string", "description": "Experiment plan from resxiv recommendation"},
+                "idea_hypothesis": {"type": "string"},
+            },
+            execute=self._prepare_bfts,
+        ))
 
-    # Step 2 — dataset discovery via tools
-    # The LLM reads instructions.md and calls search_datasets if it needs to
-    # find a dataset, then returns a code snippet to load it.
-    await conn.stream_text("coding", "Identifying dataset...\n")
-    dataset_snippet, _ = await llm_with_tools(
-        prompt=(
-            f"Read instructions.md and determine the dataset needed.\n"
-            f"If instructions.md specifies a dataset explicitly, use read_file to confirm it.\n"
-            f"If no dataset is specified, call search_datasets with the research topic.\n"
-            f"Return ONLY a Python code snippet (no prose) that downloads/loads the dataset, "
-            f"or an empty string if no dataset is needed.\n\n"
-            f"instructions.md content:\n{instructions_md[:3000]}"
-        ),
-        system=(
-            "You are a dataset selection assistant. "
-            "Use the search_datasets tool to find relevant datasets when instructions.md "
-            "does not specify one explicitly. "
-            "Return only a Python code snippet or empty string — no explanations."
-        ),
-        agent="coding",
-        conn=conn,
-    )
+        self.register_tool(Tool(
+            name="run_bfts",
+            description=(
+                "Run the full BFTS tree search on the user's machine. "
+                "This executes all 4 stages and may take 10-30 minutes. "
+                "The command runs launch_scientist_bfts.py with the prepared config."
+            ),
+            parameters={
+                "experiment_dir": {"type": "string", "description": "Path to experiment directory"},
+            },
+            execute=self._noop,
+            runs_on_client=True,
+        ))
 
-    # Step 3 — plan the experiment
-    await conn.stream_text("coding", "Planning experiment structure...\n")
-    plan_prompt = PLAN_PROMPT_TEMPLATE.format(instructions_md=instructions_md)
-    plan, _ = await llm_structured(
-        prompt=plan_prompt,
-        response_model=CodePlan,
-        system=CODING_SYSTEM,
-    )
-    await conn.stream_text("coding", f"Plan: {plan.objective}\n")
+        # write_file, read_file, bash are inherited from base class
 
-    # Step 4 — generate and run baseline code
-    # Prepend the dataset snippet so run.py automatically downloads the data
-    await conn.stream_text("coding", "\nGenerating baseline experiment code...\n")
-    baseline_prompt = BASELINE_CODE_PROMPT.format(
-        plan_json=plan.model_dump_json(indent=2),
-        instructions_md=instructions_md,
-        dataset_snippet=dataset_snippet or "# No specific dataset — use synthetic data.",
-    )
-    code = await claude_stream(
-        messages=[{"role": "user", "content": baseline_prompt}],
-        system=CODING_SYSTEM,
-    )
-    code = _extract_code(code)
+    async def _prepare_bfts(self, session, idea_title: str = "", idea_abstract: str = "",
+                             idea_experiments: str = "", idea_hypothesis: str = "") -> str:
+        """Create idea.json and config on the server, then send to client."""
+        idea = {
+            "Title": idea_title or session.state.get("idea", {}).get("Title", "Untitled"),
+            "Abstract": idea_abstract or session.state.get("idea", {}).get("Abstract", ""),
+            "Experiments": idea_experiments or session.state.get("instructions_md", ""),
+            "Short Hypothesis": idea_hypothesis or "",
+            "Risk Factors and Limitations": "",
+        }
 
-    exec_result = await _run_code_in_extension(conn, workspace, code, iteration=0)
-    prev_stdout = exec_result.get("stdout", "")
-    prev_stderr = exec_result.get("stderr", "")
+        # Store for later
+        session.state["bfts_idea"] = idea
 
-    # Step 4 — improvement iterations
-    for i in range(1, MAX_ITERATIONS):
-        if exec_result.get("exit_code", 0) != 0:
-            await conn.stream_text("coding", f"\nFixing errors from iteration {i}...\n")
-        else:
-            await conn.stream_text("coding", f"\nIteration {i+1}: adding variation {i}...\n")
+        # Send idea.json to client
+        await session.send_action(self.name, "write_file", {
+            "path": "experiment/idea.json",
+            "content": json.dumps(idea, indent=2),
+        })
+        await session.wait_observation("write_file")
 
-        improve_prompt = IMPROVE_CODE_PROMPT.format(
-            prev_code=code,
-            stdout=prev_stdout[:2000],
-            stderr=prev_stderr[:500],
-            instructions_md=instructions_md,
-            iteration=i,
-            max_iterations=MAX_ITERATIONS,
-        )
-        code = await claude_stream(
-            messages=[{"role": "user", "content": improve_prompt}],
-            system=CODING_SYSTEM,
-        )
-        code = _extract_code(code)
-        exec_result = await _run_code_in_extension(conn, workspace, code, iteration=i)
-        prev_stdout = exec_result.get("stdout", "")
-        prev_stderr = exec_result.get("stderr", "")
+        # Send bfts_config.yaml to client
+        config_content = _default_bfts_config()
+        await session.send_action(self.name, "write_file", {
+            "path": "experiment/bfts_config.yaml",
+            "content": config_content,
+        })
+        await session.wait_observation("write_file")
 
-    # Step 5 — request results.json and figure paths from extension
-    await conn.send({"type": "request_file", "path": "results.json"})
-    results_msg = await conn.file_queue.get()
-    try:
-        experiment_results = json.loads(results_msg.get("content", "{}"))
-    except json.JSONDecodeError:
-        experiment_results = {}
+        return "BFTS files prepared in experiment/ directory. Ready to run."
 
-    await conn.send({"type": "request_plots"})
-    plots_msg = await conn.file_queue.get()
-    plots: list[str] = plots_msg.get("paths", [])
+    async def _noop(self, session, **kwargs) -> str:
+        return ""
 
-    await conn.stream_text("coding", f"\nExperiments complete. Results: {list(experiment_results.keys())}")
+    async def run(self, task: str, context: dict | None = None) -> AgentResult:
+        # Inject plan info into task
+        papers = self.session.state.get("papers", [])
+        brief = self.session.state.get("brief", {})
+        if papers:
+            paper_summary = "\n".join(f"- {p['title']}" for p in papers[:5])
+            task = f"{task}\n\nSelected papers:\n{paper_summary}"
+        if brief:
+            task = f"{task}\n\nResearch brief:\n{json.dumps(brief, indent=2, default=str)}"
 
-    return {
-        **state,
-        "dataset_snippet":      dataset_snippet,
-        "experiment_results":   experiment_results,
-        "plots":                plots,
-        "last_completed_agent": "coding",
-        "completed_stages": state.get("completed_stages", []) + ["coding"],
-    }
+        result = await super().run(task, context)
+        return AgentResult(output={
+            "experiment_results": self.session.state.get("experiment_results", {}),
+            "bfts_idea": self.session.state.get("bfts_idea", {}),
+        })
 
 
-# ── Helpers ────────────────────────────────────────────────────────────────────
+def _default_bfts_config() -> str:
+    """Minimal BFTS config for NoteWeave experiments."""
+    return """agent:
+  type: parallel
+  num_workers: 1
+  stages:
+    stage1_max_iters: 3
+    stage2_max_iters: 2
+    stage3_max_iters: 2
+    stage4_max_iters: 2
+  steps: 3
+  k_fold_validation: 1
+  multi_seed_eval:
+    num_seeds: 1
+  search:
+    max_debug_depth: 2
+    debug_prob: 0.5
+    num_drafts: 1
+  code:
+    model: openai/gpt-5.4-nano
+    temp: 1.0
+    max_tokens: 12000
+  feedback:
+    model: openai/gpt-5.4-nano
+  vlm_feedback:
+    model: openai/gpt-5.4-nano
 
-async def _run_code_in_extension(
-    conn, workspace: str, code: str, iteration: int
-) -> dict:
-    """Send write_file + run_code to extension, await exec_result."""
-    filename = "run.py"
-    await conn.send({"type": "write_file", "path": filename, "content": code})
-    await conn.send({
-        "type": "run_code",
-        "command": f"python {filename}",
-        "cwd": workspace,
-        "iteration": iteration,
-    })
-    result = await conn.wait_exec_result(timeout=300.0)
-    exit_code = result.get("exit_code", 0)
-    status = "✓" if exit_code == 0 else f"✗ (exit {exit_code})"
-    await conn.stream_text("coding", f"  Run {iteration}: {status}\n")
-    return result
-
-
-def _extract_code(text: str) -> str:
-    """Extract Python code from triple-backtick block if present."""
-    import re
-    match = re.search(r"```(?:python)?\n(.*?)```", text, re.DOTALL)
-    return match.group(1).strip() if match else text.strip()
+exec:
+  timeout: 1200
+  agent_file_name: runfile.py
+"""

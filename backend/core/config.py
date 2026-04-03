@@ -1,5 +1,5 @@
 """
-core/config.py — App-wide settings loaded from environment / .env file.
+core/config.py — App-wide settings loaded from .env file.
 """
 from __future__ import annotations
 
@@ -14,15 +14,15 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     openai_api_key: str = ""
     s2_api_key: str = ""
-    tavily_api_key: str = ""  # used by dataset_picker for HuggingFace/Kaggle search
+    tavily_api_key: str = ""
 
-    # Backend mode fed into noteweave's llm.py
+    # JWT
+    jwt_secret: str = "noteweave-dev-secret-change-in-prod"
+
+    # Backend mode
     noteweave_backend: str = "closesource"
 
-    # Hypothesis agent — deep paper analysis
-    # When True: downloads up to 3 open-access PDFs per search query and runs
-    # the extractor (OCR + LLM analysis) before the idea is finalized.
-    # Adds latency (~30-90s) but produces much richer related-work context.
+    # Hypothesis agent
     use_extractor: bool = False
 
     # Server
@@ -38,7 +38,7 @@ def get_settings() -> Settings:
 
 
 def apply_env() -> None:
-    """Push settings into os.environ so noteweave modules pick them up."""
+    """Push settings into os.environ so all modules pick them up."""
     s = get_settings()
     os.environ.setdefault("NOTEWEAVE_BACKEND", s.noteweave_backend)
     if s.anthropic_api_key:

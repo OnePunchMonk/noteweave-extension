@@ -1,21 +1,12 @@
 """
-utils/llm_utils.py — Async LLM helpers for the extension backend.
+utils/llm_utils.py — Async LLM helpers for the NoteWeave backend.
 
-All calls go directly to OpenAI / Anthropic APIs — bypassing noteweave's
-singleton-cached clients so per-session BYOK keys work correctly.
-
-Per-session BYOK support
-------------------------
-Call `set_session_keys(user_keys_dict)` inside the session's asyncio task
-before creating any sub-tasks or executor calls.  asyncio.create_task() and
-run_in_executor() both copy the current Context, so the ContextVar value
-propagates automatically into all descendant tasks and thread-pool workers.
+Keys are read from os.environ (loaded from .env at startup via config.py).
 """
 from __future__ import annotations
 
 import asyncio
 import os
-from contextvars import ContextVar
 from typing import Type, TypeVar
 
 from pydantic import BaseModel
@@ -23,24 +14,19 @@ from pydantic import BaseModel
 T = TypeVar("T", bound=BaseModel)
 
 # ── Model config ───────────────────────────────────────────────────────────────
-GENERAL_MODEL = "gpt-5.4-nano"       # planner, hypothesis, draft, reviewer
-CODING_MODEL  = "claude-sonnet-4-6"  # coding agent — strong code gen, cost-effective
-
-# ── Per-session key store ──────────────────────────────────────────────────────
-# Populated by set_session_keys() in graph_runner.py before create_task().
-# Inherits into child tasks / executor threads automatically via Context copy.
-_session_keys: ContextVar[dict] = ContextVar("session_keys", default={})
+GENERAL_MODEL = "gpt-5.4-nano"
+CODING_MODEL  = "claude-sonnet-4-6"
 
 
-def set_session_keys(keys: dict) -> None:
-    """Call once per session task, before any LLM calls, to register BYOK keys."""
-    _session_keys.set(keys)
+def _resolve_key(session_key_name: str, env_var: str = "") -> str:
+    """Resolve an API key from environment.
 
-
-def _resolve_key(session_key_name: str, env_var: str) -> str:
-    """Return the user-supplied key if present, otherwise fall back to env."""
-    keys = _session_keys.get()
-    return keys.get(session_key_name) or os.environ.get(env_var, "")
+    Accepts both old 2-arg signature (_resolve_key("openai_api_key", "OPENAI_API_KEY"))
+    and new 1-arg signature (_resolve_key("OPENAI_API_KEY")).
+    """
+    if env_var:
+        return os.environ.get(env_var, "")
+    return os.environ.get(session_key_name, "")
 
 
 # ── OpenAI helpers ─────────────────────────────────────────────────────────────
@@ -61,12 +47,7 @@ async def llm_response(
     history: list[dict] | None = None,
     temperature: float = 0.7,
 ) -> tuple[str, list[dict]]:
-    """
-    Async OpenAI chat call for general (non-coding) tasks.
-    Creates a fresh client per call so BYOK keys are always respected.
-    Returns (text, updated_history).
-    """
-    api_key = _resolve_key("openai_api_key", "OPENAI_API_KEY")
+    api_key = _resolve_key("OPENAI_API_KEY")
 
     messages: list[dict] = []
     if system:
@@ -97,16 +78,11 @@ async def llm_stream(
     prompt: str,
     system: str,
     agent: str,
-    conn,                           # core.session.ConnectionState
+    conn,
     history: list[dict] | None = None,
     temperature: float = 0.7,
 ) -> tuple[str, list[dict]]:
-    """
-    Async OpenAI streaming call — sends each token directly to the WebSocket
-    as it arrives (real streaming, not fake chunking).
-    Returns (full_text, updated_history).
-    """
-    api_key = _resolve_key("openai_api_key", "OPENAI_API_KEY")
+    api_key = _resolve_key("OPENAI_API_KEY")
 
     messages: list[dict] = []
     if system:
@@ -143,11 +119,7 @@ async def llm_structured(
     history: list[dict] | None = None,
     temperature: float = 0.7,
 ) -> tuple[T, list[dict]]:
-    """
-    Async OpenAI structured output call (json_schema response_format).
-    Returns (pydantic_instance, updated_history).
-    """
-    api_key = _resolve_key("openai_api_key", "OPENAI_API_KEY")
+    api_key = _resolve_key("OPENAI_API_KEY")
 
     messages: list[dict] = []
     if system:
@@ -190,30 +162,19 @@ async def llm_with_tools(
     prompt: str,
     system: str,
     agent: str,
-    conn,                               # core.session.ConnectionState
+    conn,
     history: list[dict] | None = None,
     temperature: float = 0.7,
     tools: list[dict] | None = None,
 ) -> tuple[str, list[dict]]:
-    """
-    Streaming LLM call with tool-use loop (read_file / write_file / bash / grep).
-
-    Flow:
-      1. Send prompt to OpenAI with tools schema.
-      2. Stream text tokens → WebSocket as they arrive.
-      3. If the model calls tools, emit tool_call events, execute each tool
-         via ToolExecutor (which round-trips to the frontend), append results,
-         then loop back to step 1.
-      4. When the model stops calling tools, return (full_text, updated_history).
-    """
-    from utils.tools import AGENT_TOOLS, ToolExecutor
+    from utils.tools import ToolExecutor
 
     if tools is None:
         from utils.tools import tools_for
         tools = tools_for(agent)
 
     executor = ToolExecutor(conn, agent)
-    api_key = _resolve_key("openai_api_key", "OPENAI_API_KEY")
+    api_key = _resolve_key("OPENAI_API_KEY")
     client = _async_openai_client(api_key)
 
     messages: list[dict] = []
@@ -235,7 +196,6 @@ async def llm_with_tools(
         )
 
         text_buf = ""
-        # tool_calls_buf: index → {id, name, arguments}
         tool_calls_buf: dict[int, dict] = {}
         finish_reason: str | None = None
 
@@ -247,12 +207,10 @@ async def llm_with_tools(
                 finish_reason = choice.finish_reason
             delta = choice.delta
 
-            # Stream text tokens to UI
             if delta.content:
                 text_buf += delta.content
                 await conn.send({"type": "stream", "agent": agent, "text": delta.content})
 
-            # Accumulate streamed tool call deltas
             if delta.tool_calls:
                 for tc in delta.tool_calls:
                     idx = tc.index
@@ -269,11 +227,9 @@ async def llm_with_tools(
         full_text += text_buf
 
         if not tool_calls_buf or finish_reason == "stop":
-            # No tool calls — done
             messages.append({"role": "assistant", "content": text_buf})
             break
 
-        # Build OpenAI-format tool_calls list for the assistant turn
         oai_tool_calls = [
             {
                 "id": tc["id"],
@@ -288,9 +244,7 @@ async def llm_with_tools(
             "tool_calls": oai_tool_calls,
         })
 
-        # Execute each tool call and feed results back
         for tc in tool_calls_buf.values():
-            # Notify UI: a tool is being called
             await conn.send({
                 "type": "tool_call",
                 "agent": agent,
@@ -300,12 +254,11 @@ async def llm_with_tools(
 
             result = await executor.execute(tc["name"], tc["arguments"])
 
-            # Notify UI: tool result
             await conn.send({
                 "type": "tool_result",
                 "agent": agent,
                 "tool": tc["name"],
-                "result": result[:2000],  # truncate for UI display
+                "result": result[:2000],
             })
 
             messages.append({
@@ -328,14 +281,9 @@ async def claude_stream(
     system: str = "",
     max_tokens: int = 4096,
 ) -> str:
-    """
-    Direct async Anthropic streaming call — used by the coding agent.
-    Returns the full response text.
-    Uses the per-session Anthropic key if available.
-    """
     import anthropic
 
-    api_key = _resolve_key("anthropic_api_key", "ANTHROPIC_API_KEY")
+    api_key = _resolve_key("ANTHROPIC_API_KEY")
     client = anthropic.AsyncAnthropic(api_key=api_key)
 
     full = ""
