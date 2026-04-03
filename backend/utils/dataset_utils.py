@@ -194,6 +194,14 @@ async def pick_dataset(
         idea_query = _build_idea_query(idea) if idea else ""
         await conn.stream_text("coding", "\nSearching for relevant datasets...\n")
 
+        # Emit tool_call event so UI shows what we're searching for
+        await conn.send({
+            "type": "tool_call",
+            "agent": "coding",
+            "tool": "search_datasets",
+            "args": f"{idea_query[:120]}",
+        })
+
         results = await _search_datasets(idea_query) if idea_query else []
 
         # Also search with idea title alone for variety
@@ -201,6 +209,15 @@ async def pick_dataset(
             extra = await _search_datasets(idea["Title"])
             seen = {d["id"] for d in results}
             results += [d for d in extra if d["id"] not in seen]
+
+        # Emit tool_result showing what was found
+        result_preview = ", ".join(f"{d['source']}/{d['id']}" for d in results[:4]) or "no results"
+        await conn.send({
+            "type": "tool_result",
+            "agent": "coding",
+            "tool": "search_datasets",
+            "result": f"Found {len(results)} datasets: {result_preview}",
+        })
 
         await conn.send({
             "type": "dataset_picker",

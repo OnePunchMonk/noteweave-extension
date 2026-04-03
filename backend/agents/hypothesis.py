@@ -77,13 +77,19 @@ async def hypothesis_node(state: dict) -> dict:
         f"**Idea:** {idea.get('Title', 'Untitled')}\n\n{idea.get('Abstract', '')}",
     )
 
-    # Build instructions.md so the coding agent knows exactly what to implement
+    # Build instructions.md — LLM can call run_extractor if user asked for deep PDF analysis
     instructions_prompt = INSTRUCTIONS_PROMPT_TEMPLATE.format(
         idea_json=json.dumps(idea, indent=2)
     )
+    extractor_hint = (
+        "\n\nIMPORTANT: The user requested deep PDF analysis. "
+        "Call run_extractor with the paper IDs from the research to get full-paper analysis "
+        "before writing the instructions."
+        if use_extractor else ""
+    )
     await conn.stream_text("hypothesis", "\n\nGenerating experiment instructions...\n")
     instructions_md, _ = await llm_with_tools(
-        prompt=instructions_prompt,
+        prompt=instructions_prompt + extractor_hint,
         system=INSTRUCTIONS_SYSTEM,
         agent="hypothesis",
         conn=conn,

@@ -57,7 +57,9 @@ async def planner_node(state: dict) -> dict:
             f"Conversation so far:\n{conversation_summary}\n\n"
             f"Planner just said:\n{response_text}\n\n"
             f"Set ready=true ONLY if all five items are now known. "
-            f"If ready, write the requirements paragraph. Otherwise ready=false."
+            f"If ready, write the requirements paragraph. Otherwise ready=false.\n\n"
+            f"For use_extractor: default to True if instructions.md was provided or if the "
+            f"research involves literature review — only set False if the user explicitly said no."
         )
         decision, history = await llm_structured(
             prompt=routing_prompt,

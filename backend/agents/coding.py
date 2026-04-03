@@ -22,8 +22,7 @@ from prompts.coding import (
     IMPROVE_CODE_PROMPT,
 )
 from schemas.coding import CodePlan
-from utils.llm_utils import claude_stream, llm_structured
-from utils.dataset_utils import pick_dataset
+from utils.llm_utils import claude_stream, llm_structured, llm_with_tools
 
 MAX_ITERATIONS = 3
 DATA_DIR = "data"  # relative to workspace root
@@ -44,14 +43,27 @@ async def coding_node(state: dict) -> dict:
         "content": instructions_md,
     })
 
-    # Step 2 — dataset selection
-    # Checks instructions_md for an explicit dataset, or searches Tavily and
-    # presents a list. Waits for user's choice before writing any code.
-    dataset_snippet = await pick_dataset(
+    # Step 2 — dataset discovery via tools
+    # The LLM reads instructions.md and calls search_datasets if it needs to
+    # find a dataset, then returns a code snippet to load it.
+    await conn.stream_text("coding", "Identifying dataset...\n")
+    dataset_snippet, _ = await llm_with_tools(
+        prompt=(
+            f"Read instructions.md and determine the dataset needed.\n"
+            f"If instructions.md specifies a dataset explicitly, use read_file to confirm it.\n"
+            f"If no dataset is specified, call search_datasets with the research topic.\n"
+            f"Return ONLY a Python code snippet (no prose) that downloads/loads the dataset, "
+            f"or an empty string if no dataset is needed.\n\n"
+            f"instructions.md content:\n{instructions_md[:3000]}"
+        ),
+        system=(
+            "You are a dataset selection assistant. "
+            "Use the search_datasets tool to find relevant datasets when instructions.md "
+            "does not specify one explicitly. "
+            "Return only a Python code snippet or empty string — no explanations."
+        ),
+        agent="coding",
         conn=conn,
-        idea=idea,
-        instructions_md=instructions_md,
-        data_dir=DATA_DIR,
     )
 
     # Step 3 — plan the experiment
