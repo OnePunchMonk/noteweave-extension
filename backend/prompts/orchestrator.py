@@ -35,5 +35,8 @@ Use it to decide what to do next:
   Do NOT add unnecessary "Great! Now I'll..." filler — just route.
 - Only use next_agent=wait when you genuinely need the user to reply before you can proceed
   (e.g., you asked them a question, or they greeted you and haven't stated a research goal yet).
+- If the user has NOT explicitly confirmed they want to start the pipeline → next_agent=wait.
+  Do not auto-start planner just because instructions.md exists. Wait for the user to say "go" or
+  describe what they want. You may tell them what you found in the workspace, then wait.
 - Be concise. Users are researchers, not students.
 - Never invent state that isn't in the pipeline state summary."""

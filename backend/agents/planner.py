@@ -8,7 +8,7 @@ doesn't re-ask questions already answered.
 from __future__ import annotations
 
 from core.session import registry
-from prompts.planner import planner_system_with_summary
+from prompts.planner import planner_system_with_summary, planner_conversation_system_with_summary
 from schemas.planner import PlannerDecision
 from utils.llm_utils import llm_with_tools, llm_structured
 
@@ -19,52 +19,51 @@ async def planner_node(state: dict) -> dict:
 
     history: list[dict] = list(state.get("messages", []))
     conversation_summary: str = state.get("conversation_summary", "")
-    system = planner_system_with_summary(conversation_summary)
+    # Two separate prompts: conversation (no JSON) and routing (JSON schema)
+    conv_system    = planner_conversation_system_with_summary(conversation_summary)
+    routing_system = planner_system_with_summary(conversation_summary)
 
     user_requirements = ""
     use_extractor = False
 
     for turn in range(3):  # up to 3 turns — high-level already covered by orchestrator
         if turn == 0:
-            # Seed with the conversation summary so planner has full context.
-            # Instruct the LLM to check what is already covered before asking anything.
             seed_prompt = (
-                f"Conversation summary:\n\n{conversation_summary}\n\n"
-                f"Check the summary against the five required items (topic, dataset, baselines, "
-                f"compute, PDF preference). If all are covered, set ready=true immediately and "
-                f"write the requirements paragraph — ask nothing. "
-                f"If any item is missing, ask only about those gaps."
+                f"Conversation so far:\n\n{conversation_summary}\n\n"
+                f"Check which of the 5 items (topic, dataset, baselines, compute, PDF preference) "
+                f"are covered. Ask only about what's missing, or say you have everything."
                 if conversation_summary
-                else history[-1]["content"]
+                else (history[-1]["content"] if history else "What would you like to research?")
             )
             user_msg = seed_prompt
         else:
             await conn.send({"type": "waiting_input"})
             user_msg = await conn.wait_user_message()
             history.append({"role": "user", "content": user_msg})
+            # Re-emit banner so the response group appears BELOW the user message in UI
+            await conn.agent_banner("planner", "Processing your input...")
 
-        # Stream the visible response (with tool use) token-by-token first
+        # Stream conversational response (no JSON leaking — uses conversation-only system prompt)
         response_text, _ = await llm_with_tools(
             prompt=user_msg,
-            system=system,
+            system=conv_system,
             agent="planner",
             conn=conn,
             history=history[:-1] if turn > 0 else [],
         )
 
-        # Then do a structured call to check readiness and extract requirements
-        # (compact prompt — just the streamed response + state check)
+        # Silent structured call to check readiness + extract requirements (not streamed)
         routing_prompt = (
-            f"You just responded to the user with:\n\n{response_text}\n\n"
-            f"Based on that response and the context, fill in the PlannerDecision fields. "
-            f"Set ready=true only if you have all five items from the system prompt. "
-            f"Copy your response text into the response field."
+            f"Conversation so far:\n{conversation_summary}\n\n"
+            f"Planner just said:\n{response_text}\n\n"
+            f"Set ready=true ONLY if all five items are now known. "
+            f"If ready, write the requirements paragraph. Otherwise ready=false."
         )
         decision, history = await llm_structured(
             prompt=routing_prompt,
             response_model=PlannerDecision,
-            system=system,
-            history=history[:-1] if turn > 0 else [],
+            system=routing_system,
+            history=[],  # stateless — just inspecting the response
         )
 
         if decision.ready:
