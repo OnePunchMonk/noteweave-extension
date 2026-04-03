@@ -225,44 +225,44 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 iconPath: new vscode.ThemeIcon('beaker'),
                 message: '── NoteWeave Agent Terminal ── Commands run here are controlled by the AI agent.',
             });
-            // Set prompt to show it's agent-controlled
-            this._terminal.sendText('export PS1="🔬 NoteWeave $ "');
+            this._terminal.sendText('export PS1="\\[\\e[36m\\]🔬 NoteWeave\\[\\e[0m\\] $ "');
+            this._terminal.sendText(`cd "${workspacePath}"`);
         }
-        this._terminal.show(true);
+        this._terminal.show(false); // Show terminal panel but don't steal focus
 
-        // Run command via subprocess to capture full output (IN + OUT for LLM)
-        // AND show it in the terminal for the user to watch
-        const cp = await import('child_process');
+        // Run ONLY in terminal — capture output via temp file
+        // This way user sees everything live in the terminal, and we get output for the agent
+        const tmpFile = `/tmp/nw_cmd_${Date.now()}.out`;
+        const wrappedCmd = `( cd "${cwd || workspacePath}" && { ${command} ; } > "${tmpFile}" 2>&1 ; echo "__NW_EXIT_$?__" >> "${tmpFile}" )`;
+
+        this._terminal.sendText(wrappedCmd);
+
+        // Poll temp file for completion
+        const fs = await import('fs');
+        const startTime = Date.now();
+        const timeout = 300_000; // 5 minutes
 
         return new Promise((resolve) => {
-            // Show the command in terminal for user visibility
-            this._terminal!.sendText(`echo '▶ Running: ${command.replace(/'/g, "'\\''").slice(0, 200)}'`);
-            this._terminal!.sendText(command);
-
-            // Capture output via subprocess (this is what goes back to the LLM)
-            cp.exec(
-                command,
-                {
-                    cwd: cwd || workspacePath,
-                    timeout: 300_000,
-                    maxBuffer: 10 * 1024 * 1024,
-                    shell: '/bin/bash',
-                },
-                (err: any, stdout: string, stderr: string) => {
-                    const result = {
-                        stdout: stdout || '',
-                        stderr: stderr || '',
-                        exit_code: err?.code ?? (err ? 1 : 0),
-                    };
-
-                    // Show exit status in terminal
-                    if (result.exit_code !== 0) {
-                        this._terminal?.sendText(`echo '✗ Exit code: ${result.exit_code}'`);
+            const poll = setInterval(() => {
+                try {
+                    if (fs.existsSync(tmpFile)) {
+                        const content = fs.readFileSync(tmpFile, 'utf-8');
+                        if (content.includes('__NW_EXIT_')) {
+                            clearInterval(poll);
+                            const parts = content.split('__NW_EXIT_');
+                            const stdout = parts[0].trim();
+                            const exitCode = parseInt(parts[1]?.replace('__', '').trim() || '0', 10);
+                            try { fs.unlinkSync(tmpFile); } catch {}
+                            resolve({ stdout, stderr: '', exit_code: exitCode });
+                        }
                     }
-
-                    resolve(result);
-                },
-            );
+                    if (Date.now() - startTime > timeout) {
+                        clearInterval(poll);
+                        try { fs.unlinkSync(tmpFile); } catch {}
+                        resolve({ stdout: '', stderr: 'Timeout after 5 minutes', exit_code: -1 });
+                    }
+                } catch {}
+            }, 500);
         });
     }
 

@@ -24,7 +24,7 @@ from prompts.base import CODING_STATIC
 
 class CodingAgent(ReACTAgent):
     name = "coding"
-    max_iterations = 10
+    max_iterations = 20  # Extra iterations for env setup + ask_user rounds
     static_prompt = CODING_STATIC
     enable_bash = True       # Can install packages, create venvs, run commands
     enable_read_file = True
@@ -32,6 +32,13 @@ class CodingAgent(ReACTAgent):
 
     def __init__(self, session) -> None:
         super().__init__(session)
+
+        self.register_tool(Tool(
+            name="ask_user",
+            description="Ask the user a question about environment setup (venv path, package manager, etc.).",
+            parameters={"question": {"type": "string"}},
+            execute=self._ask_user,
+        ))
 
         self.register_tool(Tool(
             name="prepare_bfts",
@@ -63,6 +70,10 @@ class CodingAgent(ReACTAgent):
         ))
 
         # write_file, read_file, bash are inherited from base class
+
+    async def _ask_user(self, session, question: str = "") -> str:
+        await session.send_action(self.name, "ask_user", {"question": question})
+        return await session.wait_user_answer()
 
     async def _prepare_bfts(self, session, idea_title: str = "", idea_abstract: str = "",
                              idea_experiments: str = "", idea_hypothesis: str = "") -> str:

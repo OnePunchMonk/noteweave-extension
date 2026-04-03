@@ -169,6 +169,40 @@ class HypothesisAgent(ReACTAgent):
             f"The experimental plan and analyses are stored on disk."
         )
 
+    async def _save_stage_context(self, result: dict) -> None:
+        """Save clean hypothesis context — papers found + plan summary."""
+        from datetime import datetime
+        papers = self.session.state.get("papers", [])
+        session_id = self.session.state.get("query_session_id", "")
+
+        lines = [
+            f"<!-- Updated: {datetime.now().isoformat()} -->",
+            "# Hypothesis Results\n",
+            f"**Session ID:** {session_id}",
+            f"**Papers found:** {len(papers)}\n",
+        ]
+
+        if papers:
+            lines.append("## Selected Papers")
+            for i, p in enumerate(papers, 1):
+                score = f" (relevance: {p.get('rerank_score', '?')})" if p.get('rerank_score') else ""
+                lines.append(f"{i}. **{p.get('title', 'Untitled')}** ({p.get('year', '?')}){score}")
+                abstract = p.get('abstract', '')
+                if abstract:
+                    lines.append(f"   {abstract[:200]}...")
+                lines.append("")
+
+        content = "\n".join(lines)
+
+        try:
+            await self.session.send_action(self.name, "write_file", {
+                "path": ".noteweave/context_hypothesis.md",
+                "content": content,
+            })
+            await self.session.wait_observation("write_file", timeout=10)
+        except Exception:
+            pass
+
     async def run(self, task: str, context: dict | None = None) -> AgentResult:
         # Inject brief into task if available
         brief = self.session.state.get("brief", {})
@@ -176,7 +210,6 @@ class HypothesisAgent(ReACTAgent):
             task = f"{task}\n\nResearchBrief (from planner):\n```json\n{json.dumps(brief, indent=2, default=str)}\n```"
             task += "\n\nThe brief is ready. Call run_full_pipeline immediately with this brief_json. Do NOT read files or ask questions."
         else:
-            # No brief in session — tell agent to read it from workspace
             task = (
                 f"{task}\n\n"
                 "No ResearchBrief in session state. Use read_file to load .noteweave/context_planner.md "
