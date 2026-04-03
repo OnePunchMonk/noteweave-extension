@@ -209,7 +209,8 @@ async def llm_with_tools(
     from utils.tools import AGENT_TOOLS, ToolExecutor
 
     if tools is None:
-        tools = AGENT_TOOLS
+        from utils.tools import tools_for
+        tools = tools_for(agent)
 
     executor = ToolExecutor(conn, agent)
     api_key = _resolve_key("openai_api_key", "OPENAI_API_KEY")

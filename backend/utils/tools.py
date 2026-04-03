@@ -92,6 +92,30 @@ AGENT_TOOLS: list[dict] = [
     {
         "type": "function",
         "function": {
+            "name": "list_files",
+            "description": (
+                "List files and directories in the workspace. "
+                "Call this first when you're not sure what files exist before trying to read one."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Directory to list (default: . = workspace root)",
+                    },
+                    "recursive": {
+                        "type": "boolean",
+                        "description": "List recursively (default false)",
+                    },
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "search_datasets",
             "description": (
                 "Search HuggingFace and Kaggle for machine-learning datasets relevant to a topic. "
@@ -139,6 +163,31 @@ AGENT_TOOLS: list[dict] = [
         },
     },
 ]
+
+# ── Per-agent tool subsets ─────────────────────────────────────────────────────
+# Only expose the tools each agent actually needs to prevent hallucinated calls.
+
+def tools_for(agent: str) -> list[dict]:
+    """Return the appropriate tool subset for the given agent name."""
+    _by_name = {t["function"]["name"]: t for t in AGENT_TOOLS}
+
+    subsets: dict[str, list[str]] = {
+        # Orchestrator: list + read workspace files for context
+        "orchestrator": ["list_files", "read_file"],
+        # Planner: list + read files — never writes or runs code
+        "planner":      ["list_files", "read_file"],
+        # Hypothesis: list + read files + run extractor for deep PDF analysis
+        "hypothesis":   ["list_files", "read_file", "run_extractor"],
+        # Coding: full workspace access + dataset search
+        "coding":       ["list_files", "read_file", "write_file", "bash", "grep", "search_datasets"],
+        # Draft: list + read files (results, plots, code) to write the paper
+        "draft":        ["list_files", "read_file", "grep"],
+        # Reviewer: list + read files to review
+        "reviewer":     ["list_files", "read_file", "grep"],
+    }
+
+    names = subsets.get(agent, ["read_file"])
+    return [_by_name[n] for n in names if n in _by_name]
 
 
 # ── Tool executor ──────────────────────────────────────────────────────────────
@@ -195,6 +244,8 @@ class ToolExecutor:
 
         if name == "read_file":
             result = await self._read_file(args.get("path", ""))
+        elif name == "list_files":
+            result = await self._list_files(args.get("path", "."), args.get("recursive", False))
         elif name == "write_file":
             result = await self._write_file(args.get("path", ""), args.get("content", ""))
         elif name == "bash":
@@ -221,6 +272,11 @@ class ToolExecutor:
         return result
 
     # ── Workspace tools (round-trip via WebSocket) ────────────────────────────
+
+    async def _list_files(self, path: str, recursive: bool) -> str:
+        flag = "-R" if recursive else ""
+        cmd  = f"find {json.dumps(path)} -maxdepth {'10' if recursive else '2'} -not -path '*/.*' | sort | head -100"
+        return await self._bash(cmd)
 
     async def _read_file(self, path: str) -> str:
         await self.conn.send({"type": "request_file", "path": path})

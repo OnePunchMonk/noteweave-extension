@@ -14,7 +14,6 @@ import asyncio
 import functools
 import json
 import os
-import tempfile
 
 from core.session import registry
 from prompts.coding import INSTRUCTIONS_SYSTEM, INSTRUCTIONS_PROMPT_TEMPLATE
@@ -48,28 +47,28 @@ async def hypothesis_node(state: dict) -> dict:
     await conn.stream_text("hypothesis", f"Searching Semantic Scholar for related work{extractor_note}...\n")
 
     # generate_temp_free_idea is sync — run in thread pool so we don't block the event loop.
-    # Pass per-session keys directly as parameters (no os.environ mutation).
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        idea_fname = os.path.join(tmp_dir, "ideas.json")
+    # Save ideas.json to the workspace so the user can inspect generated ideas.
+    workspace = conn.workspace_path or "."
+    idea_fname = os.path.join(workspace, "ideas.json")
 
-        s2_key     = _resolve_key("s2_api_key", "S2_API_KEY") or None
-        client, model = None, "openai/gpt-5.4-nano"
+    s2_key     = _resolve_key("s2_api_key", "S2_API_KEY") or None
+    client, model = None, "openai/gpt-5.4-nano"
 
-        fn = functools.partial(
-            generate_temp_free_idea,
-            idea_fname,
-            client,
-            model,
-            workshop_description,
-            1,             # max_num_generations
-            3,             # num_reflections
-            False,         # reload_ideas
-            False,         # verbose
-            use_extractor, # download PDFs + run deep analysis if user opted in
-            s2_key,        # per-session S2 key — no os.environ mutation
-        )
-        loop = asyncio.get_event_loop()
-        ideas: list[dict] = await loop.run_in_executor(None, fn)
+    fn = functools.partial(
+        generate_temp_free_idea,
+        idea_fname,
+        client,
+        model,
+        workshop_description,
+        1,             # max_num_generations
+        3,             # num_reflections
+        False,         # reload_ideas
+        False,         # verbose
+        use_extractor, # download PDFs + run deep analysis if user opted in
+        s2_key,        # per-session S2 key — no os.environ mutation
+    )
+    loop = asyncio.get_event_loop()
+    ideas: list[dict] = await loop.run_in_executor(None, fn)
 
     idea = ideas[0] if ideas else {}
     await conn.stream_text(

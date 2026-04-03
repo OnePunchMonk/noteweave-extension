@@ -593,10 +593,13 @@
     let _lastToolBlock = null;  // reuse when appending result to same tool call
 
     const TOOL_ICONS = {
-        read_file:  '📄',
-        write_file: '✏️',
-        bash:       '⬡',
-        grep:       '🔍',
+        read_file:       '📄',
+        list_files:      '📁',
+        write_file:      '✏️',
+        bash:            '⬡',
+        grep:            '🔍',
+        search_datasets: '🗄',
+        run_extractor:   '🔬',
     };
 
     function appendToolCall(_agent, tool, argsJson) {

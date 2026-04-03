@@ -96,10 +96,10 @@ class SemanticScholarSearchTool(BaseTool):
         return None
 
     @staticmethod
-    def _truncate_query(query: str, max_words: int = 8) -> str:
+    def _truncate_query(query: str, max_words: int = 12) -> str:
         """
-        S2 search works best with short focused queries (≤8 keywords).
-        Truncate long queries to the first max_words words.
+        S2 search works best with focused queries.
+        Truncate very long queries to keep the most relevant keywords.
         """
         words = query.split()
         if len(words) <= max_words:
@@ -113,7 +113,7 @@ class SemanticScholarSearchTool(BaseTool):
             return None
 
         # S2 search works best with short focused queries
-        query = self._truncate_query(query, max_words=8)
+        query = self._truncate_query(query, max_words=12)
 
         params = urllib.parse.urlencode({
             "query": query,
