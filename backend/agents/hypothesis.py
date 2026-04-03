@@ -18,7 +18,7 @@ import tempfile
 
 from core.session import registry
 from prompts.coding import INSTRUCTIONS_SYSTEM, INSTRUCTIONS_PROMPT_TEMPLATE
-from utils.llm_utils import llm_stream, _resolve_key
+from utils.llm_utils import llm_with_tools, _resolve_key
 
 from research.perform_ideation_temp_free import generate_temp_free_idea
 
@@ -82,7 +82,7 @@ async def hypothesis_node(state: dict) -> dict:
         idea_json=json.dumps(idea, indent=2)
     )
     await conn.stream_text("hypothesis", "\n\nGenerating experiment instructions...\n")
-    instructions_md, _ = await llm_stream(
+    instructions_md, _ = await llm_with_tools(
         prompt=instructions_prompt,
         system=INSTRUCTIONS_SYSTEM,
         agent="hypothesis",

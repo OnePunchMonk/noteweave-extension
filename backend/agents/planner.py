@@ -10,7 +10,7 @@ from __future__ import annotations
 from core.session import registry
 from prompts.planner import planner_system_with_summary
 from schemas.planner import PlannerDecision
-from utils.llm_utils import llm_stream, llm_structured
+from utils.llm_utils import llm_with_tools, llm_structured
 
 
 async def planner_node(state: dict) -> dict:
@@ -43,8 +43,8 @@ async def planner_node(state: dict) -> dict:
             user_msg = await conn.wait_user_message()
             history.append({"role": "user", "content": user_msg})
 
-        # Stream the visible response token-by-token first
-        response_text, _ = await llm_stream(
+        # Stream the visible response (with tool use) token-by-token first
+        response_text, _ = await llm_with_tools(
             prompt=user_msg,
             system=system,
             agent="planner",

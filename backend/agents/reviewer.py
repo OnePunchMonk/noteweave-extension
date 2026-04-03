@@ -19,7 +19,7 @@ from prompts.reviewer import (
     REVIEWER_REFLECTION_PROMPT,
     REVIEW_PROMPT_TEMPLATE,
 )
-from utils.llm_utils import llm_response, llm_stream
+from utils.llm_utils import llm_response, llm_with_tools
 
 NUM_REFLECTIONS = 2
 
@@ -40,7 +40,7 @@ async def reviewer_node(state: dict) -> dict:
         results_json=results_json,
         neurips_form=NEURIPS_FORM,
     )
-    review_text, history = await llm_stream(
+    review_text, history = await llm_with_tools(
         prompt=review_prompt,
         system=REVIEWER_SYSTEM_NEG,
         agent="reviewer",
@@ -53,7 +53,7 @@ async def reviewer_node(state: dict) -> dict:
             current_round=round_idx,
             num_reflections=NUM_REFLECTIONS,
         )
-        review_text, history = await llm_stream(
+        review_text, history = await llm_with_tools(
             prompt=reflection_prompt,
             system=REVIEWER_SYSTEM_NEG,
             agent="reviewer",

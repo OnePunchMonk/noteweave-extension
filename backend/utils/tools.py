@@ -167,20 +167,29 @@ class ToolExecutor:
             if not decision.get("approved", False):
                 return f"[denied] user denied {name}"
 
+        # Log every tool call to backend stdout
+        arg_preview = arguments[:120].replace("\n", " ") if arguments else ""
+        print(f"[TOOL] [{self.agent}] {name}({arg_preview}{'…' if len(arguments or '') > 120 else ''})")
+
         if name == "read_file":
-            return await self._read_file(args.get("path", ""))
-        if name == "write_file":
-            return await self._write_file(args.get("path", ""), args.get("content", ""))
-        if name == "bash":
-            return await self._bash(args.get("command", ""))
-        if name == "grep":
+            result = await self._read_file(args.get("path", ""))
+        elif name == "write_file":
+            result = await self._write_file(args.get("path", ""), args.get("content", ""))
+        elif name == "bash":
+            result = await self._bash(args.get("command", ""))
+        elif name == "grep":
             pattern = args.get("pattern", "")
             path = args.get("path", ".")
             recursive = args.get("recursive", True)
             flag = "-rn" if recursive else "-n"
             cmd = f"grep {flag} {json.dumps(pattern)} {json.dumps(path)} 2>&1 | head -200"
-            return await self._bash(cmd)
-        return f"[error] unknown tool: {name}"
+            result = await self._bash(cmd)
+        else:
+            result = f"[error] unknown tool: {name}"
+
+        result_preview = str(result)[:120].replace("\n", " ")
+        print(f"[TOOL] [{self.agent}] {name} → {result_preview}{'…' if len(str(result)) > 120 else ''}")
+        return result
 
     async def _read_file(self, path: str) -> str:
         await self.conn.send({"type": "request_file", "path": path})

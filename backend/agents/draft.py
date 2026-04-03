@@ -21,7 +21,7 @@ from prompts.draft import (
     SECTION_WRITE_SYSTEM,
     SECTION_WRITE_PROMPT,
 )
-from utils.llm_utils import llm_response, llm_stream
+from utils.llm_utils import llm_response, llm_with_tools
 
 
 async def draft_node(state: dict) -> dict:
@@ -74,8 +74,8 @@ async def draft_node(state: dict) -> dict:
             plot_list=plot_list,
             prior_sections=prior_sections,
         )
-        # Stream each section token-by-token as it is generated
-        section_text, _ = await llm_stream(
+        # Stream each section token-by-token (with tool use for workspace reads)
+        section_text, _ = await llm_with_tools(
             prompt=write_prompt,
             system=SECTION_WRITE_SYSTEM,
             agent="draft",

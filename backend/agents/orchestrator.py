@@ -15,12 +15,28 @@ Hub-and-spoke topology:
 """
 from __future__ import annotations
 
+import os
+
 from core.session import registry
 from prompts.orchestrator import SUPERVISOR_SYSTEM
 from schemas.orchestrator import SupervisorDecision
-from utils.llm_utils import llm_structured
+from utils.llm_utils import llm_structured, llm_with_tools
 
 MAX_WAIT_TURNS = 15  # safety cap on the inner conversation loop
+
+
+def _load_instructions(workspace_path: str) -> str:
+    """Read instructions.md from the workspace if it exists (server-side shortcut)."""
+    if not workspace_path:
+        return ""
+    path = os.path.join(workspace_path, "instructions.md")
+    if not os.path.exists(path):
+        return ""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read(6000)
+    except OSError:
+        return ""
 
 
 def _state_summary(state: dict) -> str:
@@ -75,28 +91,50 @@ async def supervisor_node(state: dict) -> dict:
 
         # ── On session_init just greet and wait — no LLM routing needed ──────
         if user_msg == "[SYSTEM: session_init]":
-            await conn.stream_text(
-                "orchestrator",
+            # Scan workspace for instructions.md so we can hint the user
+            instr_hint = _load_instructions(conn.workspace_path)
+            greeting = (
                 "Hey! I'm NoteWeave — your AI research assistant.\n\n"
                 "Tell me what you'd like to research and I'll search the literature, "
-                "run experiments, and draft a paper for you.",
+                "run experiments, and draft a paper for you."
             )
+            if instr_hint:
+                greeting += f"\n\n📋 Found `instructions.md` in your workspace — I'll use it as context."
+            await conn.stream_text("orchestrator", greeting)
+            if instr_hint:
+                history = [{"role": "system", "content": f"Workspace instructions.md:\n{instr_hint}"}]
             await conn.send({"type": "waiting_input"})
             raw = await conn.wait_user_message()
-            history = [{"role": "user", "content": raw}]
+            history.append({"role": "user", "content": raw})
             user_msg = raw
 
-        # ── Ask the supervisor LLM ────────────────────────────────────────────
-        prompt = f"{state_ctx}\n\nInput: {user_msg}"
-        decision, history = await llm_structured(
-            prompt=prompt,
-            response_model=SupervisorDecision,
+        # ── Emit a fresh banner BEFORE responding so the response group
+        #    appears BELOW the user's message in the UI (ordering fix) ─────────
+        await conn.agent_banner("orchestrator", "thinking…")
+
+        # ── Use tools to handle file reads / workspace exploration if needed ──
+        # Then do a compact structured call for routing decision only.
+        tool_response, history = await llm_with_tools(
+            prompt=f"{state_ctx}\n\nUser: {user_msg}",
             system=SUPERVISOR_SYSTEM,
-            history=history[:-1] if len(history) > 1 else [],
+            agent="orchestrator",
+            conn=conn,
+            history=history[:-1] if history and history[-1].get("role") == "user" else history,
         )
 
-        if decision.response:
-            await conn.stream_text("orchestrator", decision.response)
+        # ── Structured routing call (compact, uses tool_response as context) ──
+        routing_prompt = (
+            f"{state_ctx}\n\n"
+            f"My response to the user: {tool_response or '(none)'}\n\n"
+            f"Based on this, what is next_agent? (respond field should be empty string "
+            f"since I already streamed the response)"
+        )
+        decision, _ = await llm_structured(
+            prompt=routing_prompt,
+            response_model=SupervisorDecision,
+            system=SUPERVISOR_SYSTEM,
+        )
+        # Don't re-stream decision.response — already streamed by llm_with_tools above
 
         if decision.next_agent != "wait":
             break
