@@ -126,13 +126,33 @@ class HypothesisAgent(ReACTAgent):
         analyzed = sum(1 for r in records if r.analysis_complete) if records else 0
         downloaded = sum(1 for r in records if r.pdf_downloaded) if records else 0
 
+        # Load the recommendation/instructions markdown from disk
+        instructions_md = ""
+        try:
+            # The orchestrator saves a manifest with the recommendation path
+            from pathlib import Path
+            results_dir = Path(orchestrator._cfg.output.results_dir).resolve()
+            manifest_path = results_dir / f"session_{query_session.session_id}.json"
+            if manifest_path.exists():
+                import json as _json
+                manifest = _json.loads(manifest_path.read_text())
+                rec_path = manifest.get("recommendation", {}).get("path")
+                if rec_path and Path(rec_path).exists():
+                    instructions_md = Path(rec_path).read_text(encoding="utf-8")
+                    logger.info("Loaded recommendation plan: %s (%d chars)", rec_path, len(instructions_md))
+        except Exception as e:
+            logger.warning("Could not load recommendation plan: %s", e)
+
+        session.state["instructions_md"] = instructions_md
+
         await session.send_stream(
             self.name,
             f"\nPipeline complete:\n"
             f"  Papers found: {num_candidates}\n"
             f"  Selected: {len(selected)}\n"
             f"  Downloaded: {downloaded}\n"
-            f"  Analyzed (E3 critic): {analyzed}\n",
+            f"  Analyzed (E3 critic): {analyzed}\n"
+            f"  Instructions/plan: {'loaded' if instructions_md else 'not generated'}\n",
         )
 
         # Store in session state
