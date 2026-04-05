@@ -97,6 +97,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     this.client?.sendApproval('cycle');
                     break;
 
+                case 'stop_pipeline':
+                    this.client?.sendStop();
+                    break;
+
                 // User answers an ask_user question from an agent
                 case 'user_answer':
                     this.client?.sendUserAnswer(msg.text);
@@ -389,6 +393,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           <span id="status-dot" class="status-dot"></span>
           <span id="status-text" class="status-text">ready</span>
         </span>
+        <button id="btn-stop" class="hidden" title="Stop pipeline">■</button>
         <button id="btn-send">Send</button>
       </div>
     </div>

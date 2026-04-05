@@ -194,6 +194,12 @@ export class AgentClient {
         this.sendWs({ type: 'approval', decision });
     }
 
+    /** Stop the running pipeline */
+    sendStop(): void {
+        this.sendWs({ type: 'stop' });
+        this._pipelineActive = false;
+    }
+
     get isPipelineActive(): boolean {
         return this._pipelineActive;
     }

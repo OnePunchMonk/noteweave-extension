@@ -54,7 +54,15 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str, token: str =
             msg = json.loads(raw)
             t = msg.get("type")
 
-            if t == "message":
+            if t == "stop":
+                # Cancel running pipeline
+                if pipeline_task and not pipeline_task.done():
+                    pipeline_task.cancel()
+                    pipeline_task = None
+                    await session.send_stream("system", "Pipeline stopped by user.")
+                    await session.send_done("Stopped.")
+
+            elif t == "message":
                 text = msg.get("text", "")
                 if pipeline_task and not pipeline_task.done():
                     # Pipeline is running — route as user answer

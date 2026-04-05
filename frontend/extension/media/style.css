@@ -1073,6 +1073,19 @@ body {
 #btn-send:hover { background: var(--rose); color: var(--text); }
 #btn-send:disabled { opacity: 0.3; cursor: default; }
 
+#btn-stop {
+    padding: 5px 10px;
+    background: var(--surface-2);
+    color: var(--rose);
+    border: 1px solid var(--rose);
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1;
+}
+#btn-stop:hover { background: var(--rose-dk); color: var(--text); }
+
 .hidden { display: none !important; }
 
 /* ── Backend restart banner ─────────────────────────────────────────────────── */

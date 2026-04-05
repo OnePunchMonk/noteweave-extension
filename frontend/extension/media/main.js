@@ -14,6 +14,7 @@
     const agentBadge   = document.getElementById('agent-badge');
     const statusDot    = document.getElementById('status-dot');
     const statusText   = document.getElementById('status-text');
+    const stopBtn      = document.getElementById('btn-stop');
 
     // Keys panel elements
     const btnKeys       = document.getElementById('btn-keys');
@@ -535,6 +536,14 @@
     }
 
     sendBtn.addEventListener('click', sendMessage);
+    if (stopBtn) {
+        stopBtn.addEventListener('click', () => {
+            vscode.postMessage({ type: 'stop_pipeline' });
+            appendSystemMessage('⏹ Pipeline stopped.');
+            setStatus('stopped', 'error');
+            sendBtn.disabled = false;
+        });
+    }
     inputEl.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
@@ -788,6 +797,11 @@
     function setStatus(label, dotClass) {
         statusText.textContent = label;
         statusDot.className = `status-dot ${dotClass || ''}`.trim();
+        // Show stop button when pipeline is active
+        const active = dotClass === 'active' || dotClass === 'thinking' || label === 'waiting for answer';
+        if (stopBtn) {
+            stopBtn.classList.toggle('hidden', !active);
+        }
     }
 
     // ── DOM helpers ───────────────────────────────────────────────────────────
