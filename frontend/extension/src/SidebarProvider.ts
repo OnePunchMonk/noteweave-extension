@@ -257,21 +257,25 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         this._terminal.show(false); // Show terminal panel but don't steal focus
 
         // Run in terminal — capture output via temp file while showing clean output
-        // The user sees: a header line + the command output live
-        // Plumbing (cd, redirect, exit capture) is hidden
         const tmpFile = `/tmp/nw_cmd_${Date.now()}.out`;
+        const scriptFile = `/tmp/nw_script_${Date.now()}.sh`;
         const effectiveCwd = cwd || workspacePath;
+        const headerText = command.replace(/"/g, '\\"').replace(/\n/g, ' ').slice(0, 120);
 
-        // Show a clean header, then run the command with output captured to both terminal and file
-        const wrappedCmd = [
-            `printf "\\n\\e[2m─── \\e[0m\\e[33m▶ ${command.replace(/"/g, '\\"').replace(/\n/g, ' ').slice(0, 120)}\\e[0m\\n"`,
-            `( cd "${effectiveCwd}" && { ${command} ; } 2>&1 | tee "${tmpFile}" ; echo "__NW_EXIT_\${PIPESTATUS[0]}__" >> "${tmpFile}" )`,
-        ].join(' && ');
+        // For multi-line commands (heredocs etc.), write to a script file to avoid shell parsing issues
+        const isMultiLine = command.includes('\n');
+        const fs = await import('fs');
 
-        this._terminal.sendText(wrappedCmd);
+        if (isMultiLine) {
+            fs.writeFileSync(scriptFile, `#!/bin/bash\ncd "${effectiveCwd}"\n${command}\n`, { mode: 0o755 });
+            const wrappedCmd = `printf "\\n\\e[2m─── \\e[0m\\e[33m▶ ${headerText}\\e[0m\\n" && ( bash "${scriptFile}" 2>&1 | tee "${tmpFile}" ; echo "__NW_EXIT_\${PIPESTATUS[0]}__" >> "${tmpFile}" ; rm -f "${scriptFile}" )`;
+            this._terminal.sendText(wrappedCmd);
+        } else {
+            const wrappedCmd = `printf "\\n\\e[2m─── \\e[0m\\e[33m▶ ${headerText}\\e[0m\\n" && ( cd "${effectiveCwd}" && { ${command} ; } 2>&1 | tee "${tmpFile}" ; echo "__NW_EXIT_\${PIPESTATUS[0]}__" >> "${tmpFile}" )`;
+            this._terminal.sendText(wrappedCmd);
+        }
 
         // Poll temp file for completion
-        const fs = await import('fs');
         const startTime = Date.now();
         const timeout = 300_000; // 5 minutes
 
