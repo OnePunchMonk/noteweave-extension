@@ -49,7 +49,11 @@ class BftsRunner:
         self.auth_token = auth_token
         self.workspace = workspace
         self.send_ws = send_ws
-        self.python_path = python_path
+        # Resolve relative python paths against workspace
+        if python_path and not os.path.isabs(python_path) and python_path not in ("python3", "python"):
+            self.python_path = os.path.join(workspace, python_path)
+        else:
+            self.python_path = python_path
         self._proc: subprocess.Popen | None = None
         self._stdout_thread: threading.Thread | None = None
         self._running = False

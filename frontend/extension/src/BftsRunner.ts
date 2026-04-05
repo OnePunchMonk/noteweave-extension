@@ -25,20 +25,29 @@ export class BftsRunner {
     private proc: cp.ChildProcess | null = null;
     private running = false;
 
+    private readonly resolvedPythonPath: string;
+
     constructor(
         private readonly serverUrl: string,
         private readonly authToken: string,
         private readonly workspacePath: string,
         private readonly sendWs: (msg: object) => void,
         private readonly onLog: (message: string) => void,
-        private readonly pythonPath: string = 'python3',
-    ) {}
+        pythonPath: string = 'python3',
+    ) {
+        // Resolve relative python paths against the workspace
+        if (pythonPath && !path.isAbsolute(pythonPath) && pythonPath !== 'python3' && pythonPath !== 'python') {
+            this.resolvedPythonPath = path.resolve(workspacePath, pythonPath);
+        } else {
+            this.resolvedPythonPath = pythonPath;
+        }
+    }
 
     /** Check if noteweave-bfts is installed, install if missing. */
     async ensureInstalled(): Promise<boolean> {
         try {
             const result = await this.exec(
-                this.pythonPath,
+                this.resolvedPythonPath,
                 ['-c', 'import noteweave_bfts; print(noteweave_bfts.__version__)'],
             );
             if (result.exitCode === 0) {
@@ -61,7 +70,7 @@ export class BftsRunner {
                 args.push('git+https://github.com/Sj0605-DataSci/noteweave-bfts.git');
             }
 
-            const result = await this.exec(this.pythonPath, args, 300000);
+            const result = await this.exec(this.resolvedPythonPath, args, 300000);
             if (result.exitCode === 0) {
                 this.onLog('noteweave-bfts installed successfully');
                 return true;
@@ -89,7 +98,7 @@ export class BftsRunner {
 
         return new Promise<BftsResult>((resolve) => {
             this.proc = cp.spawn(
-                this.pythonPath,
+                this.resolvedPythonPath,
                 ['-m', 'noteweave_bfts', '--config', configPath, '--mode', 'noteweave'],
                 { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] },
             );
