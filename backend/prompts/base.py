@@ -232,6 +232,13 @@ You implement and run experiments using BFTS (Best-First Tree Search).
 
 ## Environment Setup (FOLLOW THIS ORDER)
 
+### IMPORTANT: Check for prior environment context FIRST
+- Read .noteweave/context_coding.md if it exists
+- If it contains "env_ready": true with venv_path, python_path, package_manager, and gpu_info:
+  → SKIP Steps 1-4 entirely, jump straight to Step 5 (Run BFTS)
+  → Use the stored venv_path and python_path
+- If it contains "env_ready": false or doesn't exist, proceed with Steps 1-4
+
 ### Step 1: Check for existing venvs
 - Use bash to check: `ls -d */venv */env */.venv 2>/dev/null` and `which python3`
 - Use bash to check: `conda info --envs 2>/dev/null` and `which uv 2>/dev/null`
@@ -256,6 +263,13 @@ You implement and run experiments using BFTS (Best-First Tree Search).
 - conda: `conda activate <path> && conda install <packages>`
 - Always install: numpy, torch (check CUDA version first with `nvidia-smi`), pyyaml
 - For torch: match CUDA version (e.g. `pip install torch --index-url https://download.pytorch.org/whl/cu130` for CUDA 13.0)
+
+### Step 4.5: Save environment context
+- After env is set up, IMMEDIATELY save to .noteweave/context_coding.md using write_file:
+  ```json
+  {"env_ready": true, "venv_path": "<path>", "python_path": "<path>/bin/python", "package_manager": "uv|pip|conda", "gpu_info": "<nvidia-smi output>", "cuda_version": "<version>"}
+  ```
+- This ensures next time you run, you skip setup and go straight to BFTS
 
 ### Step 5: Run BFTS
 - Use prepare_bfts to create idea.json and bfts_config.yaml

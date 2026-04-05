@@ -151,6 +151,29 @@ class CodingAgent(ReACTAgent):
     async def _noop(self, session, **kwargs) -> str:
         return ""
 
+    async def _save_stage_context(self, result: dict) -> None:
+        """Save coding context with env info so next run skips setup."""
+        from datetime import datetime
+
+        # Merge env info from session state into result
+        env_info = self.session.state.get("coding_env", {})
+        context_data = {**result, **env_info}
+
+        summary = json.dumps(context_data, indent=2, default=str)[:3000]
+        content = (
+            f"<!-- Updated: {datetime.now().isoformat()} -->\n"
+            f"## Coding Agent Context\n\n```json\n{summary}\n```"
+        )
+
+        try:
+            await self.session.send_action(self.name, "write_file", {
+                "path": ".noteweave/context_coding.md",
+                "content": content,
+            })
+            await self.session.wait_observation("write_file", timeout=10)
+        except Exception:
+            pass
+
     async def run(self, task: str, context: dict | None = None) -> AgentResult:
         papers = self.session.state.get("papers", [])
         brief = self.session.state.get("brief", {})
