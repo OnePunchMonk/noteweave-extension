@@ -53,7 +53,10 @@ async def bfts_llm_proxy(
 
 
 async def _call_openai(req: BftsLlmRequest) -> str:
-    """Call OpenAI for general BFTS tasks."""
+    """Call OpenAI for general BFTS tasks, with retry."""
+    import asyncio
+    import openai
+
     api_key = _resolve_key("OPENAI_API_KEY")
     client = _async_openai_client(api_key)
 
@@ -72,7 +75,6 @@ async def _call_openai(req: BftsLlmRequest) -> str:
         kwargs["max_tokens"] = req.max_tokens
 
     if req.func_spec:
-        # Structured output
         kwargs["response_format"] = {
             "type": "json_schema",
             "json_schema": {
@@ -82,13 +84,22 @@ async def _call_openai(req: BftsLlmRequest) -> str:
             },
         }
 
-    response = await client.chat.completions.create(**kwargs)
-    return response.choices[0].message.content or ""
+    last_err = None
+    for attempt in range(5):
+        try:
+            response = await client.chat.completions.create(**kwargs)
+            return response.choices[0].message.content or ""
+        except (openai.APIConnectionError, openai.APITimeoutError) as e:
+            last_err = e
+            if attempt < 4:
+                await asyncio.sleep(2 ** attempt)
+    raise last_err
 
 
 async def _call_anthropic(req: BftsLlmRequest) -> str:
-    """Call Anthropic Claude for coding tasks."""
+    """Call Anthropic Claude for coding tasks, with retry."""
     import anthropic
+    import asyncio
 
     api_key = _resolve_key("ANTHROPIC_API_KEY")
     client = anthropic.AsyncAnthropic(api_key=api_key)
@@ -105,12 +116,17 @@ async def _call_anthropic(req: BftsLlmRequest) -> str:
     if req.user:
         kwargs["messages"].append({"role": "user", "content": req.user})
 
-    response = await client.messages.create(**kwargs)
-
-    # Extract text from response
-    content = ""
-    for block in response.content:
-        if hasattr(block, "text"):
-            content += block.text
-
-    return content
+    last_err = None
+    for attempt in range(5):
+        try:
+            response = await client.messages.create(**kwargs)
+            content = ""
+            for block in response.content:
+                if hasattr(block, "text"):
+                    content += block.text
+            return content
+        except (anthropic.APIConnectionError, anthropic.APITimeoutError) as e:
+            last_err = e
+            if attempt < 4:
+                await asyncio.sleep(2 ** attempt)
+    raise last_err
