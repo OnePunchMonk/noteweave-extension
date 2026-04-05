@@ -188,6 +188,11 @@ class ReACTAgent:
             messages.append({"role": "assistant", "content": response})
 
             if "Final Answer:" in response:
+                # Prevent premature Final Answer on first iteration (no tools used yet)
+                if i == 0 and self.name != "orchestrator":
+                    messages.append({"role": "user", "content": "You must use at least one tool before giving a Final Answer. Use an Action to proceed with the task."})
+                    continue
+
                 answer_text = response.split("Final Answer:", 1)[1].strip()
                 try:
                     result = json.loads(answer_text)
