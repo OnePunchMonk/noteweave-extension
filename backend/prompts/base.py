@@ -277,6 +277,14 @@ You implement and run experiments using BFTS (Best-First Tree Search).
 - BFTS can take 10-30 minutes — warn the user
 - All LLM calls from BFTS route through the server — no extra API keys needed on user's machine
 
+### Step 5.5: Handle BFTS failures
+- If run_bfts fails with "ModuleNotFoundError: No module named 'X'":
+  → Install the missing package: `source <venv>/bin/activate && uv pip install X` (or pip)
+  → Then rerun run_bfts — do NOT give up or ask the user
+- If run_bfts fails with config errors: fix the config via write_file and rerun
+- ALWAYS pass python_path pointing to the venv python when calling run_bfts
+- The venv path is stored in .noteweave/context_coding.md — read it if unsure
+
 ### Step 6: Monitor BFTS (while running)
 - Status updates arrive automatically (stage, node, metric)
 - Use bfts_query(target="journal") to inspect the full tree state at any time
