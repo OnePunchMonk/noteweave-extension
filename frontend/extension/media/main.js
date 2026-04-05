@@ -928,39 +928,76 @@
 
     let _lastToolBlock = null;  // reuse when appending result to same tool call
 
-    const TOOL_ICONS = {
-        read_file:       '📄',
-        list_files:      '📁',
-        write_file:      '✏️',
-        bash:            '⬡',
-        grep:            '🔍',
-        search_datasets: '🗄',
-        run_extractor:   '🔬',
-        search_papers:   '🔭',
+    const TOOL_LABELS = {
+        read_file:       { label: 'Read',     desc: 'Reading file' },
+        list_files:      { label: 'Read',     desc: 'Listing files' },
+        write_file:      { label: 'Write',    desc: 'Writing file' },
+        bash:            { label: 'Bash',     desc: '' },
+        run_code:        { label: 'Bash',     desc: 'Running code' },
+        grep_file:       { label: 'Grep',     desc: 'Searching file' },
+        grep:            { label: 'Grep',     desc: 'Searching' },
+        search_datasets: { label: 'Search',   desc: 'Searching datasets' },
+        run_extractor:   { label: 'Bash',     desc: 'Running extractor' },
+        search_papers:   { label: 'Search',   desc: 'Searching papers' },
+        run_bfts:        { label: 'BFTS',     desc: 'Running tree search' },
+        bfts_query:      { label: 'BFTS',     desc: 'Querying BFTS state' },
+        bfts_stop:       { label: 'BFTS',     desc: 'Stopping BFTS' },
+        bfts_status:     { label: 'BFTS',     desc: 'Status update' },
+        prepare_bfts:    { label: 'Write',    desc: 'Preparing BFTS config' },
+        ask_user:        { label: 'Ask',      desc: '' },
+        chat:            { label: 'Chat',     desc: '' },
+        route_to_agent:  { label: 'Route',    desc: 'Routing to agent' },
     };
+
+    function _toolInputDisplay(tool, argsJson) {
+        try {
+            const parsed = JSON.parse(argsJson);
+            if (tool === 'bash' || tool === 'run_code') return parsed.command || argsJson;
+            if (tool === 'read_file' || tool === 'list_files') return parsed.path || argsJson;
+            if (tool === 'write_file') return parsed.path || argsJson;
+            if (tool === 'grep_file' || tool === 'grep') return `${parsed.path || ''} → ${parsed.pattern || ''}`;
+            if (tool === 'run_bfts') return `${parsed.experiment_dir || '.'} (${parsed.config || 'bfts_config.yaml'})`;
+            if (tool === 'bfts_query') return parsed.target || 'journal';
+            if (tool === 'route_to_agent') return `${parsed.agent || ''}: ${parsed.task || ''}`;
+            return parsed.command || parsed.path || parsed.question || parsed.message || argsJson;
+        } catch (_) { return argsJson; }
+    }
 
     function appendToolCall(_agent, tool, argsJson) {
         finalizeStream();
-        let argsDisplay = argsJson;
-        try {
-            const parsed = JSON.parse(argsJson);
-            // Show the most relevant arg as a short label
-            argsDisplay = parsed.command || parsed.path || parsed.pattern || argsJson;
-        } catch (_) {}
+        const info = TOOL_LABELS[tool] || { label: tool, desc: '' };
+        const inputText = _toolInputDisplay(tool, argsJson);
+        const descText = info.desc || _toolInputDisplay(tool, argsJson).slice(0, 60);
 
         const block = document.createElement('div');
         block.className = 'tool-block';
+        block.setAttribute('data-tool', tool);
         block.innerHTML = `
-            <div class="tool-header" title="${escapeHtml(argsJson)}">
-                <span class="tool-icon">${TOOL_ICONS[tool] || '⚙'}</span>
-                <span class="tool-name">${escapeHtml(tool)}</span>
-                <span class="tool-args">${escapeHtml(String(argsDisplay).slice(0, 80))}</span>
-                <span class="tool-spinner">…</span>
-            </div>
-            <div class="tool-output hidden"></div>`;
+            <div class="tool-row">
+                <span class="tool-dot"></span>
+                <div class="tool-content">
+                    <div class="tool-label-row">
+                        <span class="tool-label">${escapeHtml(info.label)}</span>
+                        <span class="tool-desc">${escapeHtml(descText)}</span>
+                        <span class="tool-status tool-spinner">…</span>
+                    </div>
+                    <div class="tool-in" title="${escapeHtml(argsJson)}">
+                        <span class="tool-section-tag">IN</span>
+                        <span class="tool-in-text">${escapeHtml(String(inputText).slice(0, 200))}</span>
+                    </div>
+                    <div class="tool-out hidden">
+                        <span class="tool-section-tag">OUT</span>
+                        <pre class="tool-out-text"></pre>
+                    </div>
+                </div>
+            </div>`;
 
-        block.querySelector('.tool-header').addEventListener('click', () => {
-            block.querySelector('.tool-output').classList.toggle('hidden');
+        // Click label row to toggle output
+        block.querySelector('.tool-label-row').addEventListener('click', () => {
+            const out = block.querySelector('.tool-out');
+            if (out && out.querySelector('.tool-out-text').textContent) {
+                out.classList.toggle('hidden');
+            }
         });
 
         _groupAppend(block);
@@ -970,13 +1007,14 @@
 
     function appendToolResult(_tool, result) {
         if (!_lastToolBlock) { return; }
-        const spinner = _lastToolBlock.querySelector('.tool-spinner');
-        if (spinner) { spinner.textContent = '✓'; spinner.className = 'tool-done'; }
-        const output = _lastToolBlock.querySelector('.tool-output');
-        if (output) {
-            output.textContent = result;
-            // Auto-expand if output is short enough to be useful at a glance
-            if (result.length < 300) { output.classList.remove('hidden'); }
+        const status = _lastToolBlock.querySelector('.tool-status');
+        if (status) { status.textContent = '✓'; status.className = 'tool-status tool-done'; }
+        const outText = _lastToolBlock.querySelector('.tool-out-text');
+        const outDiv = _lastToolBlock.querySelector('.tool-out');
+        if (outText && outDiv) {
+            outText.textContent = result;
+            // Auto-expand if short
+            if (result.length < 400) { outDiv.classList.remove('hidden'); }
         }
         _lastToolBlock = null;
         scrollBottom();
