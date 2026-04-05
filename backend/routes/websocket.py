@@ -64,11 +64,25 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str, token: str =
 
             elif t == "message":
                 text = msg.get("text", "")
-                if pipeline_task and not pipeline_task.done():
-                    # Pipeline is running — route as user answer
+                has_direct = text.startswith("[DIRECT:")
+
+                if has_direct:
+                    # Explicit agent routing — always start a new pipeline
+                    # Cancel any existing pipeline first
+                    if pipeline_task and not pipeline_task.done():
+                        pipeline_task.cancel()
+                        try:
+                            await pipeline_task
+                        except (asyncio.CancelledError, Exception):
+                            pass
+                    pipeline_task = asyncio.create_task(run_pipeline(session, text))
+
+                elif pipeline_task and not pipeline_task.done():
+                    # Pipeline is running + auto mode → route as user answer
                     await session.route_client_message(msg)
+
                 else:
-                    # Start new pipeline run
+                    # No pipeline running + auto mode → start new pipeline
                     pipeline_task = asyncio.create_task(run_pipeline(session, text))
 
             else:
