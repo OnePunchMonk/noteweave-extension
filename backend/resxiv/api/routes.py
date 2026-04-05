@@ -302,7 +302,7 @@ async def get_stage(
     storage=Depends(get_storage),
 ):
     """Get file listing for a specific stage."""
-    from core.storage import Stage
+    from resxiv.core.storage import Stage
 
     if stage not in Stage.ALL:
         raise HTTPException(
@@ -343,7 +343,7 @@ async def get_stage_file(
 
     JSON files are returned parsed; Markdown/text files as raw strings.
     """
-    from core.storage import Stage
+    from resxiv.core.storage import Stage
 
     if stage not in Stage.ALL:
         raise HTTPException(

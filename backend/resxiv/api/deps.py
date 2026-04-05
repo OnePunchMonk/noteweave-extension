@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 @lru_cache(maxsize=1)
 def get_config():
     """Return the global AppConfig (cached, loaded once)."""
-    from core.config import load_config
+    from resxiv.core.config import load_config
     return load_config()
 
 
@@ -39,7 +39,7 @@ def get_config():
 @lru_cache(maxsize=1)
 def get_storage():
     """Return the global RunStorage (cached, loaded once)."""
-    from core.storage import RunStorage
+    from resxiv.core.storage import RunStorage
     cfg = get_config()
     return RunStorage(base_dir=cfg.storage.runs_dir)
 
@@ -50,14 +50,14 @@ def get_storage():
 
 def get_continuation_llm():
     """Build an LLMProvider for the continuation engine."""
-    from core.llm_provider import LLMProvider
+    from resxiv.core.llm_provider import LLMProvider
     cfg = get_config()
     return LLMProvider.from_config(cfg, cfg.continuation.llm)
 
 
 def get_recommendation_llm():
     """Build an LLMProvider for the recommendation engine."""
-    from core.llm_provider import LLMProvider
+    from resxiv.core.llm_provider import LLMProvider
     cfg = get_config()
     return LLMProvider.from_config(cfg, cfg.recommendation.llm)
 

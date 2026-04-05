@@ -50,7 +50,7 @@ def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
     # Try unified config
     if config_path is None:
         try:
-            from core.config import load_config as _load_core
+            from resxiv.core.config import load_config as _load_core
             app = _load_core()
             return {
                 "providers": [app.analysis.llm.provider],

@@ -128,7 +128,7 @@ class ContinuationEngine:
     continuation markdown.
 
     Usage:
-        from core import LLMProvider, load_config
+        from resxiv.core import LLMProvider, load_config
         from continuation import ContinuationEngine
 
         config = load_config()
@@ -289,7 +289,7 @@ source_progress: {progress_path.name}
         Returns:
             Same as continue_from().
         """
-        from core.storage import Stage
+        from resxiv.core.storage import Stage
 
         # Load progress.md
         try:

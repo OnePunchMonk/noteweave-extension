@@ -74,8 +74,8 @@ try:
     if str(_BL) not in _sys.path:
         _sys.path.insert(0, str(_BL))
     from recommender.engine import RecommenderEngine as _NewEngine
-    from core.llm_provider import LLMProvider as _LLMProvider
-    from core.config import load_config as _load_core_config
+    from resxiv.core.llm_provider import LLMProvider as _LLMProvider
+    from resxiv.core.config import load_config as _load_core_config
     _USE_NEW_ENGINE = True
 except ImportError:
     pass

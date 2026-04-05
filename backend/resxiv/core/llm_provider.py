@@ -14,7 +14,7 @@ Design principles:
     - Dependency Inversion: callers depend on LLMProvider interface, not SDK details
 
 Usage:
-    from core import LLMProvider, AppConfig
+    from resxiv.core import LLMProvider, AppConfig
     provider = LLMProvider.from_config(config, config.analysis.llm)
     response = provider.complete(system_prompt, user_prompt)
 """
@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 # a record to runs/<session_id>/llm_usage.jsonl automatically.
 #
 # Usage:
-#   from core.llm_provider import set_usage_context
+#   from resxiv.core.llm_provider import set_usage_context
 #   set_usage_context(session_id="abc123", runs_dir=Path("runs"))
 #
 _usage_ctx: ContextVar[Optional[Dict[str, Any]]] = ContextVar("_usage_ctx", default=None)

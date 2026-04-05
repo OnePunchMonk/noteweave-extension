@@ -307,7 +307,7 @@ def run_gpt_seed_sonnet_expand(
     max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> dict[str, Any]:
     import hashlib
-    from core.llm_provider import LLMProvider
+    from resxiv.core.llm_provider import LLMProvider
 
     serialised = json.dumps(paper_json, sort_keys=True, ensure_ascii=False)
     paper_hash = hashlib.sha256(serialised.encode()).hexdigest()[:16]

@@ -413,7 +413,7 @@ class RecommenderEngine:
     Generates progress.md alongside the experimental plan.
 
     Usage:
-        from core import LLMProvider, load_config
+        from resxiv.core import LLMProvider, load_config
         from recommender import RecommenderEngine
 
         config = load_config()

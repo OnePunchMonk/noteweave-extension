@@ -36,8 +36,8 @@ logger = logging.getLogger("pipeline_runner")
 
 def run(run_id: str, config_path: str | None = None) -> None:
     """Execute the full pipeline for a given run_id."""
-    from core.config import load_config
-    from core.storage import RunStorage, Stage
+    from resxiv.core.config import load_config
+    from resxiv.core.storage import RunStorage, Stage
 
     config = load_config(config_path)
     storage = RunStorage(base_dir=config.storage.runs_dir)
@@ -112,8 +112,8 @@ def _run_with_stage_persistence(orchestrator, brief, run_id, storage, config):
     from dataclasses import asdict
     from pathlib import Path
 
-    from core.storage import Stage
-    from core.llm_provider import set_usage_context, clear_usage_context
+    from resxiv.core.storage import Stage
+    from resxiv.core.llm_provider import set_usage_context, clear_usage_context
     from search.models import QuerySession
 
     session = QuerySession(brief=brief)

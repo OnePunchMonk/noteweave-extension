@@ -365,7 +365,7 @@ def run_enhanced_two_pass(
     max_tokens: int = DEFAULT_MAX_TOKENS,
     patterns_markdown_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    from core.llm_provider import LLMProvider
+    from resxiv.core.llm_provider import LLMProvider
 
     import hashlib
 

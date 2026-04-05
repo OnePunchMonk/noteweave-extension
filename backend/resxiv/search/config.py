@@ -164,7 +164,7 @@ def load_config(config_path: str | Path | None = None) -> SearchConfig:
         try:
             if str(_BASELINE_DIR) not in sys.path:
                 sys.path.insert(0, str(_BASELINE_DIR))
-            from core.config import load_config as _load_core
+            from resxiv.core.config import load_config as _load_core
             app = _load_core()
             return _from_app_config(app)
         except Exception:
@@ -409,7 +409,7 @@ def _resolve_key(env_var: str, benchmark_attr: str) -> str:
     try:
         if str(_BASELINE_DIR) not in sys.path:
             sys.path.insert(0, str(_BASELINE_DIR))
-        from core.config import load_config as _lc
+        from resxiv.core.config import load_config as _lc
         _app = _lc()
         mapping = {
             "OPENAI_API_KEY": _app.api_keys.openai,

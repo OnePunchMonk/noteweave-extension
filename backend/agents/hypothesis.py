@@ -129,17 +129,40 @@ class HypothesisAgent(ReACTAgent):
         # Load the recommendation/instructions markdown from disk
         instructions_md = ""
         try:
-            # The orchestrator saves a manifest with the recommendation path
             from pathlib import Path
+            sid = str(query_session.session_id)
+
+            # Method 1: Check manifest for recommendation path
             results_dir = Path(orchestrator._cfg.output.results_dir).resolve()
-            manifest_path = results_dir / f"session_{query_session.session_id}.json"
+            manifest_path = results_dir / f"session_{sid}.json"
             if manifest_path.exists():
                 import json as _json
                 manifest = _json.loads(manifest_path.read_text())
                 rec_path = manifest.get("recommendation", {}).get("path")
                 if rec_path and Path(rec_path).exists():
                     instructions_md = Path(rec_path).read_text(encoding="utf-8")
-                    logger.info("Loaded recommendation plan: %s (%d chars)", rec_path, len(instructions_md))
+                    logger.info("Loaded recommendation plan from manifest: %s (%d chars)", rec_path, len(instructions_md))
+
+            # Method 2: Scan recommendation output dir for session_id.md
+            if not instructions_md:
+                rec_dir = Path(getattr(orchestrator._cfg, 'recommendation', {}).get('output_dir', 'search_results')).resolve()
+                for pattern in [f"{sid}.md", f"*{sid}*.md"]:
+                    for f in rec_dir.glob(pattern):
+                        instructions_md = f.read_text(encoding="utf-8")
+                        logger.info("Loaded recommendation plan from scan: %s (%d chars)", f, len(instructions_md))
+                        break
+                    if instructions_md:
+                        break
+
+            # Method 3: Find any recent .md in search_results/ as fallback
+            if not instructions_md:
+                for d in [results_dir, Path("search_results").resolve()]:
+                    if d.is_dir():
+                        md_files = sorted(d.glob("*.md"), key=lambda f: f.stat().st_mtime, reverse=True)
+                        if md_files:
+                            instructions_md = md_files[0].read_text(encoding="utf-8")
+                            logger.info("Loaded recommendation plan (fallback): %s (%d chars)", md_files[0], len(instructions_md))
+                            break
         except Exception as e:
             logger.warning("Could not load recommendation plan: %s", e)
 
@@ -211,6 +234,14 @@ class HypothesisAgent(ReACTAgent):
                 if abstract:
                     lines.append(f"   {abstract[:200]}...")
                 lines.append("")
+
+        # Include instructions/plan if available
+        instructions = self.session.state.get("instructions_md", "")
+        if instructions:
+            lines.append("\n## Experimental Plan (from recommender)\n")
+            lines.append(instructions[:5000])
+            if len(instructions) > 5000:
+                lines.append(f"\n... (truncated, {len(instructions)} chars total)")
 
         content = "\n".join(lines)
 

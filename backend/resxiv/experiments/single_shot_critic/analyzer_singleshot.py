@@ -163,7 +163,7 @@ def analyze_single_shot(
             {meta, critique, synthesis}
     """
     from single_shot_prompt import build_user_prompt, extract_abstract, SYSTEM_PROMPT
-    from core.llm_provider import LLMProvider
+    from resxiv.core.llm_provider import LLMProvider
 
     paper_hash = _hash_paper(paper_json)
     run_ts = datetime.now(timezone.utc).isoformat()
