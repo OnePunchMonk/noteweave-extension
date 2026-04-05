@@ -235,10 +235,17 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         }
         this._terminal.show(false); // Show terminal panel but don't steal focus
 
-        // Run ONLY in terminal — capture output via temp file
-        // This way user sees everything live in the terminal, and we get output for the agent
+        // Run in terminal — capture output via temp file while showing clean output
+        // The user sees: a header line + the command output live
+        // Plumbing (cd, redirect, exit capture) is hidden
         const tmpFile = `/tmp/nw_cmd_${Date.now()}.out`;
-        const wrappedCmd = `( cd "${cwd || workspacePath}" && { ${command} ; } > "${tmpFile}" 2>&1 ; echo "__NW_EXIT_$?__" >> "${tmpFile}" )`;
+        const effectiveCwd = cwd || workspacePath;
+
+        // Show a clean header, then run the command with output captured to both terminal and file
+        const wrappedCmd = [
+            `printf "\\n\\e[2m─── \\e[0m\\e[33m▶ ${command.replace(/"/g, '\\"').replace(/\n/g, ' ').slice(0, 120)}\\e[0m\\n"`,
+            `( cd "${effectiveCwd}" && { ${command} ; } 2>&1 | tee "${tmpFile}" ; echo "__NW_EXIT_\${PIPESTATUS[0]}__" >> "${tmpFile}" )`,
+        ].join(' && ');
 
         this._terminal.sendText(wrappedCmd);
 
