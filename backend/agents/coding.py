@@ -168,19 +168,27 @@ class CodingAgent(ReACTAgent):
 
 
 def _default_bfts_config() -> str:
-    """Minimal BFTS config. LLM model names are ignored when running under NoteWeave
-    (all calls route through /bfts/llm), but kept for standalone compatibility."""
+    """BFTS config matching the Config/AgentConfig/StageConfig schema exactly."""
     return """# Paths (relative to experiment dir)
 data_dir: data
 desc_file: null
 goal: null
+eval: null
 log_dir: logs
 workspace_dir: workspace
 
 copy_data: true
 preprocess_data: false
 exp_name: noteweave_experiment
-generate_report: true
+generate_report: false
+
+# Top-level report StageConfig (required by Config schema)
+report:
+  model: noteweave
+  temp: 0.5
+  thinking:
+    type: none
+  betas: ""
 
 agent:
   type: parallel
@@ -206,25 +214,19 @@ agent:
     max_tokens: 12000
     thinking:
       type: none
-    betas: null
+    betas: ""
   feedback:
     model: noteweave
     temp: 0.7
     thinking:
       type: none
-    betas: null
+    betas: ""
   vlm_feedback:
     model: noteweave
     temp: 0.7
     thinking:
       type: none
-    betas: null
-  report:
-    model: noteweave
-    temp: 0.5
-    thinking:
-      type: none
-    betas: null
+    betas: ""
 
 exec:
   timeout: 1200
