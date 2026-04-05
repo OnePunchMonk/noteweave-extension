@@ -225,6 +225,10 @@ class ReACTAgent:
                     obs_preview = observation[:200] if observation else "(empty)"
                     print(f"[{self.name}] → {obs_preview}", flush=True)
 
+                # Truncate long observations to avoid blowing context window
+                MAX_OBS_CHARS = 8000
+                if len(observation) > MAX_OBS_CHARS:
+                    observation = observation[:MAX_OBS_CHARS] + f"\n\n... (truncated, {len(observation)} chars total. Use read_file with offset/limit to see specific parts.)"
                 messages.append({"role": "user", "content": f"Observation: {observation}"})
             else:
                 messages.append({"role": "user", "content": "Continue. Use an Action or provide a Final Answer."})
