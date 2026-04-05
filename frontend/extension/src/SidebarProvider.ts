@@ -120,6 +120,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
                 case 'stop_pipeline':
                     this.client?.sendStop();
+                    // Kill stuck terminal so next run gets a fresh one
+                    if (this._terminal) {
+                        this._terminal.dispose();
+                        this._terminal = undefined;
+                    }
                     break;
 
                 // User answers an ask_user question from an agent
@@ -296,6 +301,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     if (Date.now() - startTime > timeout) {
                         clearInterval(poll);
                         try { fs.unlinkSync(tmpFile); } catch {}
+                        // Kill stuck terminal on timeout so next command gets a fresh one
+                        if (this._terminal) {
+                            this._terminal.dispose();
+                            this._terminal = undefined;
+                        }
                         resolve({ stdout: '', stderr: 'Timeout after 5 minutes', exit_code: -1 });
                     }
                 } catch {}
