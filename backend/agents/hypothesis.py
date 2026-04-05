@@ -145,7 +145,9 @@ class HypothesisAgent(ReACTAgent):
 
             # Method 2: Scan recommendation output dir for session_id.md
             if not instructions_md:
-                rec_dir = Path(getattr(orchestrator._cfg, 'recommendation', {}).get('output_dir', 'search_results')).resolve()
+                rec_cfg = getattr(orchestrator._cfg, 'recommendation', None)
+                rec_output = getattr(rec_cfg, 'output_dir', None) if rec_cfg else None
+                rec_dir = Path(rec_output or 'search_results').resolve()
                 for pattern in [f"{sid}.md", f"*{sid}*.md"]:
                     for f in rec_dir.glob(pattern):
                         instructions_md = f.read_text(encoding="utf-8")

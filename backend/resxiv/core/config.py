@@ -38,8 +38,8 @@ _DEFAULT_CONFIG = PROJECT_ROOT / "config.yaml"
 @dataclass
 class LLMModelConfig:
     """Configuration for a single LLM provider/model pair."""
-    provider: str = "gemini"
-    model: str = "gemini-3.1-pro-preview"
+    provider: str = "openai"
+    model: str = "gpt-5.4-nano"
     temperature: float = 0.0
     max_tokens: int = 32000
     max_context_tokens: int = 200000
@@ -121,11 +121,11 @@ class AnalysisConfig:
     output_format: str = "markdown"  # "markdown" | "text"
     # Primary model for deep analysis + taxonomy critique
     llm: LLMModelConfig = field(default_factory=lambda: LLMModelConfig(
-        provider="gemini",
-        model="gemini-3.1-pro-preview",
+        provider="openai",
+        model="gpt-5.4-nano",
         temperature=0.0,
-        max_tokens=32000,
-        max_context_tokens=1000000,
+        max_tokens=16384,
+        max_context_tokens=128000,
     ))
     retry_max_attempts: int = 3
     retry_backoff_seconds: int = 2
@@ -137,16 +137,14 @@ class AnalysisConfig:
 class RecommendationConfig:
     """Recommender configuration."""
     enabled: bool = True
-    # Primary model for recommendation generation
     llm: LLMModelConfig = field(default_factory=lambda: LLMModelConfig(
-        provider="gemini",
-        model="gemini-3.1-pro-preview",
+        provider="openai",
+        model="gpt-5.4-nano",
         temperature=0.1,
-        max_tokens=200000,
-        max_context_tokens=1000000,
+        max_tokens=16384,
+        max_context_tokens=128000,
     ))
     output_dir: str = "recommendations"
-    # Progress tracking
     generate_progress_md: bool = True
     suggest_hyperparam_variations: bool = True
 
@@ -156,11 +154,11 @@ class ContinuationConfig:
     """Continuation engine configuration."""
     enabled: bool = True
     llm: LLMModelConfig = field(default_factory=lambda: LLMModelConfig(
-        provider="gemini",
-        model="gemini-3.1-pro-preview",
+        provider="openai",
+        model="gpt-5.4-nano",
         temperature=0.2,
-        max_tokens=32768,
-        max_context_tokens=1000000,
+        max_tokens=16384,
+        max_context_tokens=128000,
     ))
 
 
