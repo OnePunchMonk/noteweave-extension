@@ -43,8 +43,41 @@ export class BftsRunner {
         }
     }
 
+    /** Auto-detect a venv python if using system python and venvs exist in workspace. */
+    private async autoDetectVenv(): Promise<void> {
+        if (this.resolvedPythonPath !== 'python3' && this.resolvedPythonPath !== 'python') {
+            return; // Already using a specific python
+        }
+        const fs = await import('fs');
+        // Common venv patterns to search for
+        const candidates = [
+            'venv/bin/python', '.venv/bin/python', 'env/bin/python',
+        ];
+        // Also search one level deep: */venv/bin/python
+        try {
+            const entries = fs.readdirSync(this.workspacePath, { withFileTypes: true });
+            for (const e of entries) {
+                if (e.isDirectory() && !e.name.startsWith('.')) {
+                    candidates.push(`${e.name}/venv/bin/python`, `${e.name}/.venv/bin/python`, `${e.name}/env/bin/python`);
+                }
+            }
+        } catch { /* ignore */ }
+
+        for (const c of candidates) {
+            const full = path.resolve(this.workspacePath, c);
+            if (fs.existsSync(full)) {
+                this.onLog(`Auto-detected venv: ${c}`);
+                (this as any).resolvedPythonPath = full;
+                return;
+            }
+        }
+    }
+
     /** Check if noteweave-bfts is installed, install if missing. */
     async ensureInstalled(): Promise<boolean> {
+        // Auto-detect venv if using system python
+        await this.autoDetectVenv();
+
         try {
             const result = await this.exec(
                 this.resolvedPythonPath,
