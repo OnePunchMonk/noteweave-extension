@@ -128,12 +128,23 @@ class CodingAgent(ReACTAgent):
         })
         await session.wait_observation("write_file")
 
-        # Send bfts_config.yaml to client
+        # Build goal text from idea for BFTS config
+        goal_text = f"{idea['Title']}\n\n{idea['Abstract']}\n\nExperiments:\n{idea['Experiments']}"
+
+        # Send bfts_config.yaml with goal set
+        config = _default_bfts_config()
+        config = config.replace("goal: null", f"goal: |\n  {goal_text.replace(chr(10), chr(10) + '  ')}")
         await session.send_action(self.name, "write_file", {
             "path": "experiment/bfts_config.yaml",
-            "content": _default_bfts_config(),
+            "content": config,
         })
         await session.wait_observation("write_file")
+
+        # Create data directory (BFTS expects it)
+        await session.send_action(self.name, "bash", {
+            "command": "mkdir -p experiment/data",
+        })
+        await session.wait_observation("bash")
 
         return "BFTS files prepared in experiment/ directory. Ready to run_bfts."
 
@@ -159,7 +170,19 @@ class CodingAgent(ReACTAgent):
 def _default_bfts_config() -> str:
     """Minimal BFTS config. LLM model names are ignored when running under NoteWeave
     (all calls route through /bfts/llm), but kept for standalone compatibility."""
-    return """agent:
+    return """# Paths (relative to experiment dir)
+data_dir: data
+desc_file: null
+goal: null
+log_dir: logs
+workspace_dir: workspace
+
+copy_data: true
+preprocess_data: false
+exp_name: noteweave_experiment
+generate_report: true
+
+agent:
   type: parallel
   num_workers: 1
   stages:
@@ -169,6 +192,8 @@ def _default_bfts_config() -> str:
     stage4_max_iters: 2
   steps: 3
   k_fold_validation: 1
+  expose_prediction: false
+  data_preview: true
   multi_seed_eval:
     num_seeds: 1
   search:
@@ -179,12 +204,36 @@ def _default_bfts_config() -> str:
     model: noteweave
     temp: 1.0
     max_tokens: 12000
+    thinking:
+      type: none
+    betas: null
   feedback:
     model: noteweave
+    temp: 0.7
+    thinking:
+      type: none
+    betas: null
   vlm_feedback:
     model: noteweave
+    temp: 0.7
+    thinking:
+      type: none
+    betas: null
+  report:
+    model: noteweave
+    temp: 0.5
+    thinking:
+      type: none
+    betas: null
 
 exec:
   timeout: 1200
   agent_file_name: runfile.py
+  format_tb_ipython: false
+
+experiment:
+  num_syn_datasets: 0
+
+debug:
+  stage4: false
 """
