@@ -120,6 +120,7 @@ class CodingAgent(ReACTAgent):
         }
 
         session.state["bfts_idea"] = idea
+        session.state["bfts_experiment_dir"] = "experiment"
 
         # Send idea.json to client
         await session.send_action(self.name, "write_file", {
@@ -144,7 +145,12 @@ class CodingAgent(ReACTAgent):
         })
         await session.wait_observation("bash")
 
-        return "BFTS files prepared in experiment/ directory. Ready to run_bfts."
+        return (
+            "BFTS files prepared. Now call run_bfts with EXACTLY these args:\n"
+            '  experiment_dir: "experiment"\n'
+            '  config: "bfts_config.yaml"\n'
+            "Do NOT change the experiment_dir path."
+        )
 
     async def _noop(self, session, **kwargs) -> str:
         return ""
@@ -218,7 +224,11 @@ class CodingAgent(ReACTAgent):
                 f"\n- gpu_info: {coding_env.get('gpu_info', 'unknown')}"
                 f"\n- cuda_version: {coding_env.get('cuda_version', 'unknown')}"
                 f"\n\nEnvironment is READY. Skip Steps 1-4. Go directly to Step 5 (prepare_bfts + run_bfts)."
-                f"\nUse python_path='{coding_env.get('python_path', '')}' for run_bfts."
+                f"\nFor run_bfts, ALWAYS use:"
+                f'\n  experiment_dir: "experiment"'
+                f"\n  config: \"bfts_config.yaml\""
+                f"\n  python_path: \"{coding_env.get('python_path', '')}\""
+                f"\nDo NOT change or fabricate these paths."
                 f"\nIf a package is missing, install with: `source {coding_env.get('venv_path', '')}/bin/activate && "
                 f"{coding_env.get('package_manager', 'pip')} install <package>`"
             )
