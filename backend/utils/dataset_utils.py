@@ -21,7 +21,8 @@ import re
 import subprocess
 from typing import Optional
 
-from core.session import ConnectionState
+# ConnectionState imported lazily in pick_dataset() to avoid circular/missing import
+# from core.session import ConnectionState
 
 
 # ── Tavily search ──────────────────────────────────────────────────────────────
@@ -156,7 +157,7 @@ async def _search_datasets(query: str) -> list[dict]:
 # ── Main async entry point ────────────────────────────────────────────────────
 
 async def pick_dataset(
-    conn: ConnectionState,
+    conn,  # ConnectionState (imported lazily)
     idea: dict,
     instructions_md: str,
     data_dir: str,
