@@ -14,7 +14,11 @@
     const agentBadge   = document.getElementById('agent-badge');
     const statusDot    = document.getElementById('status-dot');
     const statusText   = document.getElementById('status-text');
-    const stopBtn      = document.getElementById('btn-stop');
+    const btnAttach    = document.getElementById('btn-attach');
+    const btnSlash     = document.getElementById('btn-slash');
+    const fileContext  = document.getElementById('file-context');
+    const fileCtxText  = document.getElementById('file-context-text');
+    let _pipelineActive = false;
 
     // Keys panel elements
     const btnKeys       = document.getElementById('btn-keys');
@@ -212,7 +216,7 @@
     let currentEffort = 'medium'; // 'low' | 'medium' | 'high'
     let _pendingToolCallId = null;
 
-    const MODE_LABELS = { ask: '✋ Ask', auto: '⚡ Auto', plan: '🗺 Plan' };
+    const MODE_LABELS = { ask: 'ask', auto: 'auto', plan: 'plan' };
 
     function setMode(mode) {
         currentMode = mode;
@@ -340,10 +344,8 @@
             currentTargetAgent = opt.dataset.agent;
             agentDropdown.querySelectorAll('.agent-opt').forEach(o => o.classList.remove('selected'));
             opt.classList.add('selected');
-            const icon = opt.textContent.trim().split(' ')[0];
-            agentSelectBtn.textContent = currentTargetAgent === 'auto'
-                ? '→ auto'
-                : `${icon} ${currentTargetAgent}`;
+            const labelEl = agentSelectBtn.querySelector('.agent-label');
+            if (labelEl) { labelEl.textContent = currentTargetAgent; }
             agentSelectBtn.classList.toggle('targeted', currentTargetAgent !== 'auto');
             agentDropdown.classList.add('hidden');
         });
@@ -535,14 +537,45 @@
         setStatus('thinking', 'active');
     }
 
-    sendBtn.addEventListener('click', sendMessage);
-    if (stopBtn) {
-        stopBtn.addEventListener('click', () => {
+    // Send button doubles as stop button when pipeline is active
+    sendBtn.addEventListener('click', () => {
+        if (_pipelineActive) {
             vscode.postMessage({ type: 'stop_pipeline' });
-            appendSystemMessage('⏹ Pipeline stopped.');
+            appendSystemMessage('Pipeline stopped.');
+            _setPipelineActive(false);
             setStatus('stopped', 'error');
-            sendBtn.disabled = false;
+        } else {
+            sendMessage();
+        }
+    });
+
+    // + button opens file picker
+    if (btnAttach) {
+        btnAttach.addEventListener('click', () => openFilePicker());
+    }
+
+    // / button inserts slash in input
+    if (btnSlash) {
+        btnSlash.addEventListener('click', () => {
+            inputEl.value = '/' + inputEl.value;
+            inputEl.focus();
+            inputEl.setSelectionRange(1, 1);
         });
+    }
+
+    function _setPipelineActive(active) {
+        _pipelineActive = active;
+        // Toggle send button icon between ↑ (send) and ■ (stop)
+        if (active) {
+            sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+            sendBtn.title = 'Stop (Esc)';
+            sendBtn.classList.add('stop-active');
+            sendBtn.disabled = false;
+        } else {
+            sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+            sendBtn.title = 'Send (Enter)';
+            sendBtn.classList.remove('stop-active');
+        }
     }
     inputEl.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
@@ -722,6 +755,22 @@
                 renderFilePickerList(fileSearchInput.value);
                 break;
 
+            case 'file_context': {
+                if (fileContext && fileCtxText) {
+                    if (msg.fileName) {
+                        const label = msg.linesSelected > 0
+                            ? `${msg.linesSelected} line${msg.linesSelected > 1 ? 's' : ''} selected`
+                            : msg.fileName;
+                        fileCtxText.textContent = label;
+                        fileCtxText.title = msg.filePath || '';
+                        fileContext.classList.remove('hidden');
+                    } else {
+                        fileContext.classList.add('hidden');
+                    }
+                }
+                break;
+            }
+
             case 'dataset_picker':
                 finalizeStream();
                 renderDatasetPicker(msg);
@@ -797,11 +846,8 @@
     function setStatus(label, dotClass) {
         statusText.textContent = label;
         statusDot.className = `status-dot ${dotClass || ''}`.trim();
-        // Show stop button when pipeline is active
         const active = dotClass === 'active' || dotClass === 'thinking' || label === 'waiting for answer';
-        if (stopBtn) {
-            stopBtn.classList.toggle('hidden', !active);
-        }
+        _setPipelineActive(active);
     }
 
     // ── DOM helpers ───────────────────────────────────────────────────────────

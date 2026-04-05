@@ -87,19 +87,22 @@ body {
     gap: 2px;
 }
 
-/* header action buttons (gear + clock + new-chat) */
-#btn-keys, #btn-history, #btn-new-chat {
+/* header action buttons — clean SVG icons */
+.header-icon-btn {
     background: none;
     border: none;
-    color: var(--muted);
+    color: var(--faint);
     cursor: pointer;
-    font-size: 13px;
-    padding: 3px 6px;
+    padding: 4px;
     border-radius: 4px;
-    line-height: 1;
-    opacity: 0.7;
+    line-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: color 0.15s, background 0.15s;
 }
-#btn-keys:hover, #btn-history:hover, #btn-new-chat:hover { opacity: 1; background: var(--surface-2); color: var(--text); }
+.header-icon-btn:hover { color: var(--text); background: var(--surface-2); }
+.header-icon-btn svg { display: block; }
 
 /* ── History panel ──────────────────────────────────────────────────────────── */
 #history-panel {
@@ -1014,23 +1017,53 @@ body {
     align-items: center;
     justify-content: space-between;
     padding: 3px 8px 6px;
-    gap: 6px;
+    gap: 4px;
 }
 
-.input-left-actions { display: flex; gap: 4px; }
+.input-left-actions { display: flex; align-items: center; gap: 2px; }
+.input-right-actions { display: flex; align-items: center; gap: 4px; }
 
-.input-icon-btn {
+.input-tool-btn {
     background: none;
-    border: 1px solid var(--border-soft);
-    color: var(--muted);
+    border: none;
+    color: var(--faint);
     cursor: pointer;
-    font-size: 11px;
-    font-weight: 700;
-    padding: 3px 7px;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 4px 6px;
     border-radius: 4px;
     line-height: 1;
+    display: flex;
+    align-items: center;
+    gap: 4px;
 }
-.input-icon-btn:hover { background: var(--surface-2); color: var(--text); }
+.input-tool-btn:hover { background: var(--surface-2); color: var(--text); }
+.input-tool-btn svg { flex-shrink: 0; }
+
+/* File context chip */
+.file-context {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    background: var(--surface-2);
+    border-radius: 3px;
+    font-size: 11px;
+    color: var(--muted);
+    max-width: 180px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    cursor: default;
+}
+.file-context svg { flex-shrink: 0; color: var(--faint); }
+
+/* Agent label in selector */
+.agent-label {
+    font-size: 11px;
+    color: var(--muted);
+}
+.agent-select-btn.targeted .agent-label { color: var(--cyan); }
 
 .status-indicator {
     display: flex;
@@ -1060,31 +1093,27 @@ body {
 @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.35} }
 
 #btn-send {
-    padding: 5px 14px;
-    background: var(--rose-dk);
-    color: var(--pink);
-    border: 1px solid var(--rose);
-    border-radius: 4px;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--text);
+    color: var(--bg);
+    border: none;
+    border-radius: 6px;
     cursor: pointer;
-    font-size: 12px;
-    font-weight: 500;
-    letter-spacing: 0.2px;
+    flex-shrink: 0;
+    transition: background 0.15s, color 0.15s;
 }
-#btn-send:hover { background: var(--rose); color: var(--text); }
-#btn-send:disabled { opacity: 0.3; cursor: default; }
-
-#btn-stop {
-    padding: 5px 10px;
-    background: var(--surface-2);
-    color: var(--rose);
-    border: 1px solid var(--rose);
-    border-radius: 4px;
-    cursor: pointer;
-    font-size: 14px;
-    font-weight: 700;
-    line-height: 1;
+#btn-send:hover { background: var(--cream); }
+#btn-send:disabled { opacity: 0.25; cursor: default; }
+#btn-send.stop-active {
+    background: var(--rose);
+    color: #fff;
 }
-#btn-stop:hover { background: var(--rose-dk); color: var(--text); }
+#btn-send.stop-active:hover { background: #c04040; }
 
 .hidden { display: none !important; }
 

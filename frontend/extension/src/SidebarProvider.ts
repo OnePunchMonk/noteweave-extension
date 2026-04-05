@@ -24,6 +24,27 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
         webviewView.webview.html = this._getHtml(webviewView.webview);
 
+        // Track active editor for file context chip
+        const updateFileContext = () => {
+            const editor = vscode.window.activeTextEditor;
+            if (editor) {
+                const fileName = path.basename(editor.document.fileName);
+                const sel = editor.selection;
+                const lineCount = sel.isEmpty ? 0 : (sel.end.line - sel.start.line + 1);
+                this._postToWebview({
+                    type: 'file_context',
+                    fileName,
+                    filePath: editor.document.fileName,
+                    linesSelected: lineCount,
+                });
+            } else {
+                this._postToWebview({ type: 'file_context', fileName: '', filePath: '', linesSelected: 0 });
+            }
+        };
+        vscode.window.onDidChangeActiveTextEditor(updateFileContext);
+        vscode.window.onDidChangeTextEditorSelection(updateFileContext);
+        updateFileContext();
+
         webviewView.webview.onDidReceiveMessage(async (msg) => {
             switch (msg.type) {
                 case 'ready': {
@@ -308,12 +329,12 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   <div id="app">
     <div id="header">
       <span id="agent-badge">●  system</span>
-      <span id="title">NoteWeave</span>
+      <span id="title">NOTEWEAVE</span>
       <div class="header-right">
-        <button id="btn-history" title="Session history">🕘</button>
-        <button id="btn-keys" title="API Keys">🔑</button>
-        <button id="btn-new-chat" title="New session">✎</button>
-        <button id="btn-login" title="Login">🔓</button>
+        <button id="btn-history" class="header-icon-btn" title="Session history"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></button>
+        <button id="btn-keys" class="header-icon-btn" title="API Keys"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg></button>
+        <button id="btn-new-chat" class="header-icon-btn" title="New session"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button id="btn-login" class="header-icon-btn" title="Login"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg></button>
       </div>
     </div>
 
@@ -377,31 +398,35 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       <div id="file-picker-list"></div>
     </div>
 
-    <!-- Agent selector -->
+    <!-- Input area -->
     <div id="input-area">
       <div id="file-chips" class="hidden"></div>
-      <textarea id="input" placeholder="Describe your research goal… (type @ to attach files)" rows="3"></textarea>
+      <textarea id="input" placeholder="What do you want to research?" rows="2"></textarea>
       <div class="input-actions">
         <div class="input-left-actions">
-          <button id="btn-mode" class="input-icon-btn mode-btn auto" title="Agent mode">⚡ Auto</button>
+          <button id="btn-attach" class="input-tool-btn" title="Attach files (+)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button id="btn-slash" class="input-tool-btn" title="Commands (/)">/</button>
+          <span id="file-context" class="file-context hidden" title="Current file context"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg><span id="file-context-text"></span></span>
+        </div>
+        <div class="input-right-actions">
           <div class="agent-select-wrap">
-            <button id="btn-agent-select" class="input-icon-btn agent-select-btn" title="Route to agent">→ auto</button>
+            <button id="btn-agent-select" class="input-tool-btn agent-select-btn" title="Route to agent"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 1v6M12 17v6M4.22 4.22l4.24 4.24M15.54 15.54l4.24 4.24M1 12h6M17 12h6M4.22 19.78l4.24-4.24M15.54 8.46l4.24-4.24"/></svg><span class="agent-label">auto</span></button>
             <div id="agent-dropdown" class="hidden">
-              <div class="agent-opt selected" data-agent="auto">🧠 auto</div>
-              <div class="agent-opt" data-agent="planner">📋 planner</div>
-              <div class="agent-opt" data-agent="hypothesis">🔬 hypothesis</div>
-              <div class="agent-opt" data-agent="coding">⚙ coding</div>
-              <div class="agent-opt" data-agent="draft">✍ draft</div>
-              <div class="agent-opt" data-agent="reviewer">📝 reviewer</div>
+              <div class="agent-opt selected" data-agent="auto">auto</div>
+              <div class="agent-opt" data-agent="planner">planner</div>
+              <div class="agent-opt" data-agent="hypothesis">hypothesis</div>
+              <div class="agent-opt" data-agent="coding">coding</div>
+              <div class="agent-opt" data-agent="draft">draft</div>
+              <div class="agent-opt" data-agent="reviewer">reviewer</div>
             </div>
           </div>
+          <button id="btn-mode" class="input-tool-btn mode-btn auto" title="Agent mode">auto</button>
+          <span class="status-indicator">
+            <span id="status-dot" class="status-dot"></span>
+            <span id="status-text" class="status-text"></span>
+          </span>
+          <button id="btn-send" title="Send (Enter)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
         </div>
-        <span class="status-indicator">
-          <span id="status-dot" class="status-dot"></span>
-          <span id="status-text" class="status-text">ready</span>
-        </span>
-        <button id="btn-stop" class="hidden" title="Stop pipeline">■</button>
-        <button id="btn-send">Send</button>
       </div>
     </div>
   </div>
