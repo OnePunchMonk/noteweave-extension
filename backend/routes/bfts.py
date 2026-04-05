@@ -36,19 +36,18 @@ async def bfts_llm_proxy(
     user: dict = Depends(require_auth),
 ) -> BftsLlmResponse:
     """
-    LLM proxy for BFTS. Routes to the appropriate backend based on the
-    model hint in the request. Falls back to the coding model (Claude)
-    for code generation tasks.
+    LLM proxy for BFTS. All BFTS work is code-related, so Claude is the
+    default. Only routes to OpenAI if the model hint explicitly says "openai".
     """
-    # Determine which model to use
     model_hint = req.model.lower() if req.model else ""
 
-    if "claude" in model_hint or "anthropic" in model_hint or "code" in model_hint:
-        content = await _call_anthropic(req)
-        model_used = CODING_MODEL
-    else:
+    if "openai" in model_hint or "gpt" in model_hint:
         content = await _call_openai(req)
         model_used = GENERAL_MODEL
+    else:
+        # Default: Claude for all BFTS code generation, analysis, feedback
+        content = await _call_anthropic(req)
+        model_used = CODING_MODEL
 
     return BftsLlmResponse(content=content, model_used=model_used)
 

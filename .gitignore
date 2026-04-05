@@ -12,6 +12,8 @@ backend/.env.*
 backend/data/
 backend/downloads/
 backend/search_results/
+backend/recommendations/
+backend/outputs/
 
 # Node / VSCode extension
 frontend/extension/node_modules/
