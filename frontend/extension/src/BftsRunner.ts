@@ -131,6 +131,18 @@ export class BftsRunner {
         const cwd = path.resolve(this.workspacePath, experimentDir);
         const env = { ...process.env, NOTEWEAVE_BFTS_BACKEND: 'noteweave' };
 
+        // Ensure cwd exists
+        const fsSync = await import('fs');
+        if (!fsSync.existsSync(cwd)) {
+            this.onLog(`Experiment dir not found: ${cwd}, creating it...`);
+            fsSync.mkdirSync(cwd, { recursive: true });
+        }
+
+        // Verify python path exists
+        if (!fsSync.existsSync(this.resolvedPythonPath)) {
+            return { success: false, error: `Python not found at: ${this.resolvedPythonPath}` };
+        }
+
         this.onLog(`Starting BFTS: python -m noteweave_bfts --config ${configPath}`);
         this.onLog(`  cwd: ${cwd}`);
 
