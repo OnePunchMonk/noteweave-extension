@@ -311,7 +311,7 @@ export class AgentClient {
             return;
         }
 
-        if (t === 'done') {
+        if (t === 'done' || t === 'error') {
             this._pipelineActive = false;
         }
 

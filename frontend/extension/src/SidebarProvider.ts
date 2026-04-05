@@ -67,14 +67,15 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
                     const agent = msg.target_agent ?? 'auto';
 
-                    if (this.client?.isPipelineActive) {
-                        // Pipeline already running → send as user answer
+                    if (this.client?.isPipelineActive && agent === 'auto') {
+                        // Pipeline running + auto mode → send as user answer to current agent
                         this.client.sendUserAnswer(messageWithFiles);
                     } else if (agent !== 'auto') {
                         // Specific agent selected → direct call (skip orchestrator)
+                        // Works whether pipeline is active or not
                         await this.client?.runPipeline(`[DIRECT:${agent}] ${messageWithFiles}`);
                     } else {
-                        // auto → orchestrator decides via WS pipeline
+                        // auto + no active pipeline → orchestrator decides
                         await this.client?.runPipeline(messageWithFiles);
                     }
                     break;
