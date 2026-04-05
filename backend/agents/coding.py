@@ -1,7 +1,9 @@
 """
 agents/coding.py — Coding ReACT agent.
 
-Uses AI Scientist's BFTS (Best-First Tree Search) for experiment code generation.
+Uses BFTS (Best-First Tree Search) for automated experiment code generation.
+BFTS runs entirely on the CLIENT side as a pip package (noteweave-bfts).
+LLM calls from BFTS route back to the server via POST /bfts/llm.
 
 4-stage pipeline:
   Stage 1: Initial implementation (get working code)
@@ -9,14 +11,16 @@ Uses AI Scientist's BFTS (Best-First Tree Search) for experiment code generation
   Stage 3: Creative research (novel improvements)
   Stage 4: Ablation studies
 
-Code execution happens on the CLIENT side — server generates, client runs.
-For BFTS, the whole thing runs as a subprocess delegated to the client.
+The coding agent can:
+- Prepare experiment config and idea files
+- Start BFTS on the client
+- Monitor progress via status updates
+- Query the BFTS journal/logs at any point
+- Stop BFTS early if needed
 """
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 
 from agents.base import ReACTAgent, Tool, AgentResult
 from prompts.base import CODING_STATIC
@@ -24,9 +28,9 @@ from prompts.base import CODING_STATIC
 
 class CodingAgent(ReACTAgent):
     name = "coding"
-    max_iterations = 20  # Extra iterations for env setup + ask_user rounds
+    max_iterations = 25
     static_prompt = CODING_STATIC
-    enable_bash = True       # Can install packages, create venvs, run commands
+    enable_bash = True
     enable_read_file = True
     enable_write_file = True
 
@@ -58,18 +62,47 @@ class CodingAgent(ReACTAgent):
         self.register_tool(Tool(
             name="run_bfts",
             description=(
-                "Run the full BFTS tree search on the user's machine. "
-                "This executes all 4 stages and may take 10-30 minutes. "
-                "The command runs launch_scientist_bfts.py with the prepared config."
+                "Start the BFTS tree search on the user's machine. "
+                "Installs noteweave-bfts package if needed, then runs all 4 stages. "
+                "May take 10-30 minutes. Progress updates are sent automatically. "
+                "LLM calls from BFTS route through the server."
             ),
             parameters={
                 "experiment_dir": {"type": "string", "description": "Path to experiment directory"},
+                "config": {"type": "string", "description": "Config filename (default: bfts_config.yaml)"},
+                "python_path": {"type": "string", "description": "Python interpreter path (default: python3)"},
             },
             execute=self._noop,
             runs_on_client=True,
         ))
 
-        # write_file, read_file, bash are inherited from base class
+        self.register_tool(Tool(
+            name="bfts_query",
+            description=(
+                "Query the running BFTS process for current state. "
+                "Use target='journal' to see the full tree (nodes, metrics, stages). "
+                "Use target='logs' with stage='stage_1' to see stage-specific logs. "
+                "Use target='config' to see the current config."
+            ),
+            parameters={
+                "target": {"type": "string", "enum": ["journal", "logs", "config"]},
+                "stage": {"type": "string", "description": "Stage name for logs query (e.g. 'stage_1')"},
+            },
+            execute=self._noop,
+            runs_on_client=True,
+        ))
+
+        self.register_tool(Tool(
+            name="bfts_stop",
+            description=(
+                "Stop the running BFTS process gracefully. "
+                "Use when metrics have plateaued, an error pattern is detected, "
+                "or you want to adjust strategy before resuming."
+            ),
+            parameters={},
+            execute=self._noop,
+            runs_on_client=True,
+        ))
 
     async def _ask_user(self, session, question: str = "") -> str:
         await session.send_action(self.name, "ask_user", {"question": question})
@@ -86,7 +119,6 @@ class CodingAgent(ReACTAgent):
             "Risk Factors and Limitations": "",
         }
 
-        # Store for later
         session.state["bfts_idea"] = idea
 
         # Send idea.json to client
@@ -97,20 +129,18 @@ class CodingAgent(ReACTAgent):
         await session.wait_observation("write_file")
 
         # Send bfts_config.yaml to client
-        config_content = _default_bfts_config()
         await session.send_action(self.name, "write_file", {
             "path": "experiment/bfts_config.yaml",
-            "content": config_content,
+            "content": _default_bfts_config(),
         })
         await session.wait_observation("write_file")
 
-        return "BFTS files prepared in experiment/ directory. Ready to run."
+        return "BFTS files prepared in experiment/ directory. Ready to run_bfts."
 
     async def _noop(self, session, **kwargs) -> str:
         return ""
 
     async def run(self, task: str, context: dict | None = None) -> AgentResult:
-        # Inject plan info into task
         papers = self.session.state.get("papers", [])
         brief = self.session.state.get("brief", {})
         if papers:
@@ -127,7 +157,8 @@ class CodingAgent(ReACTAgent):
 
 
 def _default_bfts_config() -> str:
-    """Minimal BFTS config for NoteWeave experiments."""
+    """Minimal BFTS config. LLM model names are ignored when running under NoteWeave
+    (all calls route through /bfts/llm), but kept for standalone compatibility."""
     return """agent:
   type: parallel
   num_workers: 1
@@ -145,13 +176,13 @@ def _default_bfts_config() -> str:
     debug_prob: 0.5
     num_drafts: 1
   code:
-    model: openai/gpt-5.4-nano
+    model: noteweave
     temp: 1.0
     max_tokens: 12000
   feedback:
-    model: openai/gpt-5.4-nano
+    model: noteweave
   vlm_feedback:
-    model: openai/gpt-5.4-nano
+    model: noteweave
 
 exec:
   timeout: 1200

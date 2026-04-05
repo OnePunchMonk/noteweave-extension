@@ -22,6 +22,7 @@ from routes.auth import router as auth_router
 from routes.chat import router as chat_router
 from routes.agents import router as agents_router
 from routes.websocket import router as ws_router
+from routes.bfts import router as bfts_router
 
 
 @asynccontextmanager
@@ -49,6 +50,7 @@ app.include_router(auth_router)
 app.include_router(chat_router)
 app.include_router(agents_router)
 app.include_router(ws_router)
+app.include_router(bfts_router)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { FileSystemBridge } from './FileSystemBridge';
+import { BftsRunner } from './BftsRunner';
 
 /**
  * NoteWeave client — same as CLI:
@@ -27,6 +28,7 @@ export class AgentClient {
     private _reconnectAttempt = 0;
     private _reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     private _pipelineActive = false;
+    private _bftsRunner: BftsRunner | null = null;
 
     constructor(
         private readonly onMessage: (msg: BackendMessage) => void,
@@ -258,13 +260,40 @@ export class AgentClient {
             if (tool === 'run_bfts') {
                 this.onMessage({ type: 'stream', agent: msg.agent, text: '\n▶ Starting BFTS tree search...\n' });
                 const expDir = args.experiment_dir || '.';
-                // Bundled treesearch lives next to the extension's out/ directory
-                const extDir = path.join(__dirname, '..');  // extension root
-                const cmd = `/bin/bash -c 'cd ${expDir} && source venv/bin/activate 2>/dev/null; PYTHONPATH="${extDir}:$PYTHONPATH" python3 -m treesearch.launch_scientist_bfts --config bfts_config.yaml'`;
-                const result = this.onTerminalCommand
-                    ? await this.onTerminalCommand(cmd, this.workspacePath)
-                    : await this.fsBridge.runCommand(cmd, this.workspacePath);
+                const configPath = args.config || 'bfts_config.yaml';
+                this._bftsRunner = new BftsRunner(
+                    this.serverUrl,
+                    this.authToken,
+                    this.workspacePath,
+                    (m) => this.sendWs(m),
+                    (log) => this.onMessage({ type: 'stream', agent: msg.agent, text: `  ${log}\n` }),
+                    args.python_path || 'python3',
+                );
+                const result = await this._bftsRunner.start(configPath, expDir);
                 this.sendWs({ type: 'observation', tool: 'run_bfts', result: JSON.stringify(result) });
+                return;
+            }
+
+            if (tool === 'bfts_stop') {
+                if (this._bftsRunner?.isRunning) {
+                    this._bftsRunner.sendStop();
+                    this.sendWs({ type: 'observation', tool: 'bfts_stop', result: JSON.stringify({ stopped: true }) });
+                } else {
+                    this.sendWs({ type: 'observation', tool: 'bfts_stop', result: JSON.stringify({ stopped: false, reason: 'BFTS not running' }) });
+                }
+                return;
+            }
+
+            if (tool === 'bfts_query') {
+                const target = args.target || 'journal';
+                if (this._bftsRunner?.isRunning) {
+                    const extra = { ...args };
+                    delete extra.target;
+                    this._bftsRunner.sendQuery(target, extra);
+                    // Response flows: BFTS stdout → BftsRunner → sendWs
+                } else {
+                    this.sendWs({ type: 'observation', tool: 'bfts_query', result: JSON.stringify({ error: 'BFTS not running' }) });
+                }
                 return;
             }
 

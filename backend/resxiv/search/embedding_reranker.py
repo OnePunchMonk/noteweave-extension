@@ -35,11 +35,28 @@ ModelName = Literal["all-MiniLM-L6-v2", "allenai/specter2_base"]
 
 
 def _get_model(model_name: str):
-    """Load and cache a SentenceTransformer model."""
+    """Load and cache a SentenceTransformer model (offline-safe)."""
     if model_name not in _MODEL_CACHE:
+        import os
         from sentence_transformers import SentenceTransformer
         logger.info("Loading model: %s (first time, may download)...", model_name)
-        _MODEL_CACHE[model_name] = SentenceTransformer(model_name)
+        # Try local/cached first; fall back to download if available
+        orig = os.environ.get("HF_HUB_OFFLINE")
+        try:
+            os.environ["HF_HUB_OFFLINE"] = "1"
+            _MODEL_CACHE[model_name] = SentenceTransformer(model_name)
+        except Exception:
+            # Model not cached locally — try with network
+            if orig is not None:
+                os.environ["HF_HUB_OFFLINE"] = orig
+            else:
+                os.environ.pop("HF_HUB_OFFLINE", None)
+            _MODEL_CACHE[model_name] = SentenceTransformer(model_name)
+        finally:
+            if orig is not None:
+                os.environ["HF_HUB_OFFLINE"] = orig
+            else:
+                os.environ.pop("HF_HUB_OFFLINE", None)
         logger.info("Model loaded: %s", model_name)
     return _MODEL_CACHE[model_name]
 

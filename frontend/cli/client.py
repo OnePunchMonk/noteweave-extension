@@ -20,6 +20,7 @@ from rich.prompt import Prompt
 
 from cli.executor import write_file, run_code, read_file
 from cli.context import gather_workspace_context
+from cli.bfts_runner import BftsRunner
 
 
 class NoteWeaveClient:
@@ -31,6 +32,7 @@ class NoteWeaveClient:
         self.console = console
         self.ws = None
         self._workspace = os.getcwd()
+        self._bfts_runner: BftsRunner | None = None
 
     # ── HTTP ──────────────────────────────────────────────────────────────────
 
@@ -162,22 +164,44 @@ class NoteWeaveClient:
 
             elif tool == "run_bfts":
                 exp_dir = args.get("experiment_dir", ".")
-                self.console.print(f"\n[bold yellow]▶ Starting BFTS in {exp_dir}...[/bold yellow]")
-                # Resolve bundled treesearch path (shipped with CLI)
-                cli_dir = os.path.dirname(os.path.abspath(__file__))
-                cmd = (
-                    f"/bin/bash -c '"
-                    f"cd {exp_dir} && "
-                    f"source venv/bin/activate 2>/dev/null; "
-                    f"PYTHONPATH=\"{cli_dir}:$PYTHONPATH\" "
-                    f"python3 -m treesearch.launch_scientist_bfts --config bfts_config.yaml"
-                    f"'"
+                config_path = args.get("config", "bfts_config.yaml")
+                token = self.headers.get("Authorization", "").replace("Bearer ", "")
+                self._bfts_runner = BftsRunner(
+                    server_url=self.server_url,
+                    auth_token=token,
+                    workspace=self._workspace,
+                    send_ws=self.send_ws,
+                    python_path=args.get("python_path", "python3"),
                 )
-                result = run_code(cmd, self._workspace)
+                result = await self._bfts_runner.start(config_path, exp_dir)
                 await self.send_ws({
                     "type": "observation", "tool": "run_bfts",
                     "result": json.dumps(result),
                 })
+
+            elif tool == "bfts_stop":
+                if self._bfts_runner and self._bfts_runner.is_running:
+                    self._bfts_runner.send_stop()
+                    await self.send_ws({
+                        "type": "observation", "tool": "bfts_stop",
+                        "result": json.dumps({"stopped": True}),
+                    })
+                else:
+                    await self.send_ws({
+                        "type": "observation", "tool": "bfts_stop",
+                        "result": json.dumps({"stopped": False, "reason": "BFTS not running"}),
+                    })
+
+            elif tool == "bfts_query":
+                target = args.get("target", "journal")
+                if self._bfts_runner and self._bfts_runner.is_running:
+                    self._bfts_runner.send_query(target, **{k: v for k, v in args.items() if k != "target"})
+                    # Response will come through the BFTS stdout → _process_stdout → send_ws
+                else:
+                    await self.send_ws({
+                        "type": "observation", "tool": "bfts_query",
+                        "result": json.dumps({"error": "BFTS not running"}),
+                    })
 
             elif tool == "list_files":
                 dir_path = args.get("path", ".")
