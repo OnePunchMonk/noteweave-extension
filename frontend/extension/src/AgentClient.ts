@@ -237,9 +237,8 @@ export class AgentClient {
 
             if (tool === 'run_code' || tool === 'bash') {
                 this.onMessage({ type: 'tool_call', agent: msg.agent, tool: 'bash', args: JSON.stringify(args) });
-                const result = this.onTerminalCommand
-                    ? await this.onTerminalCommand(args.command, args.cwd || this.workspacePath)
-                    : await this.fsBridge.runCommand(args.command, args.cwd || this.workspacePath);
+                // Always use subprocess for bash — terminal gets stuck on queued commands
+                const result = await this.fsBridge.runCommand(args.command, args.cwd || this.workspacePath);
                 this.sendWs({ type: 'observation', tool, result: JSON.stringify(result) });
                 const output = result.stdout ? result.stdout.slice(0, 500) : (result.stderr ? result.stderr.slice(0, 300) : '(no output)');
                 this.onMessage({ type: 'tool_result', tool: 'bash', result: output });
