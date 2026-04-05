@@ -76,17 +76,28 @@ class BftsRunner:
 
         console.print("[yellow]noteweave-bfts not found, installing...[/yellow]")
         try:
-            # Try: 1) local dev package, 2) GitHub, 3) PyPI
+            # Detect if uv is available — prefer it over pip
+            has_uv = shutil.which("uv") is not None
+
+            # Try: 1) local dev package, 2) GitHub
             local_pkg = os.path.join(
                 os.path.dirname(os.path.abspath(__file__)),
                 "..", "..", "..", "noteweave-bfts",
             )
-            if os.path.exists(os.path.join(local_pkg, "pyproject.toml")):
-                source = local_pkg
-                install_args = [self.python_path, "-m", "pip", "install", "-e", source]
+            is_local = os.path.exists(os.path.join(local_pkg, "pyproject.toml"))
+            source = local_pkg if is_local else "git+https://github.com/Sj0605-DataSci/noteweave-bfts.git"
+
+            if has_uv:
+                console.print("[dim]Using uv for installation[/dim]")
+                install_args = ["uv", "pip", "install", "--python", self.python_path]
+                if is_local:
+                    install_args.append("-e")
+                install_args.append(source)
             else:
-                source = "git+https://github.com/Sj0605-DataSci/noteweave-bfts.git"
-                install_args = [self.python_path, "-m", "pip", "install", source]
+                install_args = [self.python_path, "-m", "pip", "install"]
+                if is_local:
+                    install_args.append("-e")
+                install_args.append(source)
 
             result = subprocess.run(
                 install_args,

@@ -91,19 +91,33 @@ export class BftsRunner {
 
         this.onLog('noteweave-bfts not found, installing...');
         try {
+            // Detect if uv is available — prefer it over pip
+            const hasUv = (await this.exec('uv', ['--version'], 5000)).exitCode === 0;
+
             // Try: 1) local dev package, 2) GitHub
             const localPkg = path.resolve(__dirname, '..', '..', '..', '..', 'noteweave-bfts');
             const fs = await import('fs');
             const isLocal = fs.existsSync(path.join(localPkg, 'pyproject.toml'));
+            const source = isLocal ? localPkg : 'git+https://github.com/Sj0605-DataSci/noteweave-bfts.git';
 
-            const args = ['-m', 'pip', 'install'];
-            if (isLocal) {
-                args.push('-e', localPkg);
+            let installCmd: string;
+            let installArgs: string[];
+            if (hasUv) {
+                // uv pip install --python <venv-python> <source>
+                this.onLog('Using uv for installation');
+                installCmd = 'uv';
+                installArgs = ['pip', 'install', '--python', this.resolvedPythonPath];
+                if (isLocal) { installArgs.push('-e'); }
+                installArgs.push(source);
             } else {
-                args.push('git+https://github.com/Sj0605-DataSci/noteweave-bfts.git');
+                // python -m pip install <source>
+                installCmd = this.resolvedPythonPath;
+                installArgs = ['-m', 'pip', 'install'];
+                if (isLocal) { installArgs.push('-e'); }
+                installArgs.push(source);
             }
 
-            const result = await this.exec(this.resolvedPythonPath, args, 300000);
+            const result = await this.exec(installCmd, installArgs, 300000);
             if (result.exitCode === 0) {
                 this.onLog('noteweave-bfts installed successfully');
                 return true;
