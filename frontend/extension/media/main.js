@@ -633,9 +633,21 @@
                     thoughtDiv.appendChild(tEl);
                 }
                 if (actionText) {
+                    // Render action as a mini tool card instead of plain text
+                    const info = TOOL_LABELS[actionText] || { label: actionText, desc: '' };
                     const aEl = document.createElement('div');
-                    aEl.className = 'action-label';
-                    aEl.textContent = `→ ${actionText}`;
+                    aEl.className = 'tool-block';
+                    aEl.setAttribute('data-tool', actionText);
+                    aEl.innerHTML = `
+                        <div class="tool-row">
+                            <span class="tool-dot"></span>
+                            <div class="tool-content">
+                                <div class="tool-label-row">
+                                    <span class="tool-label">${escapeHtml(info.label)}</span>
+                                    <span class="tool-desc">${escapeHtml(info.desc)}</span>
+                                </div>
+                            </div>
+                        </div>`;
                     thoughtDiv.appendChild(aEl);
                 }
 
@@ -665,26 +677,9 @@
                     setStatus('waiting', 'waiting for answer');
                     _waitingForAnswer = true;
                 } else {
-                    // Tool call — collapsible block like Claude Code
-                    const toolDiv = document.createElement('div');
-                    toolDiv.className = 'step-block tool-block';
-                    const header = document.createElement('div');
-                    header.className = 'tool-header';
-                    header.innerHTML = `<span class="tool-icon">⚙</span> <span class="tool-name">${msg.tool}</span>`;
-                    header.addEventListener('click', () => toolDiv.classList.toggle('expanded'));
-
-                    const body = document.createElement('div');
-                    body.className = 'tool-body';
-                    const argsStr = typeof msg.args === 'string' ? msg.args : JSON.stringify(msg.args || {}, null, 2);
-                    body.textContent = argsStr.slice(0, 500);
-
-                    toolDiv.appendChild(header);
-                    toolDiv.appendChild(body);
-                    if (_currentGroupContent) {
-                        _currentGroupContent.appendChild(toolDiv);
-                    } else {
-                        messagesEl.appendChild(toolDiv);
-                    }
+                    // Tool call — render with IN/OUT card style
+                    const argsStr = typeof msg.args === 'string' ? msg.args : JSON.stringify(msg.args || {});
+                    appendToolCall(msg.agent || '', msg.tool, argsStr);
                 }
                 scrollToBottom();
                 break;
