@@ -49,28 +49,19 @@ export class BftsRunner {
             return; // Already using a specific python
         }
         const fs = await import('fs');
-        // Common venv patterns to search for
-        const candidates = [
-            'venv/bin/python', '.venv/bin/python', 'env/bin/python',
-        ];
-        // Also search one level deep: */venv/bin/python
+        // Use find to locate venvs up to 4 levels deep
         try {
-            const entries = fs.readdirSync(this.workspacePath, { withFileTypes: true });
-            for (const e of entries) {
-                if (e.isDirectory() && !e.name.startsWith('.')) {
-                    candidates.push(`${e.name}/venv/bin/python`, `${e.name}/.venv/bin/python`, `${e.name}/env/bin/python`);
-                }
-            }
-        } catch { /* ignore */ }
-
-        for (const c of candidates) {
-            const full = path.resolve(this.workspacePath, c);
-            if (fs.existsSync(full)) {
-                this.onLog(`Auto-detected venv: ${c}`);
-                (this as any).resolvedPythonPath = full;
+            const result = await this.exec(
+                'find', [this.workspacePath, '-maxdepth', '4', '-name', 'python', '-path', '*/venv/bin/python', '-o', '-name', 'python', '-path', '*/.venv/bin/python'],
+                5000,
+            );
+            if (result.exitCode === 0 && result.stdout.trim()) {
+                const found = result.stdout.trim().split('\n')[0]; // first match
+                this.onLog(`Auto-detected venv: ${found}`);
+                (this as any).resolvedPythonPath = found;
                 return;
             }
-        }
+        } catch { /* ignore */ }
     }
 
     /** Check if noteweave-bfts is installed, install if missing. */
