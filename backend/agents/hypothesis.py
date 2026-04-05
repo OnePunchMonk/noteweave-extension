@@ -67,7 +67,15 @@ class HypothesisAgent(ReACTAgent):
         from resxiv.search.orchestrator import Orchestrator
         from resxiv.search.models import ResearchBrief
 
-        brief_data = json.loads(brief_json) if brief_json else session.state.get("brief", {})
+        # Always prefer session state brief (from planner) — LLM often passes wrong fields
+        brief_data = session.state.get("brief", {})
+        if not brief_data and brief_json:
+            try:
+                brief_data = json.loads(brief_json)
+            except (json.JSONDecodeError, ValueError):
+                pass
+        if not brief_data.get("system_description"):
+            return "Error: No valid ResearchBrief found. Run the planner first."
 
         # Build ResearchBrief from stored data
         brief = ResearchBrief(
