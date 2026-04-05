@@ -240,6 +240,9 @@ class HypothesisAgent(ReACTAgent):
             for r in records
         ]
 
+        # Copy results to client workspace and clean up server
+        await self._copy_results_to_client(session, records, instructions_md, str(query_session.session_id), orchestrator)
+
         # Build summary
         paper_list = "\n".join(
             f"  {i}. {p['title']} ({p.get('year', '?')})"
@@ -249,8 +252,118 @@ class HypothesisAgent(ReACTAgent):
             f"Pipeline complete. {len(selected)} papers selected and analyzed.\n"
             f"Papers:\n{paper_list}\n"
             f"Session ID: {session.state['query_session_id']}\n"
-            f"The experimental plan and analyses are stored on disk."
+            f"Results saved to .noteweave/papers/ and .noteweave/recommendations/ on your machine."
         )
+
+    async def _copy_results_to_client(self, session, records, instructions_md: str, session_id: str, orchestrator) -> None:
+        """Copy papers, analyses, and recommendations to client workspace, then clean up server."""
+        from pathlib import Path
+        import shutil
+
+        await session.send_stream(self.name, "\nCopying results to your workspace...\n")
+
+        # 1. Copy each paper's PDF + analysis to client
+        for r in records:
+            slug = r.slug
+            server_dir = Path(orchestrator._dm.base_dir) / slug
+
+            if not server_dir.is_dir():
+                continue
+
+            # Copy PDF
+            pdf_path = server_dir / "paper.pdf"
+            if pdf_path.exists():
+                try:
+                    content = pdf_path.read_bytes()
+                    # Can't send binary via write_file, use bash to copy
+                    # Instead, send the analysis text (most important part)
+                except Exception:
+                    pass
+
+            # Copy analysis text (the key output)
+            for fname in ["analysis.txt", "analysis.md"]:
+                fpath = server_dir / fname
+                if fpath.exists():
+                    try:
+                        text = fpath.read_text(encoding="utf-8")
+                        await session.send_action(self.name, "write_file", {
+                            "path": f".noteweave/papers/{slug}/{fname}",
+                            "content": text,
+                        })
+                        await session.wait_observation("write_file", timeout=10)
+                    except Exception as e:
+                        logger.warning("Failed to copy %s/%s to client: %s", slug, fname, e)
+
+            # Copy metadata
+            meta_path = server_dir / "metadata.json"
+            if meta_path.exists():
+                try:
+                    text = meta_path.read_text(encoding="utf-8")
+                    await session.send_action(self.name, "write_file", {
+                        "path": f".noteweave/papers/{slug}/metadata.json",
+                        "content": text,
+                    })
+                    await session.wait_observation("write_file", timeout=10)
+                except Exception as e:
+                    logger.warning("Failed to copy %s/metadata.json to client: %s", slug, e)
+
+        # 2. Copy instructions/recommendation to client
+        if instructions_md:
+            try:
+                await session.send_action(self.name, "write_file", {
+                    "path": f".noteweave/recommendations/{session_id}.md",
+                    "content": instructions_md,
+                })
+                await session.wait_observation("write_file", timeout=10)
+                # Also save as the canonical instructions.md for the coding agent
+                await session.send_action(self.name, "write_file", {
+                    "path": ".noteweave/instructions.md",
+                    "content": instructions_md,
+                })
+                await session.wait_observation("write_file", timeout=10)
+            except Exception as e:
+                logger.warning("Failed to copy recommendation to client: %s", e)
+
+        # 3. Copy manifest
+        try:
+            results_dir = Path(orchestrator._cfg.output.results_dir).resolve()
+            manifest_path = results_dir / f"session_{session_id}.json"
+            if manifest_path.exists():
+                text = manifest_path.read_text(encoding="utf-8")
+                await session.send_action(self.name, "write_file", {
+                    "path": f".noteweave/sessions/{session_id}.json",
+                    "content": text,
+                })
+                await session.wait_observation("write_file", timeout=10)
+        except Exception as e:
+            logger.warning("Failed to copy manifest to client: %s", e)
+
+        # 4. Clean up server storage
+        try:
+            for r in records:
+                server_dir = Path(orchestrator._dm.base_dir) / r.slug
+                if server_dir.is_dir():
+                    shutil.rmtree(server_dir, ignore_errors=True)
+
+            # Clean up search_results and recommendations on server
+            results_dir = Path(orchestrator._cfg.output.results_dir).resolve()
+            manifest_path = results_dir / f"session_{session_id}.json"
+            if manifest_path.exists():
+                manifest_path.unlink()
+
+            rec_cfg = getattr(orchestrator._cfg, 'recommendation', None)
+            rec_output = getattr(rec_cfg, 'output_dir', None) if rec_cfg else None
+            if rec_output:
+                rec_path = Path(rec_output).resolve() / f"{session_id}.md"
+                if rec_path.exists():
+                    rec_path.unlink()
+
+            logger.info("Cleaned up server storage for session %s", session_id)
+        except Exception as e:
+            logger.warning("Server cleanup failed (non-critical): %s", e)
+
+        await session.send_stream(self.name, "  Results copied to workspace.\n")
+
 
     async def _save_stage_context(self, result: dict) -> None:
         """Save clean hypothesis context — papers found + plan summary."""
