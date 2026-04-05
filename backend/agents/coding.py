@@ -119,6 +119,12 @@ class CodingAgent(ReACTAgent):
             "Risk Factors and Limitations": "",
         }
 
+        # Include dataset bootstrap code if available from planner
+        brief = session.state.get("brief", {})
+        dataset_code = brief.get("dataset_bootstrap_code", "")
+        if dataset_code:
+            idea["DatasetCode"] = dataset_code
+
         session.state["bfts_idea"] = idea
         session.state["bfts_experiment_dir"] = "experiment"
 
@@ -130,7 +136,6 @@ class CodingAgent(ReACTAgent):
         await session.wait_observation("write_file")
 
         # Use desc_file pointing to idea.json (has Title/Abstract/Experiments/etc.)
-        # AgentManager expects these exact keys via json.loads(desc_file_content)
         config = _default_bfts_config()
         config = config.replace("desc_file: null", "desc_file: idea.json")
         await session.send_action(self.name, "write_file", {
@@ -139,11 +144,25 @@ class CodingAgent(ReACTAgent):
         })
         await session.wait_observation("write_file")
 
-        # Create data directory (BFTS expects it)
+        # Create data directory and download dataset if bootstrap code exists
         await session.send_action(self.name, "bash", {
             "command": "mkdir -p experiment/data",
         })
         await session.wait_observation("bash")
+
+        if dataset_code:
+            await session.send_stream(
+                self.name,
+                f"\nDownloading dataset: {brief.get('dataset', '')} "
+                f"[{brief.get('dataset_source', '')}:{brief.get('dataset_id', '')}]...\n"
+            )
+            coding_env = session.state.get("coding_env", {})
+            venv_activate = f"source {coding_env.get('venv_path', 'venv')}/bin/activate && " if coding_env.get("venv_path") else ""
+            await session.send_action(self.name, "bash", {
+                "command": f"cd experiment && {venv_activate}python3 -c {json.dumps(dataset_code)}",
+            })
+            result = await session.wait_observation("bash")
+            await session.send_stream(self.name, f"Dataset download result: {str(result)[:300]}\n")
 
         return (
             "BFTS files prepared. Now call run_bfts with EXACTLY these args:\n"
