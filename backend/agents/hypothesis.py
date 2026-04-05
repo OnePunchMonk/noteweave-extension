@@ -67,15 +67,45 @@ class HypothesisAgent(ReACTAgent):
         from resxiv.search.orchestrator import Orchestrator
         from resxiv.search.models import ResearchBrief
 
-        # Always prefer session state brief (from planner) — LLM often passes wrong fields
+        # Get brief from session state (set by planner), or parse from brief_json
         brief_data = session.state.get("brief", {})
-        if not brief_data and brief_json:
+
+        # If not in session state, try to parse from the LLM's brief_json arg
+        if not brief_data.get("system_description") and brief_json:
             try:
-                brief_data = json.loads(brief_json)
+                raw = json.loads(brief_json)
+                # Map common LLM-fabricated field names to correct ones
+                field_map = {
+                    "research_domain": "domain",
+                    "task_or_problem": "system_description",
+                    "task_description": "system_description",
+                    "key_objective": "system_description",
+                    "metric": "primary_metric",
+                    "target_metric": "primary_metric",
+                }
+                for wrong, right in field_map.items():
+                    if wrong in raw and right not in raw:
+                        raw[right] = raw.pop(wrong)
+                if raw.get("system_description"):
+                    brief_data = raw
             except (json.JSONDecodeError, ValueError):
                 pass
+
+        # Last resort: if system_description still missing, build from whatever we have
         if not brief_data.get("system_description"):
-            return "Error: No valid ResearchBrief found. Run the planner first."
+            # Try to construct from any available fields
+            desc_parts = [
+                brief_data.get("task_or_problem", ""),
+                brief_data.get("task_description", ""),
+                brief_data.get("research_domain", ""),
+                brief_data.get("key_objective", ""),
+            ]
+            combined = ". ".join(p for p in desc_parts if p)
+            if combined:
+                brief_data["system_description"] = combined
+
+        if not brief_data.get("system_description"):
+            return "Error: No valid ResearchBrief found. Ensure the planner has run and produced a brief with 'system_description'."
 
         # Build ResearchBrief from stored data
         brief = ResearchBrief(
@@ -264,19 +294,38 @@ class HypothesisAgent(ReACTAgent):
         except Exception:
             pass
 
+    async def _load_brief_from_context(self) -> dict:
+        """Try to load the ResearchBrief from the client's context file."""
+        try:
+            await self.session.send_action(self.name, "read_file", {
+                "path": ".noteweave/context_planner.md",
+                "offset": 0, "limit": 8000,
+            })
+            content = await self.session.wait_observation("read_file", timeout=10)
+            if content:
+                # Extract JSON from markdown code block
+                import re
+                match = re.search(r'```json\s*(\{.*?\})\s*```', content, re.DOTALL)
+                if match:
+                    return json.loads(match.group(1))
+        except Exception as e:
+            logger.warning("Could not load brief from context: %s", e)
+        return {}
+
     async def run(self, task: str, context: dict | None = None) -> AgentResult:
-        # Inject brief into task if available
+        # Load brief: session state first, then context file from client
         brief = self.session.state.get("brief", {})
-        if brief:
+        if not brief.get("system_description"):
+            brief = await self._load_brief_from_context()
+            if brief.get("system_description"):
+                self.session.state["brief"] = brief
+                logger.info("Loaded brief from context file: %s", brief.get("system_description", "")[:80])
+
+        if brief.get("system_description"):
             task = f"{task}\n\nResearchBrief (from planner):\n```json\n{json.dumps(brief, indent=2, default=str)}\n```"
-            task += "\n\nThe brief is ready. Call run_full_pipeline immediately with this brief_json. Do NOT read files or ask questions."
+            task += "\n\nThe brief is ready. Call run_full_pipeline immediately. Do NOT read files or ask questions — the brief is already loaded."
         else:
-            task = (
-                f"{task}\n\n"
-                "No ResearchBrief in session state. Use read_file to load .noteweave/context_planner.md "
-                "(set limit=8000 to get the full file), extract the JSON brief from it, "
-                "then call run_full_pipeline with that brief_json."
-            )
+            task += "\n\nNo ResearchBrief found. Ask the user to run the planner first."
 
         result = await super().run(task, context)
         return AgentResult(output={
