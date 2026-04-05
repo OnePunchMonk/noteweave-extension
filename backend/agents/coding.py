@@ -128,12 +128,10 @@ class CodingAgent(ReACTAgent):
         })
         await session.wait_observation("write_file")
 
-        # Build goal text from idea for BFTS config
-        goal_text = f"{idea['Title']}\n\n{idea['Abstract']}\n\nExperiments:\n{idea['Experiments']}"
-
-        # Send bfts_config.yaml with goal set
+        # Use desc_file pointing to idea.json (has Title/Abstract/Experiments/etc.)
+        # AgentManager expects these exact keys via json.loads(desc_file_content)
         config = _default_bfts_config()
-        config = config.replace("goal: null", f"goal: |\n  {goal_text.replace(chr(10), chr(10) + '  ')}")
+        config = config.replace("desc_file: null", "desc_file: idea.json")
         await session.send_action(self.name, "write_file", {
             "path": "experiment/bfts_config.yaml",
             "content": config,
