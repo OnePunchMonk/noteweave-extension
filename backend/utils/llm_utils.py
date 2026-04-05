@@ -56,13 +56,22 @@ async def llm_response(
     messages.append({"role": "user", "content": prompt})
 
     def _call() -> str:
+        import time
         client = _openai_client(api_key)
-        response = client.chat.completions.create(
-            model=GENERAL_MODEL,
-            messages=messages,
-            temperature=temperature,
-        )
-        return response.choices[0].message.content or ""
+        last_err = None
+        for attempt in range(5):
+            try:
+                response = client.chat.completions.create(
+                    model=GENERAL_MODEL,
+                    messages=messages,
+                    temperature=temperature,
+                )
+                return response.choices[0].message.content or ""
+            except Exception as e:
+                last_err = e
+                if attempt < 4:
+                    time.sleep(2 ** attempt)  # 1, 2, 4, 8s
+        raise last_err
 
     loop = asyncio.get_event_loop()
     text = await loop.run_in_executor(None, _call)
