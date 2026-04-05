@@ -14,6 +14,8 @@ export type BackendMessage =
     | { type: 'thought';       agent: string; text: string }
     | { type: 'action';        agent: string; tool: string; args: Record<string, any> }
     | { type: 'stream';        agent: string; text: string }
+    | { type: 'tool_call';     agent: string; tool: string; args: string }
+    | { type: 'tool_result';   tool: string; result: string }
     | { type: 'draft_section'; section_key: string; section_title: string; content: string }
     | { type: 'done';          message: string }
     | { type: 'error';         message: string };
@@ -218,47 +220,53 @@ export class AgentClient {
             }
 
             // Client-side tools: write_file, run_code, read_file, run_bfts
+            // All emit tool_call/tool_result to webview for proper card rendering
             if (tool === 'write_file') {
+                this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
                 await this.fsBridge.writeFile(args.path, args.content);
                 this.sendWs({ type: 'observation', tool: 'write_file', result: JSON.stringify({ success: true }) });
-                this.onMessage({ type: 'stream', agent: msg.agent, text: `\nWrote ${args.path}\n` });
+                this.onMessage({ type: 'tool_result', tool, result: `✓ Wrote ${args.path}` });
                 return;
             }
 
             if (tool === 'run_code' || tool === 'bash') {
-                this.onMessage({ type: 'stream', agent: msg.agent, text: `\n▶ ${args.command}\n` });
-                // Use VS Code terminal if available, else fallback to subprocess
+                this.onMessage({ type: 'tool_call', agent: msg.agent, tool: 'bash', args: JSON.stringify(args) });
                 const result = this.onTerminalCommand
                     ? await this.onTerminalCommand(args.command, args.cwd || this.workspacePath)
                     : await this.fsBridge.runCommand(args.command, args.cwd || this.workspacePath);
                 this.sendWs({ type: 'observation', tool, result: JSON.stringify(result) });
-                if (result.stdout) {
-                    this.onMessage({ type: 'stream', agent: msg.agent, text: result.stdout.slice(0, 500) });
-                }
+                const output = result.stdout ? result.stdout.slice(0, 500) : (result.stderr ? result.stderr.slice(0, 300) : '(no output)');
+                this.onMessage({ type: 'tool_result', tool: 'bash', result: output });
                 return;
             }
 
             if (tool === 'list_files') {
+                this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
                 const dirPath = args.path || '.';
                 const result = await this.fsBridge.listFiles(dirPath);
                 this.sendWs({ type: 'observation', tool: 'list_files', result });
+                this.onMessage({ type: 'tool_result', tool, result: result.slice(0, 500) });
                 return;
             }
 
             if (tool === 'read_file') {
+                this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
                 const content = await this.fsBridge.readFile(args.path, args.offset, args.limit);
                 this.sendWs({ type: 'observation', tool: 'read_file', result: content || '(file empty or not found)' });
+                this.onMessage({ type: 'tool_result', tool, result: (content || '(empty)').slice(0, 500) });
                 return;
             }
 
             if (tool === 'grep_file') {
+                this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
                 const result = await this.fsBridge.grepFile(args.path, args.pattern);
                 this.sendWs({ type: 'observation', tool: 'grep_file', result });
+                this.onMessage({ type: 'tool_result', tool, result: result.slice(0, 500) });
                 return;
             }
 
             if (tool === 'run_bfts') {
-                this.onMessage({ type: 'stream', agent: msg.agent, text: '\n▶ Starting BFTS tree search...\n' });
+                this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
                 const expDir = args.experiment_dir || '.';
                 const configPath = args.config || 'bfts_config.yaml';
                 this._bftsRunner = new BftsRunner(
@@ -271,6 +279,7 @@ export class AgentClient {
                 );
                 const result = await this._bftsRunner.start(configPath, expDir);
                 this.sendWs({ type: 'observation', tool: 'run_bfts', result: JSON.stringify(result) });
+                this.onMessage({ type: 'tool_result', tool, result: JSON.stringify(result).slice(0, 500) });
                 return;
             }
 
