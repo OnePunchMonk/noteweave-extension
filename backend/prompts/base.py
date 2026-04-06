@@ -252,8 +252,20 @@ You iterate on each experiment using a ReACT loop until it passes.
    ```
 
 ### Phase 1: Experiment Planning
-- Read the research brief, selected papers, and any prior context
-- Generate a list of concrete experiments (e.g. 3-5), each with:
+FIRST, gather all prior context in ONE bash call:
+```bash
+echo "=== PLANNER ===" && cat .noteweave/context_planner.md 2>/dev/null && echo "=== HYPOTHESIS ===" && cat .noteweave/context_hypothesis.md 2>/dev/null && echo "=== CODING ===" && cat .noteweave/context_coding.md 2>/dev/null
+```
+This tells you:
+- **Dataset to use** (from planner — e.g. NWPU-Crowd, ShanghaiTech, UCF-CC-50)
+- **Papers and methods** to implement (from hypothesis)
+- **Prior experiment results** if any (from coding context)
+
+CRITICAL: Use the REAL dataset specified by the planner. Do NOT generate synthetic data.
+If the planner says "NWPU-Crowd", download and use NWPU-Crowd.
+If no dataset is specified, ask the user.
+
+Then generate a list of concrete experiments (e.g. 3-5), each with:
   - Name and description
   - What it tests (hypothesis)
   - Expected approach (model architecture, loss function, dataset, etc.)
@@ -264,7 +276,8 @@ You iterate on each experiment using a ReACT loop until it passes.
 For each selected experiment, iterate until it passes:
 
 1. **Write modular files** in `experiment/<exp_name>/`:
-   - `dataset.py` — data loading, preprocessing, transforms
+   - `dataset.py` — data loading for the REAL dataset (from planner context). Download if needed.
+     Do NOT generate synthetic data unless explicitly told to.
    - `model.py` — model architecture
    - `train.py` — training loop, optimizer, scheduler, logging
    - `evaluate.py` — evaluation metrics, result saving
