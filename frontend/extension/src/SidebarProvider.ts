@@ -399,7 +399,34 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       </div>
     </div>
 
-    <div id="messages"></div>
+    <div id="messages">
+      <div id="welcome-screen">
+        <div class="welcome-mascot">
+          <svg width="80" height="80" viewBox="0 0 80 80" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <!-- NoteWeave mascot: a friendly quill/notebook creature -->
+            <rect x="20" y="15" width="40" height="50" rx="6" fill="var(--vscode-editor-background)" stroke="var(--vscode-foreground)" stroke-width="2" opacity="0.8"/>
+            <line x1="28" y1="28" x2="52" y2="28" stroke="var(--vscode-foreground)" stroke-width="1.5" opacity="0.3"/>
+            <line x1="28" y1="35" x2="48" y2="35" stroke="var(--vscode-foreground)" stroke-width="1.5" opacity="0.3"/>
+            <line x1="28" y1="42" x2="50" y2="42" stroke="var(--vscode-foreground)" stroke-width="1.5" opacity="0.3"/>
+            <line x1="28" y1="49" x2="44" y2="49" stroke="var(--vscode-foreground)" stroke-width="1.5" opacity="0.3"/>
+            <!-- Eyes -->
+            <circle cx="33" cy="22" r="2.5" fill="var(--vscode-foreground)" opacity="0.9"/>
+            <circle cx="47" cy="22" r="2.5" fill="var(--vscode-foreground)" opacity="0.9"/>
+            <!-- Smile -->
+            <path d="M36 56 Q40 60 44 56" stroke="var(--vscode-foreground)" stroke-width="1.5" fill="none" opacity="0.7"/>
+            <!-- Quill -->
+            <path d="M54 12 Q62 5 58 18 L54 25" stroke="#e8a838" stroke-width="2" fill="none" stroke-linecap="round"/>
+            <circle cx="55" cy="26" r="1.5" fill="#e8a838"/>
+          </svg>
+        </div>
+        <div class="welcome-title">NoteWeave</div>
+        <div class="welcome-subtitle">Your AI research companion</div>
+        <div class="welcome-hints">
+          <div class="welcome-hint">Select an agent above, or let <b>auto</b> decide</div>
+          <div class="welcome-hint">Type your research idea to get started</div>
+        </div>
+      </div>
+    </div>
 
     <div id="review-panel" class="hidden">
       <button id="btn-approve">✓ Accept &amp; Finish</button>
@@ -420,6 +447,29 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         <div class="input-left-actions">
           <button id="btn-attach" class="input-tool-btn" title="Attach files (+)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
           <button id="btn-slash" class="input-tool-btn" title="Commands (/)">/</button>
+          <div id="slash-menu" class="hidden">
+            <div class="slash-item" data-cmd="/research" data-desc="Start a full research pipeline from a topic">
+              <span class="slash-cmd">/research</span><span class="slash-desc">Full pipeline: plan → search → code → draft</span>
+            </div>
+            <div class="slash-item" data-cmd="/plan" data-desc="Create an experiment plan from a research idea">
+              <span class="slash-cmd">/plan</span><span class="slash-desc">Create experiment plan from idea</span>
+            </div>
+            <div class="slash-item" data-cmd="/code" data-desc="Write and run experiments">
+              <span class="slash-cmd">/code</span><span class="slash-desc">Write &amp; run experiments</span>
+            </div>
+            <div class="slash-item" data-cmd="/draft" data-desc="Write a paper from experiment results">
+              <span class="slash-cmd">/draft</span><span class="slash-desc">Write paper from results</span>
+            </div>
+            <div class="slash-item" data-cmd="/review" data-desc="Review the current draft">
+              <span class="slash-cmd">/review</span><span class="slash-desc">Review current draft</span>
+            </div>
+            <div class="slash-item" data-cmd="/status" data-desc="Show current pipeline state">
+              <span class="slash-cmd">/status</span><span class="slash-desc">Show pipeline state</span>
+            </div>
+            <div class="slash-item" data-cmd="/clear" data-desc="Clear chat and start fresh">
+              <span class="slash-cmd">/clear</span><span class="slash-desc">Clear chat, start fresh</span>
+            </div>
+          </div>
           <span id="file-context" class="file-context hidden" title="Current file context"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg><span id="file-context-text"></span></span>
         </div>
         <div class="input-right-actions">

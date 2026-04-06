@@ -567,12 +567,70 @@
         btnAttach.addEventListener('click', () => openFilePicker());
     }
 
-    // / button inserts slash in input
-    if (btnSlash) {
-        btnSlash.addEventListener('click', () => {
-            inputEl.value = '/' + inputEl.value;
-            inputEl.focus();
-            inputEl.setSelectionRange(1, 1);
+    // / button toggles slash command menu
+    const slashMenu = document.getElementById('slash-menu');
+    if (btnSlash && slashMenu) {
+        btnSlash.addEventListener('click', (e) => {
+            e.stopPropagation();
+            slashMenu.classList.toggle('hidden');
+        });
+
+        slashMenu.querySelectorAll('.slash-item').forEach(item => {
+            item.addEventListener('click', () => {
+                const cmd = item.dataset.cmd;
+                slashMenu.classList.add('hidden');
+
+                if (cmd === '/clear') {
+                    messagesEl.innerHTML = '';
+                    // Re-add welcome screen
+                    messagesEl.innerHTML = `<div id="welcome-screen">
+                        <div class="welcome-mascot"><svg width="80" height="80" viewBox="0 0 80 80" fill="none"><rect x="20" y="15" width="40" height="50" rx="6" fill="var(--vscode-editor-background, #1a1717)" stroke="currentColor" stroke-width="2" opacity="0.8"/><line x1="28" y1="28" x2="52" y2="28" stroke="currentColor" stroke-width="1.5" opacity="0.3"/><line x1="28" y1="35" x2="48" y2="35" stroke="currentColor" stroke-width="1.5" opacity="0.3"/><line x1="28" y1="42" x2="50" y2="42" stroke="currentColor" stroke-width="1.5" opacity="0.3"/><circle cx="33" cy="22" r="2.5" fill="currentColor" opacity="0.9"/><circle cx="47" cy="22" r="2.5" fill="currentColor" opacity="0.9"/><path d="M36 56 Q40 60 44 56" stroke="currentColor" stroke-width="1.5" fill="none" opacity="0.7"/><path d="M54 12 Q62 5 58 18 L54 25" stroke="#e8a838" stroke-width="2" fill="none"/></svg></div>
+                        <div class="welcome-title">NoteWeave</div>
+                        <div class="welcome-subtitle">Chat cleared</div>
+                    </div>`;
+                    currentSessionMsgs = [];
+                    inputEl.focus();
+                    return;
+                }
+
+                if (cmd === '/status') {
+                    // Show status inline
+                    inputEl.value = 'Show me the current pipeline status and what has been completed so far';
+                    inputEl.focus();
+                    return;
+                }
+
+                // For agent commands, map to the right agent and set input
+                const agentMap = {
+                    '/research': { agent: 'auto', text: '' },
+                    '/plan': { agent: 'planner', text: '' },
+                    '/code': { agent: 'coding', text: '' },
+                    '/draft': { agent: 'draft', text: '' },
+                    '/review': { agent: 'reviewer', text: '' },
+                };
+                const mapping = agentMap[cmd];
+                if (mapping) {
+                    // Set the agent selector
+                    currentTargetAgent = mapping.agent;
+                    const labelEl = agentSelectBtn.querySelector('.agent-label');
+                    if (labelEl) { labelEl.textContent = currentTargetAgent; }
+                    agentSelectBtn.classList.toggle('targeted', currentTargetAgent !== 'auto');
+                    agentDropdown.querySelectorAll('.agent-opt').forEach(o => {
+                        o.classList.toggle('selected', o.dataset.agent === currentTargetAgent);
+                    });
+                    vscode.setState({ ...(vscode.getState() || {}), targetAgent: currentTargetAgent });
+
+                    inputEl.value = mapping.text;
+                    inputEl.focus();
+                }
+            });
+        });
+
+        // Close slash menu on outside click
+        document.addEventListener('click', (e) => {
+            if (!slashMenu.contains(e.target) && e.target !== btnSlash) {
+                slashMenu.classList.add('hidden');
+            }
         });
     }
 
@@ -870,7 +928,13 @@
         agentBadge.className = agent;
     }
 
+    function hideWelcome() {
+        const w = document.getElementById('welcome-screen');
+        if (w) { w.remove(); }
+    }
+
     function appendUserMessage(text) {
+        hideWelcome();
         finalizeStream();
         const div = document.createElement('div');
         div.className = 'msg user';

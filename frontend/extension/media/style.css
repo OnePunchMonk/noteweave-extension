@@ -525,24 +525,32 @@ body {
 
 /* ── Tool call blocks (Claude Code style: dot + label + IN/OUT) ────────────── */
 .tool-block {
-    margin: 6px 0;
+    margin: 0;
     font-size: 12px;
+    position: relative;
 }
 
 .tool-row {
     display: flex;
-    gap: 10px;
-    align-items: flex-start;
+    gap: 6px;
+    align-items: center;
+    padding: 4px 0;
 }
 
+/* Dot sits ON the agent-group vertical line, aligned with label row */
 .tool-dot {
     width: 8px;
     height: 8px;
     border-radius: 50%;
     background: var(--olive);
     flex-shrink: 0;
-    margin-top: 5px;
-    box-shadow: 0 0 4px var(--olive);
+    box-shadow: 0 0 5px var(--olive);
+    position: absolute;
+    left: -15px;
+    /* Align with the first row (label), not the middle of the whole block */
+    top: 8px;
+    transform: translateX(-50%);
+    z-index: 2;
 }
 
 .tool-content {
@@ -553,21 +561,20 @@ body {
 .tool-label-row {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     cursor: pointer;
     user-select: none;
-    padding: 2px 0;
+    line-height: 1.4;
 }
 
 .tool-label {
-    font-weight: 700;
-    font-size: 11px;
+    font-weight: 600;
+    font-size: 12px;
     color: var(--olive);
-    letter-spacing: 0.3px;
 }
 
 .tool-desc {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--muted);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -577,7 +584,7 @@ body {
 
 .tool-status {
     flex-shrink: 0;
-    font-size: 11px;
+    font-size: 12px;
     color: var(--muted);
 }
 
@@ -1020,6 +1027,13 @@ body {
     gap: 4px;
 }
 
+.input-left-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    position: relative;
+}
+
 .input-left-actions { display: flex; align-items: center; gap: 2px; }
 .input-right-actions { display: flex; align-items: center; gap: 4px; }
 
@@ -1331,7 +1345,112 @@ body {
     line-height: 1.5;
 }
 
+/* ── Slash Command Menu ─────────────────────────────────────────────────────── */
+#slash-menu {
+    position: absolute;
+    bottom: 100%;
+    left: 0;
+    margin-bottom: 4px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 4px;
+    min-width: 280px;
+    max-height: 300px;
+    overflow-y: auto;
+    box-shadow: 0 -4px 16px rgba(0,0,0,0.4);
+    z-index: 100;
+}
+
+.slash-item {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    padding: 6px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+
+.slash-item:hover, .slash-item.active {
+    background: var(--surface-2);
+}
+
+.slash-cmd {
+    font-weight: 600;
+    font-size: 12px;
+    color: var(--rose);
+    white-space: nowrap;
+}
+
+.slash-desc {
+    font-size: 11px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 /* Hide horizontal pipeline bar (replaced by vertical steps) */
 #pipeline-bar {
     display: none;
+}
+
+/* ── Welcome Screen ────────────────────────────────────────────────────────── */
+#welcome-screen {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 60px 20px 40px;
+    gap: 12px;
+    opacity: 0.85;
+    animation: welcomeFadeIn 0.6s ease-out;
+}
+
+@keyframes welcomeFadeIn {
+    from { opacity: 0; transform: translateY(12px); }
+    to   { opacity: 0.85; transform: translateY(0); }
+}
+
+.welcome-mascot {
+    margin-bottom: 8px;
+    animation: welcomeBob 3s ease-in-out infinite;
+}
+
+@keyframes welcomeBob {
+    0%, 100% { transform: translateY(0); }
+    50%      { transform: translateY(-6px); }
+}
+
+.welcome-title {
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--text);
+    letter-spacing: 0.5px;
+}
+
+.welcome-subtitle {
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 16px;
+}
+
+.welcome-hints {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    align-items: center;
+}
+
+.welcome-hint {
+    font-size: 12px;
+    color: var(--faint);
+    padding: 4px 12px;
+    border-radius: 4px;
+    background: var(--surface);
+}
+
+.welcome-hint b {
+    color: var(--muted);
 }
