@@ -38,9 +38,13 @@ class HypothesisAgent(ReACTAgent):
                 "Returns a 13-section structured review."
             ),
             parameters={
-                "text": {"type": "string", "description": "Paper content to analyze"},
-                "domain": {"type": "string", "description": "Research domain (auto, nlp, cv, rl)"},
-                "title": {"type": "string", "description": "Paper title for display"},
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "Paper content to analyze"},
+                    "domain": {"type": "string", "description": "Research domain (auto, nlp, cv, rl)"},
+                    "title": {"type": "string", "description": "Paper title for display"},
+                },
+                "required": ["text", "domain", "title"],
             },
             execute=self._run_e3_critic,
         ))
@@ -53,7 +57,11 @@ class HypothesisAgent(ReACTAgent):
                 "experimental plan generation. Takes the ResearchBrief and returns everything."
             ),
             parameters={
-                "brief_json": {"type": "string", "description": "ResearchBrief as JSON string"},
+                "type": "object",
+                "properties": {
+                    "brief_json": {"type": "string", "description": "ResearchBrief as JSON string"},
+                },
+                "required": ["brief_json"],
             },
             execute=self._run_full_pipeline,
         ))

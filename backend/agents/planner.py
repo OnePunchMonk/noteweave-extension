@@ -28,7 +28,13 @@ class PlannerAgent(ReACTAgent):
         self.register_tool(Tool(
             name="ask_user",
             description="Ask the user a question to gather info for the research brief.",
-            parameters={"question": {"type": "string"}},
+            parameters={
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string", "description": "Question to ask the user"},
+                },
+                "required": ["question"],
+            },
             execute=self._ask_user,
         ))
 
@@ -41,7 +47,11 @@ class PlannerAgent(ReACTAgent):
                 "Store the chosen dataset in the brief via finalize_brief."
             ),
             parameters={
-                "query": {"type": "string", "description": "Search query (e.g. 'crowd counting NWPU')"},
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Search query (e.g. 'crowd counting NWPU')"},
+                },
+                "required": ["query"],
             },
             execute=self._search_datasets,
         ))
@@ -50,21 +60,25 @@ class PlannerAgent(ReACTAgent):
             name="finalize_brief",
             description="Finalize the ResearchBrief when all info is gathered.",
             parameters={
-                "system_description": {"type": "string"},
-                "primary_metric": {"type": "string"},
-                "current_value": {"type": "number"},
-                "target_value": {"type": "number"},
-                "dataset": {"type": "string"},
-                "dataset_source": {"type": "string", "description": "huggingface or kaggle"},
-                "dataset_id": {"type": "string", "description": "e.g. owner/dataset-name"},
-                "tried_so_far": {"type": "string"},
-                "prior_results": {"type": "string"},
-                "hardware": {"type": "string"},
-                "timeline_days": {"type": "integer"},
-                "failure_condition": {"type": "string"},
-                "current_method": {"type": "string"},
-                "current_library": {"type": "string"},
-                "domain": {"type": "string"},
+                "type": "object",
+                "properties": {
+                    "system_description": {"type": "string", "description": "Description of the research system/task"},
+                    "primary_metric": {"type": "string", "description": "Primary evaluation metric"},
+                    "current_value": {"type": "number", "description": "Current metric value"},
+                    "target_value": {"type": "number", "description": "Target metric value"},
+                    "dataset": {"type": "string", "description": "Dataset name"},
+                    "dataset_source": {"type": "string", "description": "huggingface or kaggle"},
+                    "dataset_id": {"type": "string", "description": "e.g. owner/dataset-name"},
+                    "tried_so_far": {"type": "string", "description": "What has been tried so far"},
+                    "prior_results": {"type": "string", "description": "Prior experimental results"},
+                    "hardware": {"type": "string", "description": "Available hardware"},
+                    "timeline_days": {"type": "integer", "description": "Timeline in days"},
+                    "failure_condition": {"type": "string", "description": "Condition that defines failure"},
+                    "current_method": {"type": "string", "description": "Current method being used"},
+                    "current_library": {"type": "string", "description": "Current library/framework"},
+                    "domain": {"type": "string", "description": "Research domain"},
+                },
+                "required": ["system_description", "primary_metric", "current_value", "target_value", "dataset", "dataset_source", "dataset_id", "tried_so_far", "prior_results", "hardware", "timeline_days", "failure_condition", "current_method", "current_library", "domain"],
             },
             execute=self._finalize_brief,
         ))

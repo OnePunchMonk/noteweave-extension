@@ -129,7 +129,7 @@ export class BftsRunner {
         }
 
         const cwd = path.resolve(this.workspacePath, experimentDir);
-        const env = { ...process.env, NOTEWEAVE_BFTS_BACKEND: 'noteweave' };
+        const env = { ...process.env, NOTEWEAVE_BFTS_BACKEND: 'noteweave', NOTEWEAVE_SERVER_URL: this.serverUrl, NOTEWEAVE_AUTH_TOKEN: this.authToken };
 
         // Ensure cwd exists
         const fsSync = await import('fs');

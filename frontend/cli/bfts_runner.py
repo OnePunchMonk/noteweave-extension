@@ -135,6 +135,8 @@ class BftsRunner:
 
         env = os.environ.copy()
         env["NOTEWEAVE_BFTS_BACKEND"] = "noteweave"
+        env["NOTEWEAVE_SERVER_URL"] = self.server_url
+        env["NOTEWEAVE_AUTH_TOKEN"] = self.auth_token
 
         console.print(f"[bold yellow]▶ Starting BFTS: {' '.join(cmd)}[/bold yellow]")
         console.print(f"[dim]  cwd: {cwd}[/dim]")
@@ -175,7 +177,7 @@ class BftsRunner:
             try:
                 line = await asyncio.wait_for(
                     loop.run_in_executor(None, self._proc.stdout.readline),
-                    timeout=660,  # 11 min (BFTS LLM timeout is 10 min)
+                    timeout=None,  # No timeout — wait indefinitely
                 )
             except asyncio.TimeoutError:
                 continue

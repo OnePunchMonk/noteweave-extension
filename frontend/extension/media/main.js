@@ -327,7 +327,8 @@
     // ── Agent selector ────────────────────────────────────────────────────────
     const agentSelectBtn  = document.getElementById('btn-agent-select');
     const agentDropdown   = document.getElementById('agent-dropdown');
-    let currentTargetAgent = 'auto';
+    const _savedState = vscode.getState() || {};
+    let currentTargetAgent = _savedState.targetAgent || 'auto';
 
     agentSelectBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -339,6 +340,16 @@
         }
     });
 
+    // Restore agent selector UI from persisted state
+    if (currentTargetAgent !== 'auto') {
+        agentDropdown.querySelectorAll('.agent-opt').forEach(o => o.classList.remove('selected'));
+        const saved = agentDropdown.querySelector(`.agent-opt[data-agent="${currentTargetAgent}"]`);
+        if (saved) { saved.classList.add('selected'); }
+        const labelEl = agentSelectBtn.querySelector('.agent-label');
+        if (labelEl) { labelEl.textContent = currentTargetAgent; }
+        agentSelectBtn.classList.toggle('targeted', true);
+    }
+
     agentDropdown.querySelectorAll('.agent-opt').forEach(opt => {
         opt.addEventListener('click', () => {
             currentTargetAgent = opt.dataset.agent;
@@ -348,6 +359,8 @@
             if (labelEl) { labelEl.textContent = currentTargetAgent; }
             agentSelectBtn.classList.toggle('targeted', currentTargetAgent !== 'auto');
             agentDropdown.classList.add('hidden');
+            // Persist selection
+            vscode.setState({ ...(vscode.getState() || {}), targetAgent: currentTargetAgent });
         });
     });
 

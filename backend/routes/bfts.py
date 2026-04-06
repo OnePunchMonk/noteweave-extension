@@ -111,10 +111,14 @@ async def _call_anthropic(req: BftsLlmRequest) -> str:
         "messages": [],
     }
 
-    if req.system:
+    if req.system and req.user:
         kwargs["system"] = req.system
     if req.user:
         kwargs["messages"].append({"role": "user", "content": req.user})
+    elif req.system:
+        # No user message — put system content as user message instead
+        # (Anthropic requires at least one message in the messages array)
+        kwargs["messages"].append({"role": "user", "content": req.system if isinstance(req.system, str) else str(req.system)})
 
     last_err = None
     for attempt in range(5):

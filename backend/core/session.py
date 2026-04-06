@@ -63,14 +63,20 @@ class Session:
 
     # ── Receive from client ───────────────────────────────────────────────────
 
-    async def wait_observation(self, tool: str, timeout: float = 300.0) -> str:
-        """Wait for the client to send back a tool observation."""
-        result = await asyncio.wait_for(self._observation_queue.get(), timeout=timeout)
+    async def wait_observation(self, tool: str, timeout: float = 0) -> str:
+        """Wait for the client to send back a tool observation. No timeout by default."""
+        if timeout > 0:
+            result = await asyncio.wait_for(self._observation_queue.get(), timeout=timeout)
+        else:
+            result = await self._observation_queue.get()
         return result
 
-    async def wait_user_answer(self, timeout: float = 300.0) -> str:
-        """Wait for the user to answer a question (ask_user tool)."""
-        result = await asyncio.wait_for(self._user_answer_queue.get(), timeout=timeout)
+    async def wait_user_answer(self, timeout: float = 0) -> str:
+        """Wait for the user to answer a question. No timeout by default."""
+        if timeout > 0:
+            result = await asyncio.wait_for(self._user_answer_queue.get(), timeout=timeout)
+        else:
+            result = await self._user_answer_queue.get()
         return result
 
     # ── Route incoming client messages ────────────────────────────────────────

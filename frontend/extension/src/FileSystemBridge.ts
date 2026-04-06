@@ -7,16 +7,21 @@ import * as vscode from 'vscode';
 export class FileSystemBridge {
     constructor(private readonly workspacePath: string) {}
 
+    /** Resolve a path — use as-is if absolute, otherwise join with workspace. */
+    private resolve(relativePath: string): string {
+        return path.isAbsolute(relativePath) ? relativePath : path.join(this.workspacePath, relativePath);
+    }
+
     /** Write a file relative to workspace root. Creates parent dirs as needed. */
     async writeFile(relativePath: string, content: string): Promise<void> {
-        const fullPath = path.join(this.workspacePath, relativePath);
+        const fullPath = this.resolve(relativePath);
         await fs.promises.mkdir(path.dirname(fullPath), { recursive: true });
         await fs.promises.writeFile(fullPath, content, 'utf-8');
     }
 
     /** Read a file (or chunk) relative to workspace root. Returns empty string if missing. */
     async readFile(relativePath: string, offset?: number, limit?: number): Promise<string> {
-        const fullPath = path.join(this.workspacePath, relativePath);
+        const fullPath = this.resolve(relativePath);
         try {
             const content = await fs.promises.readFile(fullPath, 'utf-8');
             const start = offset || 0;
@@ -29,7 +34,7 @@ export class FileSystemBridge {
 
     /** Search for a pattern in a file. Returns matching lines with line numbers. */
     async grepFile(relativePath: string, pattern: string): Promise<string> {
-        const fullPath = path.join(this.workspacePath, relativePath);
+        const fullPath = this.resolve(relativePath);
         try {
             const content = await fs.promises.readFile(fullPath, 'utf-8');
             const lowerPattern = (pattern || '').toLowerCase();
@@ -69,7 +74,7 @@ export class FileSystemBridge {
 
     /** List files in a directory. Returns one entry per line, dirs end with /. */
     async listFiles(relativePath: string): Promise<string> {
-        const fullPath = path.join(this.workspacePath, relativePath);
+        const fullPath = this.resolve(relativePath);
         try {
             const entries = await fs.promises.readdir(fullPath, { withFileTypes: true });
             const lines: string[] = [];
@@ -80,7 +85,7 @@ export class FileSystemBridge {
             }
             return lines.sort().join('\n') || '(empty directory)';
         } catch {
-            return `Error: directory not found: ${relativePath}`;
+            return `Error: directory not found: ${fullPath}`;
         }
     }
 

@@ -38,6 +38,7 @@ async def run_pipeline(session: Session, first_message: str) -> None:
         if direct_match:
             agent_name = direct_match.group(1)
             task = direct_match.group(2).strip()
+            print(f"[Pipeline] DIRECT route to: {agent_name}", flush=True)
 
             if agent_name not in AGENTS:
                 await session.send_error(f"Unknown agent: {agent_name}")
@@ -63,6 +64,7 @@ async def run_pipeline(session: Session, first_message: str) -> None:
                 "reviewer": reviewer,
             })
 
+            print(f"[Pipeline] Orchestrator mode. Message: {first_message[:100]}", flush=True)
             result = await orchestrator.run(first_message)
 
         if result.error:

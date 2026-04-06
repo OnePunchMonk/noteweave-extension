@@ -35,8 +35,12 @@ class ReviewerAgent(ReACTAgent):
                 "Returns a structured 13-section review with scores and recommendations."
             ),
             parameters={
-                "draft": {"type": "string", "description": "The paper draft to review (LaTeX or plain text)"},
-                "domain": {"type": "string", "description": "Research domain (auto, nlp, cv, rl, etc.)"},
+                "type": "object",
+                "properties": {
+                    "draft": {"type": "string", "description": "The paper draft to review (LaTeX or plain text)"},
+                    "domain": {"type": "string", "description": "Research domain (auto, nlp, cv, rl, etc.)"},
+                },
+                "required": ["draft", "domain"],
             },
             execute=self._review_with_e3,
         ))
@@ -44,7 +48,13 @@ class ReviewerAgent(ReACTAgent):
         self.register_tool(Tool(
             name="ask_user",
             description="Ask the user whether to approve the paper or cycle for revision.",
-            parameters={"question": {"type": "string"}},
+            parameters={
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string", "description": "Question to ask the user"},
+                },
+                "required": ["question"],
+            },
             execute=self._ask_user,
         ))
 

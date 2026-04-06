@@ -28,8 +28,12 @@ class OrchestratorAgent(ReACTAgent):
             name="route_to_agent",
             description="Route to a specialist agent for the next pipeline phase.",
             parameters={
-                "agent": {"type": "string", "enum": ["planner", "hypothesis", "coding", "draft", "reviewer"]},
-                "task": {"type": "string", "description": "What this agent should accomplish"},
+                "type": "object",
+                "properties": {
+                    "agent": {"type": "string", "enum": ["planner", "hypothesis", "coding", "draft", "reviewer"]},
+                    "task": {"type": "string", "description": "What this agent should accomplish"},
+                },
+                "required": ["agent", "task"],
             },
             execute=self._route_to_agent,
         ))
@@ -41,7 +45,11 @@ class OrchestratorAgent(ReACTAgent):
                 "Analyzes current progress and decides: advance, retry, tune, pivot, or re-search."
             ),
             parameters={
-                "feedback": {"type": "string", "description": "Reviewer feedback to incorporate"},
+                "type": "object",
+                "properties": {
+                    "feedback": {"type": "string", "description": "Reviewer feedback to incorporate"},
+                },
+                "required": ["feedback"],
             },
             execute=self._run_continuation,
         ))
@@ -49,14 +57,26 @@ class OrchestratorAgent(ReACTAgent):
         self.register_tool(Tool(
             name="ask_user",
             description="Ask the user a question directly.",
-            parameters={"question": {"type": "string"}},
+            parameters={
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string", "description": "Question to ask the user"},
+                },
+                "required": ["question"],
+            },
             execute=self._ask_user,
         ))
 
         self.register_tool(Tool(
             name="chat",
             description="Send a message to the user.",
-            parameters={"message": {"type": "string"}},
+            parameters={
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string", "description": "Message to send to the user"},
+                },
+                "required": ["message"],
+            },
             execute=self._chat,
         ))
 
