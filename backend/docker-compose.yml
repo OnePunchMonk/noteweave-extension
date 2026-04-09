@@ -13,7 +13,7 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "7432:7432"
+      - "${PORT:-7432}:${PORT:-7432}"
     env_file: .env
     environment:
       REDIS_URL: redis://redis:6379/0

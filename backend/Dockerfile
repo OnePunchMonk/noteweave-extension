@@ -17,6 +17,7 @@ RUN uv pip install --system --no-cache -r requirements.lock
 # Copy app code
 COPY . .
 
-EXPOSE 7432
+ENV PORT=7432
+EXPOSE ${PORT}
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "7432"]
+CMD uvicorn main:app --host 0.0.0.0 --port ${PORT}
