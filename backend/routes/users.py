@@ -1,0 +1,167 @@
+"""
+routes/users.py — User profile, usage stats, plan management, extension tokens.
+"""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from routes._deps import require_auth
+from core.database import (
+    get_user_by_id,
+    get_user_usage,
+    get_usage_breakdown,
+    update_user_plan,
+    create_ext_token,
+    list_ext_tokens,
+    revoke_ext_token,
+    check_quota,
+    PLAN_LIMITS,
+)
+
+router = APIRouter(prefix="/users", tags=["users"])
+
+
+# ── Profile ───────────────────────────────────────────────────────────────────
+
+@router.get("/me")
+async def get_my_profile(user: dict = Depends(require_auth)):
+    """Get current user profile."""
+    full_user = await get_user_by_id(user["user_id"])
+    if not full_user:
+        raise HTTPException(status_code=404, detail="User not found")
+    # Don't expose internal fields
+    return {
+        "user_id": full_user["id"],
+        "email": full_user["email"],
+        "name": full_user.get("name", ""),
+        "avatar_url": full_user.get("avatar_url", ""),
+        "organization": full_user.get("organization", ""),
+        "plan": full_user["plan"],
+        "email_verified": full_user.get("email_verified", False),
+        "tokens_used": full_user.get("tokens_used", 0),
+        "tokens_limit": full_user.get("tokens_limit", 0),
+        "created_at": full_user.get("created_at", ""),
+    }
+
+
+# ── Usage ─────────────────────────────────────────────────────────────────────
+
+@router.get("/me/usage")
+async def get_my_usage(user: dict = Depends(require_auth)):
+    """Get token usage stats."""
+    usage = await get_user_usage(user["user_id"])
+    breakdown = await get_usage_breakdown(user["user_id"])
+    return {
+        **usage,
+        "breakdown": breakdown,
+    }
+
+
+# ── Plan ──────────────────────────────────────────────────────────────────────
+
+class PlanRequest(BaseModel):
+    plan: str  # "free", "pro", "team"
+
+
+@router.post("/me/plan")
+async def change_plan(req: PlanRequest, user: dict = Depends(require_auth)):
+    """Change user plan. Updates token limit."""
+    if req.plan not in PLAN_LIMITS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid plan: {req.plan}. Options: {list(PLAN_LIMITS.keys())}",
+        )
+    updated = await update_user_plan(user["user_id"], req.plan)
+    if not updated:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {
+        "plan": req.plan,
+        "tokens_limit": PLAN_LIMITS[req.plan],
+        "message": f"Plan changed to {req.plan}.",
+    }
+
+
+@router.get("/me/plan/options")
+async def get_plan_options():
+    """List available plans."""
+    return {
+        "plans": [
+            {"name": "free", "tokens_limit": 100_000, "price": "$0"},
+            {"name": "pro", "tokens_limit": 1_000_000, "price": "TBD"},
+            {"name": "team", "tokens_limit": 5_000_000, "price": "TBD"},
+        ]
+    }
+
+
+# ── Extension Tokens ──────────────────────────────────────────────────────────
+
+class TokenRequest(BaseModel):
+    name: str = "default"
+
+
+@router.post("/me/tokens")
+async def generate_ext_token(req: TokenRequest, user: dict = Depends(require_auth)):
+    """Generate a new extension token. The plaintext token is returned ONCE."""
+    token = await create_ext_token(user["user_id"], req.name)
+    return {
+        "token": token,
+        "name": req.name,
+        "message": "Save this token — it won't be shown again.",
+    }
+
+
+@router.get("/me/tokens")
+async def list_my_tokens(user: dict = Depends(require_auth)):
+    """List active extension tokens (hashed — plaintext not stored)."""
+    tokens = await list_ext_tokens(user["user_id"])
+    return {"tokens": tokens}
+
+
+@router.delete("/me/tokens/{token_id}")
+async def revoke_my_token(token_id: str, user: dict = Depends(require_auth)):
+    """Revoke an extension token."""
+    success = await revoke_ext_token(token_id, user["user_id"])
+    if not success:
+        raise HTTPException(status_code=404, detail="Token not found")
+    return {"message": "Token revoked."}
+
+
+# ── Delete Account ────────────────────────────────────────────────────────────
+
+@router.delete("/me")
+async def delete_my_account(user: dict = Depends(require_auth)):
+    """Permanently delete user account, all tokens, and usage data.
+    Also deletes the user from Clerk."""
+    from core.database import delete_user
+    from core.auth import _get_clerk
+
+    user_full = await get_user_by_id(user["user_id"])
+    if not user_full:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    # Delete from Clerk
+    clerk_id = user_full.get("clerk_id")
+    if clerk_id:
+        try:
+            clerk = _get_clerk()
+            clerk.users.delete(user_id=clerk_id)
+        except Exception:
+            pass  # Clerk deletion is best-effort
+
+    # Delete from Supabase (CASCADE deletes ext_tokens + token_usage via FK)
+    await delete_user(user["user_id"])
+    return {"message": "Account deleted."}
+
+
+# ── Quota Check (for extension/CLI to verify before pipeline) ─────────────────
+
+@router.get("/me/quota")
+async def check_my_quota(user: dict = Depends(require_auth)):
+    """Check if user has remaining quota."""
+    has_quota = await check_quota(user["user_id"])
+    usage = await get_user_usage(user["user_id"])
+    return {
+        "has_quota": has_quota,
+        **usage,
+    }

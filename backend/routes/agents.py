@@ -7,32 +7,11 @@ The full pipeline still uses the WebSocket endpoint.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
 
 from routes._deps import require_auth
+from schemas.agents import HypothesisRequest, CodingRequest, DraftRequest, ReviewRequest
 
 router = APIRouter(prefix="/agents", tags=["agents"])
-
-
-class HypothesisRequest(BaseModel):
-    topic: str
-    use_extractor: bool = False
-
-
-class CodingRequest(BaseModel):
-    instructions_md: str
-    context_files: list[dict] = []  # [{path, content}]
-
-
-class DraftRequest(BaseModel):
-    idea: dict
-    experiment_results: dict = {}
-    plots: list[str] = []
-
-
-class ReviewRequest(BaseModel):
-    draft: str
-    idea: dict = {}
 
 
 @router.post("/hypothesis")
@@ -42,13 +21,13 @@ async def hypothesis_endpoint(req: HypothesisRequest, user: dict = Depends(requi
     import functools
     import os
 
-    from resxiv.search.models import ResearchBrief
-    from resxiv.search.config import (
+    from services.search.models import ResearchBrief
+    from services.search.config import (
         SearchConfig, QueryGeneratorConfig, RerankerConfig,
         FilterConfig, RetrievalConfig, SourcesConfig,
     )
-    import resxiv.search.pipeline as _pipeline
-    from research.perform_ideation_temp_free import generate_temp_free_idea
+    import services.search.pipeline as _pipeline
+    from services.ideation.temp_free import generate_temp_free_idea
     from utils.llm_utils import _resolve_key
 
     # Run resxiv search
@@ -105,7 +84,7 @@ async def hypothesis_endpoint(req: HypothesisRequest, user: dict = Depends(requi
 async def coding_endpoint(req: CodingRequest, user: dict = Depends(require_auth)):
     """Generate experiment code from instructions."""
     from utils.llm_utils import llm_response
-    from prompts.coding import CODING_SYSTEM
+    from services.agents.prompts.coding import CODING_SYSTEM
 
     prompt = f"## Instructions\n{req.instructions_md}"
     if req.context_files:
@@ -120,7 +99,7 @@ async def coding_endpoint(req: CodingRequest, user: dict = Depends(require_auth)
 async def draft_endpoint(req: DraftRequest, user: dict = Depends(require_auth)):
     """Generate paper draft from idea + results."""
     from utils.llm_utils import llm_response
-    from prompts.draft import DRAFT_SYSTEM
+    from services.agents.prompts.draft import DRAFT_SYSTEM
 
     import json
     prompt = f"## Research Idea\n```json\n{json.dumps(req.idea, indent=2)}\n```"
@@ -135,7 +114,7 @@ async def draft_endpoint(req: DraftRequest, user: dict = Depends(require_auth)):
 async def review_endpoint(req: ReviewRequest, user: dict = Depends(require_auth)):
     """Review a draft paper."""
     from utils.llm_utils import llm_response
-    from prompts.reviewer import REVIEWER_SYSTEM
+    from services.agents.prompts.reviewer import REVIEWER_SYSTEM
 
     prompt = f"## Draft\n{req.draft}"
     text, _ = await llm_response(prompt, REVIEWER_SYSTEM)

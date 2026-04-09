@@ -7,18 +7,12 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
 
 from routes._deps import require_auth
+from schemas.chat import ChatRequest
 from utils.llm_utils import _resolve_key, _async_openai_client, GENERAL_MODEL
 
 router = APIRouter(tags=["chat"])
-
-
-class ChatRequest(BaseModel):
-    message: str
-    history: list[dict] = []
-    system: str = ""
 
 
 @router.post("/chat")

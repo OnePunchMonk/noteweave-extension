@@ -23,6 +23,7 @@ from routes.chat import router as chat_router
 from routes.agents import router as agents_router
 from routes.websocket import router as ws_router
 from routes.bfts import router as bfts_router
+from routes.users import router as users_router
 
 
 @asynccontextmanager
@@ -51,12 +52,14 @@ app.include_router(chat_router)
 app.include_router(agents_router)
 app.include_router(ws_router)
 app.include_router(bfts_router)
+app.include_router(users_router)
 
 
 if __name__ == "__main__":
     s = get_settings()
     print(f"\n  NoteWeave Backend — http://{s.host}:{s.port}")
-    print(f"  HTTP:  POST /auth/signup, /auth/login, /chat")
-    print(f"  HTTP:  POST /agents/hypothesis, /agents/coding, /agents/draft, /agents/review")
-    print(f"  WS:    ws://...:{s.port}/ws/{{session_id}}?token=... (full ReACT pipeline)\n")
+    print(f"  Auth:  POST /auth/signup, /auth/login, /auth/google, /auth/logout")
+    print(f"  Users: GET  /users/me, /users/me/usage, /users/me/tokens")
+    print(f"  Agents: POST /agents/hypothesis, /agents/coding, /agents/draft, /agents/review")
+    print(f"  WS:    ws://...:{s.port}/ws/{{session_id}}?token=nw_ext_... (pipeline)\n")
     uvicorn.run("main:app", host=s.host, port=s.port, reload=True)

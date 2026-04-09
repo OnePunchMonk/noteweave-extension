@@ -1,0 +1,119 @@
+"""
+services/tools/filesystem.py — File system tools: list, read, grep, write, bash.
+
+Client-side tools (runs_on_client=True) are dispatched to the extension/CLI
+via WebSocket. The execute function is a no-op — the agent base class handles
+the WebSocket round-trip in _client_tool_call().
+"""
+from __future__ import annotations
+
+from services.agents.types import Tool
+
+
+async def _noop(session, **kw):
+    return ""
+
+
+def list_files_tool() -> Tool:
+    return Tool(
+        name="list_files",
+        description="List files in a directory on the user's machine.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Directory path"},
+            },
+            "required": ["path"],
+        },
+        execute=_noop,
+        runs_on_client=True,
+    )
+
+
+def read_file_tool() -> Tool:
+    return Tool(
+        name="read_file",
+        description="Read a file (or a chunk of it) from the user's machine.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "File path"},
+                "offset": {"type": "integer", "description": "Byte offset (default 0)"},
+                "limit": {"type": "integer", "description": "Max bytes (default 4000)"},
+            },
+            "required": ["path"],
+        },
+        execute=_noop,
+        runs_on_client=True,
+    )
+
+
+def grep_file_tool() -> Tool:
+    return Tool(
+        name="grep_file",
+        description="Search for a pattern in a file. Returns matching lines with line numbers.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "File path"},
+                "pattern": {"type": "string", "description": "Search pattern"},
+            },
+            "required": ["path", "pattern"],
+        },
+        execute=_noop,
+        runs_on_client=True,
+    )
+
+
+def write_file_tool() -> Tool:
+    return Tool(
+        name="write_file",
+        description="Write content to a file on the user's machine. Creates parent dirs automatically.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "File path"},
+                "content": {"type": "string", "description": "File content"},
+            },
+            "required": ["path", "content"],
+        },
+        execute=_noop,
+        runs_on_client=True,
+    )
+
+
+def bash_tool() -> Tool:
+    return Tool(
+        name="bash",
+        description="Run a shell command on the user's machine.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "command": {"type": "string", "description": "Shell command"},
+            },
+            "required": ["command"],
+        },
+        execute=_noop,
+        runs_on_client=True,
+    )
+
+
+def finish_tool() -> Tool:
+    return Tool(
+        name="finish",
+        description="Call this when you are done with the task. Provide a JSON summary of results.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "result": {"type": "object", "description": "Summary of what was accomplished"},
+            },
+            "required": ["result"],
+        },
+        execute=_noop,
+        runs_on_client=False,
+    )
+
+
+def file_tools() -> list[Tool]:
+    """Read-only file tools (list, read, grep)."""
+    return [list_files_tool(), read_file_tool(), grep_file_tool()]

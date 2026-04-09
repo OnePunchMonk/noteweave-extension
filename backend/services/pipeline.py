@@ -11,13 +11,13 @@ import asyncio
 import re
 import traceback
 
-from core.session import Session
-from agents.orchestrator import OrchestratorAgent
-from agents.planner import PlannerAgent
-from agents.hypothesis import HypothesisAgent
-from agents.coding import CodingAgent
-from agents.draft import DraftAgent
-from agents.reviewer import ReviewerAgent
+from core.session import BaseSession as Session
+from services.agents.orchestrator import OrchestratorAgent
+from services.agents.planner import PlannerAgent
+from services.agents.hypothesis import HypothesisAgent
+from services.agents.coding import CodingAgent
+from services.agents.draft import DraftAgent
+from services.agents.reviewer import ReviewerAgent
 
 AGENTS = {
     "planner": PlannerAgent,

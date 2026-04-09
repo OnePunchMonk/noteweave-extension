@@ -18,9 +18,12 @@ export type BackendMessage =
     | { type: 'tool_result';   tool: string; result: string }
     | { type: 'draft_section'; section_key: string; section_title: string; content: string }
     | { type: 'done';          message: string }
-    | { type: 'error';         message: string };
+    | { type: 'error';         message: string }
+    | { type: 'ping' }
+    | { type: 'reconnected';  replayed: number };
 
-const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
+// Reconnect aggressively — pipelines can run 10-20h, WS may drop every ~15min
+const RECONNECT_DELAYS_MS = [500, 1000, 2000, 4000, 8000, 8000, 8000, 8000, 8000];
 
 export class AgentClient {
     private ws: WebSocket | null = null;
@@ -31,6 +34,7 @@ export class AgentClient {
     private _reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     private _pipelineActive = false;
     private _bftsRunner: BftsRunner | null = null;
+    private _lastMsgIndex = 0;  // tracks messages received for reconnect replay
 
     constructor(
         private readonly onMessage: (msg: BackendMessage) => void,
@@ -101,7 +105,7 @@ export class AgentClient {
 
     async connectWs(): Promise<boolean> {
         const wsUrl = this.serverUrl.replace('http://', 'ws://').replace('https://', 'wss://');
-        const url = `${wsUrl}/ws/${this.sessionId}?token=${this.authToken}`;
+        const url = `${wsUrl}/ws/${this.sessionId}?token=${this.authToken}&last_index=${this._lastMsgIndex}`;
 
         return new Promise((resolve) => {
             this.ws = new WebSocket(url);
@@ -123,13 +127,13 @@ export class AgentClient {
 
             this.ws.onclose = () => {
                 if (this._destroyed) { return; }
-                this._pipelineActive = false;
                 this.onMessage({ type: 'ws_status', state: 'disconnected' } as any);
 
-                if (this._reconnectAttempt < RECONNECT_DELAYS_MS.length) {
-                    const delay = RECONNECT_DELAYS_MS[this._reconnectAttempt++];
-                    this._reconnectTimer = setTimeout(() => this.connectWs(), delay);
-                }
+                // Keep reconnecting — pipeline runs in worker regardless of WS state
+                const idx = Math.min(this._reconnectAttempt, RECONNECT_DELAYS_MS.length - 1);
+                const delay = RECONNECT_DELAYS_MS[idx];
+                this._reconnectAttempt++;
+                this._reconnectTimer = setTimeout(() => this.connectWs(), delay);
             };
 
             setTimeout(() => {
@@ -214,6 +218,20 @@ export class AgentClient {
 
     private async _handleWsMessage(msg: any): Promise<void> {
         const t = msg.type;
+
+        // Heartbeat — respond to server pings
+        if (t === 'ping') {
+            this.sendWs({ type: 'pong' });
+            return;
+        }
+
+        // Reconnect confirmation — server replayed missed messages
+        if (t === 'reconnected') {
+            return;
+        }
+
+        // Track message index for reconnect replay
+        this._lastMsgIndex++;
 
         if (t === 'action') {
             const tool: string = msg.tool;

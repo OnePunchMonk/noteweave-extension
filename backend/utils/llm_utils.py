@@ -18,6 +18,26 @@ GENERAL_MODEL = "gpt-5.4-nano"
 CODING_MODEL  = "claude-sonnet-4-6"
 
 
+# ── Token usage logging ───────────────────────────────────────────────────────
+
+async def log_token_usage(
+    user_id: str,
+    session_id: str,
+    agent: str,
+    model: str,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+) -> None:
+    """Log LLM token consumption to Supabase. Fire-and-forget — never raises."""
+    if not user_id or (input_tokens == 0 and output_tokens == 0):
+        return
+    try:
+        from core.database import log_token_usage as _db_log
+        await _db_log(user_id, session_id, agent, model, input_tokens, output_tokens)
+    except Exception:
+        pass  # non-critical
+
+
 def _resolve_key(session_key_name: str, env_var: str = "") -> str:
     """Resolve an API key from environment.
 
@@ -163,124 +183,6 @@ async def llm_structured(
         {"role": "assistant", "content": content},
     ]
     return instance, new_history
-
-
-# ── Tool-calling streaming helper ─────────────────────────────────────────────
-
-async def llm_with_tools(
-    prompt: str,
-    system: str,
-    agent: str,
-    conn,
-    history: list[dict] | None = None,
-    temperature: float = 0.7,
-    tools: list[dict] | None = None,
-) -> tuple[str, list[dict]]:
-    from utils.tools import ToolExecutor
-
-    if tools is None:
-        from utils.tools import tools_for
-        tools = tools_for(agent)
-
-    executor = ToolExecutor(conn, agent)
-    api_key = _resolve_key("OPENAI_API_KEY")
-    client = _async_openai_client(api_key)
-
-    messages: list[dict] = []
-    if system:
-        messages.append({"role": "system", "content": system})
-    messages.extend(history or [])
-    messages.append({"role": "user", "content": prompt})
-
-    full_text = ""
-
-    while True:
-        stream = await client.chat.completions.create(
-            model=GENERAL_MODEL,
-            messages=messages,
-            temperature=temperature,
-            tools=tools,
-            tool_choice="auto",
-            stream=True,
-        )
-
-        text_buf = ""
-        tool_calls_buf: dict[int, dict] = {}
-        finish_reason: str | None = None
-
-        async for chunk in stream:
-            choice = chunk.choices[0] if chunk.choices else None
-            if not choice:
-                continue
-            if choice.finish_reason:
-                finish_reason = choice.finish_reason
-            delta = choice.delta
-
-            if delta.content:
-                text_buf += delta.content
-                await conn.send({"type": "stream", "agent": agent, "text": delta.content})
-
-            if delta.tool_calls:
-                for tc in delta.tool_calls:
-                    idx = tc.index
-                    if idx not in tool_calls_buf:
-                        tool_calls_buf[idx] = {"id": "", "name": "", "arguments": ""}
-                    if tc.id:
-                        tool_calls_buf[idx]["id"] = tc.id
-                    if tc.function:
-                        if tc.function.name:
-                            tool_calls_buf[idx]["name"] += tc.function.name
-                        if tc.function.arguments:
-                            tool_calls_buf[idx]["arguments"] += tc.function.arguments
-
-        full_text += text_buf
-
-        if not tool_calls_buf or finish_reason == "stop":
-            messages.append({"role": "assistant", "content": text_buf})
-            break
-
-        oai_tool_calls = [
-            {
-                "id": tc["id"],
-                "type": "function",
-                "function": {"name": tc["name"], "arguments": tc["arguments"]},
-            }
-            for tc in sorted(tool_calls_buf.values(), key=lambda x: list(tool_calls_buf.values()).index(x))
-        ]
-        messages.append({
-            "role": "assistant",
-            "content": text_buf or None,
-            "tool_calls": oai_tool_calls,
-        })
-
-        for tc in tool_calls_buf.values():
-            await conn.send({
-                "type": "tool_call",
-                "agent": agent,
-                "tool": tc["name"],
-                "args": tc["arguments"],
-            })
-
-            result = await executor.execute(tc["name"], tc["arguments"])
-
-            await conn.send({
-                "type": "tool_result",
-                "agent": agent,
-                "tool": tc["name"],
-                "result": result[:2000],
-            })
-
-            messages.append({
-                "role": "tool",
-                "tool_call_id": tc["id"],
-                "content": result,
-            })
-
-    new_history = list(history or []) + [
-        {"role": "user", "content": prompt},
-        {"role": "assistant", "content": full_text},
-    ]
-    return full_text, new_history
 
 
 # ── Anthropic helper ───────────────────────────────────────────────────────────

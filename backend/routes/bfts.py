@@ -8,26 +8,12 @@ This way BFTS doesn't need its own API keys — it uses the server's.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
 
 from routes._deps import require_auth
+from schemas.bfts import BftsLlmRequest, BftsLlmResponse
 from utils.llm_utils import _resolve_key, _async_openai_client, GENERAL_MODEL, CODING_MODEL
 
 router = APIRouter(prefix="/bfts", tags=["bfts"])
-
-
-class BftsLlmRequest(BaseModel):
-    system: str | None = None
-    user: str | None = None
-    model: str = ""
-    temperature: float = 0.7
-    func_spec: dict | None = None
-    max_tokens: int | None = None
-
-
-class BftsLlmResponse(BaseModel):
-    content: str
-    model_used: str
 
 
 @router.post("/llm")

@@ -19,6 +19,18 @@ class Settings(BaseSettings):
     # JWT
     jwt_secret: str = "noteweave-dev-secret-change-in-prod"
 
+    # Supabase
+    supabase_url: str = ""
+    supabase_key: str = ""
+
+    # Redis
+    redis_url: str = "redis://localhost:6379/0"
+
+    # Clerk
+    clerk_secret_key: str = ""
+    clerk_publishable_key: str = ""
+    clerk_webhook_secret: str = ""
+
     # Backend mode
     noteweave_backend: str = "closesource"
 
