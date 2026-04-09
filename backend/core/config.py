@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     clerk_publishable_key: str = ""
     clerk_webhook_secret: str = ""
 
+    # Frontend URL (for OAuth callback redirects)
+    frontend_url: str = "http://localhost:3000"
+
     # Backend mode
     noteweave_backend: str = "closesource"
 

@@ -44,6 +44,11 @@
           "type": "string",
           "default": "ws://localhost:7432",
           "description": "NoteWeave backend server URL (ws:// for WebSocket)"
+        },
+        "noteweave.dashboardUrl": {
+          "type": "string",
+          "default": "http://localhost:3000",
+          "description": "NoteWeave dashboard URL (for sign in / sign up)"
         }
       }
     }

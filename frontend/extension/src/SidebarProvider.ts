@@ -155,47 +155,71 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         return (await this.context.secrets.get(SECRET_TOKEN)) ?? '';
     }
 
+    private async _verifyToken(serverUrl: string, token: string): Promise<any | null> {
+        try {
+            const resp = await fetch(`${serverUrl}/auth/verify-token`, {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` },
+            });
+            if (resp.ok) {
+                return await resp.json();
+            }
+            return null;
+        } catch {
+            return null;
+        }
+    }
+
     private async _loginFlow(): Promise<string | null> {
         const config = vscode.workspace.getConfiguration('noteweave');
         const serverUrl: string = config.get('serverUrl', 'http://localhost:7432')
             .replace('ws://', 'http://').replace('wss://', 'https://');
+        const dashboardUrl: string = config.get('dashboardUrl', 'http://localhost:3000');
 
-        const email = await vscode.window.showInputBox({ prompt: 'NoteWeave email', placeHolder: 'you@example.com' });
-        if (!email) { return null; }
+        // Show options: open dashboard or paste token
+        const choice = await vscode.window.showQuickPick(
+            [
+                { label: '$(globe) Sign in on NoteWeave', description: 'Opens dashboard in browser to sign in / sign up' },
+                { label: '$(key) Paste Extension Token', description: 'Already have a token? Paste it here' },
+            ],
+            { placeHolder: 'Connect to NoteWeave' },
+        );
+        if (!choice) { return null; }
 
-        const password = await vscode.window.showInputBox({ prompt: 'Password', password: true });
-        if (!password) { return null; }
+        if (choice.label.includes('Sign in on NoteWeave')) {
+            // Open dashboard in browser, then prompt for token
+            vscode.env.openExternal(vscode.Uri.parse(`${dashboardUrl}/login`));
+            vscode.window.showInformationMessage(
+                'Sign in on the NoteWeave dashboard, then generate an extension token and paste it here.',
+            );
+            // Wait a moment then prompt for the token
+            return this._promptForToken(serverUrl);
+        }
 
-        try {
-            // Try login first, then signup
-            let resp = await fetch(`${serverUrl}/auth/login`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email, password }),
-            });
+        return this._promptForToken(serverUrl);
+    }
 
-            if (resp.status === 404) {
-                // User doesn't exist — signup
-                resp = await fetch(`${serverUrl}/auth/signup`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ email, password }),
-                });
-            }
+    private async _promptForToken(serverUrl: string): Promise<string | null> {
+        const token = await vscode.window.showInputBox({
+            prompt: 'Paste your extension token from the NoteWeave dashboard',
+            placeHolder: 'nw_ext_...',
+            password: true,
+            ignoreFocusOut: true,
+        });
+        if (!token) { return null; }
 
-            if (resp.ok) {
-                const data = await resp.json() as { token: string; plan: string };
-                const token = data.token;
-                await this.context.secrets.store(SECRET_TOKEN, token);
-                vscode.window.showInformationMessage(`Logged in as ${email} (${data.plan} plan)`);
-                return token;
-            } else {
-                const err = await resp.text();
-                vscode.window.showErrorMessage(`Login failed: ${err}`);
-                return null;
-            }
-        } catch (e) {
-            vscode.window.showErrorMessage(`Cannot reach server: ${e}`);
+        if (!token.startsWith('nw_ext_')) {
+            vscode.window.showErrorMessage('Invalid token — must start with nw_ext_');
+            return null;
+        }
+
+        const info = await this._verifyToken(serverUrl, token);
+        if (info?.valid) {
+            await this.context.secrets.store(SECRET_TOKEN, token);
+            vscode.window.showInformationMessage(`Connected as ${info.email} (${info.plan} plan)`);
+            return token;
+        } else {
+            vscode.window.showErrorMessage('Token is invalid or expired. Generate a new one from the dashboard.');
             return null;
         }
     }
@@ -217,6 +241,16 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
         const config = vscode.workspace.getConfiguration('noteweave');
         const serverUrl: string = config.get('serverUrl', 'ws://localhost:7432');
+
+        // Verify token is still valid
+        const httpCheck = serverUrl.replace('ws://', 'http://').replace('wss://', 'https://');
+        const info = await this._verifyToken(httpCheck, token);
+        if (!info?.valid) {
+            await this.context.secrets.delete(SECRET_TOKEN);
+            this._postToWebview({ type: 'needs_login' });
+            vscode.window.showWarningMessage('Session expired. Please log in again.');
+            return;
+        }
         // Convert to HTTP for REST calls
         const httpUrl = serverUrl.replace('ws://', 'http://').replace('wss://', 'https://');
         const workspacePath = workspaceFolders[0].uri.fsPath;

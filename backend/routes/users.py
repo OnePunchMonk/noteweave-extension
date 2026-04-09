@@ -58,6 +58,26 @@ async def get_my_usage(user: dict = Depends(require_auth)):
     }
 
 
+# ── Update Profile ────────────────────────────────────────────────────────────
+
+class UpdateProfileRequest(BaseModel):
+    name: str | None = None
+    organization: str | None = None
+
+
+@router.put("/me")
+async def update_my_profile(req: UpdateProfileRequest, user: dict = Depends(require_auth)):
+    """Update user profile fields (name, organization)."""
+    from core.database import update_user
+    fields = {k: v for k, v in req.model_dump().items() if v is not None}
+    if not fields:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    updated = await update_user(user["user_id"], **fields)
+    if not updated:
+        raise HTTPException(status_code=404, detail="User not found")
+    return updated
+
+
 # ── Plan ──────────────────────────────────────────────────────────────────────
 
 class PlanRequest(BaseModel):

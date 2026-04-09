@@ -1,0 +1,120 @@
+@import url("https://api.fontshare.com/v2/css?f[]=satoshi@400,500,600,700&display=swap");
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: "Satoshi", system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono);
+  --font-heading: "Satoshi", system-ui, sans-serif;
+
+  /* Sidebar */
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+
+  /* Charts */
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+
+  /* Core */
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+
+  /* Radius — base 8px */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 20px;
+
+  /* NoteWeave custom colors */
+  --color-nw-rose-900: #120909;
+  --color-nw-rose-800: #492927;
+  --color-nw-rose-700: #80413D;
+  --color-nw-rose-600: #B75D57;
+  --color-nw-rose-400: #E6A3A6;
+  --color-nw-rose-200: #F7D4D1;
+  --color-nw-rose-50: #FFFCF6;
+  --color-nw-neutral-600: #595353;
+  --color-nw-neutral-400: #898484;
+  --color-nw-neutral-300: #B8B5B5;
+  --color-nw-neutral-100: #F6F6F6;
+  --color-nw-yellow: #FEF4B5;
+  --color-nw-olive: #818251;
+  --color-nw-cyan: #D7FEFF;
+  --color-nw-blue: #4D7EB1;
+}
+
+:root {
+  --background: #FFFCF6;
+  --foreground: #120909;
+  --card: #FFFFFF;
+  --card-foreground: #120909;
+  --popover: #FFFFFF;
+  --popover-foreground: #120909;
+  --primary: #B75D57;
+  --primary-foreground: #FFFCF6;
+  --secondary: #F6F6F6;
+  --secondary-foreground: #492927;
+  --muted: #F6F6F6;
+  --muted-foreground: #898484;
+  --accent: #F7D4D1;
+  --accent-foreground: #492927;
+  --destructive: #B75D57;
+  --border: #B8B5B5;
+  --input: #B8B5B5;
+  --ring: #B75D57;
+  --chart-1: #B75D57;
+  --chart-2: #4D7EB1;
+  --chart-3: #818251;
+  --chart-4: #E6A3A6;
+  --chart-5: #FEF4B5;
+  --radius: 8px;
+  --sidebar: #FFFCF6;
+  --sidebar-foreground: #120909;
+  --sidebar-primary: #B75D57;
+  --sidebar-primary-foreground: #FFFCF6;
+  --sidebar-accent: #F7D4D1;
+  --sidebar-accent-foreground: #492927;
+  --sidebar-border: #B8B5B5;
+  --sidebar-ring: #B75D57;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+}

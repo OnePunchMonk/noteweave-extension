@@ -20,6 +20,11 @@ frontend/extension/node_modules/
 frontend/extension/out/
 frontend/extension/.vscode/
 
+# Webapp (Next.js dashboard)
+frontend/webapp/node_modules/
+frontend/webapp/.next/
+frontend/webapp/.env.local
+
 # OS
 .DS_Store
 Thumbs.db

@@ -1,7 +1,9 @@
 """
-routes/auth.py — Authentication endpoints (Clerk-wrapped).
+routes/auth.py — Auth endpoints.
 
-Frontend never touches Clerk directly — all auth goes through these endpoints.
+Clerk frontend SDK handles all sign in/up/Google. Backend only:
+  - Verifies tokens (Clerk JWT or extension token)
+  - Receives Clerk webhooks to sync users to Supabase
 """
 from __future__ import annotations
 
@@ -9,64 +11,42 @@ import json
 
 from fastapi import APIRouter, HTTPException, Request
 
-from core.auth import (
-    clerk_signup, clerk_login, clerk_google_redirect,
-    clerk_handle_webhook, AuthError,
-)
-from schemas.auth import AuthRequest
+from core.auth import clerk_handle_webhook, AuthError
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-class SignupRequest(AuthRequest):
-    name: str = ""
-    organization: str = ""  # company name or school name
-
-
-@router.post("/signup")
-async def signup_endpoint(req: SignupRequest):
-    """Create account via Clerk + Supabase."""
+@router.post("/verify-token")
+async def verify_token_endpoint(request: Request):
+    """Verify a Clerk JWT or extension token. Returns user profile.
+    Called by frontend on page load + by extension/CLI on startup."""
+    auth_header = request.headers.get("authorization", "")
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing Bearer token")
+    token = auth_header.removeprefix("Bearer ").strip()
     try:
-        result = await clerk_signup(req.email, req.password, req.name, req.organization)
-        return result
+        from core.auth import verify_token
+        user = await verify_token(token)
+        from core.database import get_user_by_id
+        full = await get_user_by_id(user["user_id"])
+        return {
+            "valid": True,
+            "user_id": user["user_id"],
+            "email": user["email"],
+            "plan": user["plan"],
+            "name": full.get("name", "") if full else "",
+            "organization": full.get("organization", "") if full else "",
+            "email_verified": full.get("email_verified", False) if full else False,
+            "tokens_used": full.get("tokens_used", 0) if full else 0,
+            "tokens_limit": full.get("tokens_limit", 0) if full else 0,
+        }
     except AuthError as e:
-        raise HTTPException(status_code=409, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Signup failed: {e}")
-
-
-@router.post("/login")
-async def login_endpoint(req: AuthRequest):
-    """Login via Clerk password verification."""
-    try:
-        result = await clerk_login(req.email, req.password)
-        return result
-    except AuthError as e:
-        code = e.args[1] if len(e.args) > 1 else 401
-        raise HTTPException(status_code=code, detail=str(e.args[0]))
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Login failed: {e}")
-
-
-@router.post("/google")
-async def google_redirect():
-    """Get Google OAuth redirect URL."""
-    try:
-        url = await clerk_google_redirect()
-        return {"redirect_url": url}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Google OAuth failed: {e}")
-
-
-@router.post("/logout")
-async def logout_endpoint():
-    """Logout — client-side token deletion. No server action needed for JWT."""
-    return {"message": "Logged out. Delete the token on the client side."}
+        raise HTTPException(status_code=401, detail=str(e))
 
 
 @router.post("/webhook/clerk")
 async def clerk_webhook(request: Request):
-    """Clerk webhook receiver — user.created, user.updated, user.deleted."""
+    """Clerk webhook — syncs user.created/updated/deleted to Supabase."""
     body = await request.body()
     payload = json.loads(body)
 
