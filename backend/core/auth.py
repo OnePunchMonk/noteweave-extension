@@ -71,13 +71,15 @@ async def verify_clerk_jwt(token: str) -> dict:
     if not email:
         raise AuthError("No email found on Clerk user")
 
-    # Sync to Supabase — find by clerk_id first, then by email, then create
+    # Sync to Supabase — find by clerk_id first, then by email, then create.
+    # A user may have multiple Clerk IDs (email signup + Google OAuth = 2 Clerk users).
+    # We always resolve to ONE Supabase user by email.
     from core.database import get_user_by_email, update_user
     user = await get_user_by_clerk_id(clerk_user.id)
     if not user:
         user = await get_user_by_email(email)
-        if user and not user.get("clerk_id"):
-            # Existing user from before Clerk — link them
+        if user:
+            # Same email, different (or missing) clerk_id — update to latest
             await update_user(user["id"], clerk_id=clerk_user.id)
     if not user:
         user = await create_user_from_clerk(

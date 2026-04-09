@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     clerk_publishable_key: str = ""
     clerk_webhook_secret: str = ""
 
+    # Embedding API
+    embedding_api_url: str = "https://platforms.noteweave.io/embed"
+    embedding_api_key: str = ""
+
     # Frontend URL (for OAuth callback redirects)
     frontend_url: str = "http://localhost:3000"
 

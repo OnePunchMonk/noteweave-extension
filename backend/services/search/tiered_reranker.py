@@ -144,7 +144,7 @@ def tiered_rerank(
     tr = cfg.tiered_reranker
     top_n = final_top_n or cfg.retrieval.top_n_after_rerank
 
-    # ── Stage 1: Embedding (skip if torch/sentence-transformers unavailable) ──
+    # ── Stage 1: Embedding (skip if embedding API is unavailable) ──
     try:
         stage1 = EmbeddingRerankerStage(model_name=tr.stage1_model)
         stage1_results = stage1.rerank(

@@ -34,8 +34,24 @@ async def create_user_from_clerk(
     clerk_id: str, email: str, name: str = "", avatar_url: str = "",
     organization: str = "",
 ) -> dict:
-    """Create a user from Clerk data. Returns the row dict."""
+    """Create or update a user from Clerk data. Handles duplicate emails gracefully."""
     db = await get_db()
+
+    # Check if user already exists by email
+    existing = await get_user_by_email(email)
+    if existing:
+        # Link the clerk_id if not already linked
+        updates = {"clerk_id": clerk_id}
+        if name and not existing.get("name"):
+            updates["name"] = name
+        if avatar_url and not existing.get("avatar_url"):
+            updates["avatar_url"] = avatar_url
+        if organization and not existing.get("organization"):
+            updates["organization"] = organization
+        await db.table("users").update(updates).eq("id", existing["id"]).execute()
+        existing.update(updates)
+        return existing
+
     row = {
         "id": str(uuid.uuid4()),
         "clerk_id": clerk_id,

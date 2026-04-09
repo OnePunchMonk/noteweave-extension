@@ -84,95 +84,26 @@ class AnalysisEngine:
         )
         return result
 
-    # Minimum chars-per-page to consider pymupdf extraction successful.
-    # Below this threshold the PDF is likely scanned/image-only, so we
-    # fall back to docling (which runs an OCR pipeline).
-    _MIN_CHARS_PER_PAGE = 80
-
     @staticmethod
     def _pdf_to_json(pdf_path: Path, title: str) -> Dict[str, Any]:
         """
         Convert a PDF to the {section: text} JSON format expected by
-        deep_analysis.analyze_paper().
-
-        Strategy (fast-first):
-          1. pymupdf  — milliseconds, works for all digitally-typeset PDFs.
-          2. docling   — minutes on CPU, used ONLY when pymupdf yields fewer
-                         than _MIN_CHARS_PER_PAGE chars/page (scanned PDFs).
+        deep_analysis.analyze_paper(). Uses pymupdf only.
         """
-        text = ""
-        used_fallback = False
+        import pymupdf
 
-        # ── Primary: pymupdf (fast, CPU-friendly) ──
-        try:
-            import pymupdf
-            doc = pymupdf.open(str(pdf_path))
-            pages = len(doc)
-            parts = [
-                f"--- PAGE {i+1} ---\n{page.get_text('text').strip()}"
-                for i, page in enumerate(doc)
-            ]
-            text = "\n\n".join(parts)
-            chars_per_page = len(text) / max(pages, 1)
-            logger.info(
-                "  pymupdf: %d chars over %d pages (%.0f chars/page)",
-                len(text), pages, chars_per_page,
-            )
-
-            # If yield is very low the PDF is probably scanned — fall through
-            if chars_per_page < AnalysisEngine._MIN_CHARS_PER_PAGE:
-                logger.warning(
-                    "  pymupdf yield too low (%.0f chars/page) — "
-                    "likely scanned PDF, trying docling OCR",
-                    chars_per_page,
-                )
-                used_fallback = True
-                text = ""
-        except Exception as e:
-            logger.warning("  pymupdf failed (%s), trying docling", e)
-            used_fallback = True
-
-        # ── Fallback: docling (handles scanned/image PDFs, runs on GPU if available) ──
-        if used_fallback or not text:
-            try:
-                from docling.document_converter import DocumentConverter, PdfFormatOption
-                from docling.datamodel.pipeline_options import (
-                    PdfPipelineOptions,
-                    AcceleratorOptions,
-                    AcceleratorDevice,
-                )
-                # Use CUDA if available, fall back to AUTO (lets docling decide)
-                try:
-                    import torch
-                    device = AcceleratorDevice.CUDA if torch.cuda.is_available() else AcceleratorDevice.AUTO
-                except ImportError:
-                    device = AcceleratorDevice.AUTO
-
-                pipeline_opts = PdfPipelineOptions()
-                pipeline_opts.accelerator_options = AcceleratorOptions(
-                    device=device,
-                    num_threads=8,
-                )
-                logger.info("  docling: using accelerator device=%s", device.value)
-
-                converter = DocumentConverter(
-                    format_options={
-                        "pdf": PdfFormatOption(pipeline_options=pipeline_opts),
-                    }
-                )
-                result = converter.convert(str(pdf_path))
-                text = result.document.export_to_markdown()
-                logger.info("  docling: %d chars", len(text))
-            except Exception as e2:
-                logger.error("  Both pymupdf and docling failed: %s", e2)
-                raise RuntimeError(
-                    f"Cannot extract text from {pdf_path}: {e2}"
-                ) from e2
+        doc = pymupdf.open(str(pdf_path))
+        pages = len(doc)
+        parts = [
+            f"--- PAGE {i+1} ---\n{page.get_text('text').strip()}"
+            for i, page in enumerate(doc)
+        ]
+        text = "\n\n".join(parts)
+        logger.info("  pymupdf: %d chars over %d pages", len(text), pages)
 
         if not text.strip():
             raise RuntimeError(f"No text extracted from {pdf_path}")
 
-        # Build the paper JSON structure expected by deep_analysis
         return {
             "_meta": {"title": title, "source": str(pdf_path)},
             "full_text": text,
