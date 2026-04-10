@@ -1,7 +1,9 @@
 import type { NextConfig } from "next";
 
+const isProd = process.env.NW_MODE === "prod";
+
 const nextConfig: NextConfig = {
-  /* config options here */
+  distDir: isProd ? ".next-prod" : ".next",
 };
 
 export default nextConfig;

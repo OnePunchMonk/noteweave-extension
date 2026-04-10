@@ -1,33 +1,283 @@
 """
-routes/auth.py — Auth endpoints.
+routes/auth.py — Custom auth endpoints.
 
-Clerk frontend SDK handles all sign in/up/Google. Backend only:
-  - Verifies tokens (Clerk JWT or extension token)
-  - Receives Clerk webhooks to sync users to Supabase
+Three flows:
+  1. Email/password signup → send verification code → verify → get JWT
+  2. Email/password login → get JWT
+  3. Google OAuth → exchange code → get JWT
+  4. Token verification (JWT or extension token)
 """
 from __future__ import annotations
 
-import json
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, EmailStr
 
-from core.auth import clerk_handle_webhook, AuthError
+from core.auth import (
+    AuthError,
+    create_jwt,
+    decode_jwt,
+    generate_email_code,
+    google_exchange_code,
+    hash_password,
+    send_verification_email,
+    verify_password,
+    verify_token,
+)
+from core.config import get_settings
+from core.database import (
+    create_user_from_clerk as _create_user,  # reuse existing function
+    get_user_by_email,
+    get_user_by_id,
+    update_user,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+# ── Schemas ──────────────────────────────────────────────────────────────────
+
+class SignupRequest(BaseModel):
+    email: EmailStr
+    password: str
+    name: str = ""
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+class VerifyEmailRequest(BaseModel):
+    email: EmailStr
+    code: str
+
+class GoogleAuthRequest(BaseModel):
+    code: str
+    redirect_uri: str = ""
+
+class ResendCodeRequest(BaseModel):
+    email: EmailStr
+
+
+# ── Email/Password Signup ────────────────────────────────────────────────────
+
+@router.post("/signup")
+async def signup(req: SignupRequest):
+    """Register with email + password. Sends a 6-digit verification code."""
+    existing = await get_user_by_email(req.email)
+    if existing and existing.get("email_verified"):
+        raise HTTPException(status_code=409, detail="Email already registered")
+
+    if len(req.password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+
+    pw_hash = hash_password(req.password)
+    code = generate_email_code()
+    code_expires = datetime.now(timezone.utc) + timedelta(minutes=10)
+
+    if existing:
+        # User started signup but never verified — update their record
+        await update_user(
+            existing["id"],
+            password_hash=pw_hash,
+            name=req.name or existing.get("name", ""),
+            email_code=code,
+            email_code_expires=code_expires,
+        )
+    else:
+        from core.database import get_pool
+        import uuid
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """INSERT INTO users (id, email, password_hash, name, auth_provider,
+                                      email_code, email_code_expires, plan, tokens_used, tokens_limit)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)""",
+                uuid.UUID(str(uuid.uuid4())), req.email, pw_hash, req.name, "email",
+                code, code_expires, "free", 0, 100_000,
+            )
+
+    await send_verification_email(req.email, code)
+    return {"message": "Verification code sent to your email", "email": req.email}
+
+
+# ── Email Verification ───────────────────────────────────────────────────────
+
+@router.post("/verify-email")
+async def verify_email(req: VerifyEmailRequest):
+    """Verify the 6-digit code. Returns JWT on success."""
+    user = await get_user_by_email(req.email)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    stored_code = user.get("email_code")
+    expires = user.get("email_code_expires")
+
+    if not stored_code or stored_code != req.code:
+        raise HTTPException(status_code=400, detail="Invalid verification code")
+
+    if expires and isinstance(expires, str):
+        expires = datetime.fromisoformat(expires)
+    if expires and expires < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Verification code expired")
+
+    # Mark as verified, clear code
+    await update_user(
+        user["id"],
+        email_verified=True,
+        email_code=None,
+        email_code_expires=None,
+    )
+
+    token = create_jwt(user["id"], user["email"], user.get("plan", "free"))
+    return {
+        "token": token,
+        "user_id": user["id"],
+        "email": user["email"],
+        "name": user.get("name", ""),
+        "plan": user.get("plan", "free"),
+    }
+
+
+# ── Resend Code ──────────────────────────────────────────────────────────────
+
+@router.post("/resend-code")
+async def resend_code(req: ResendCodeRequest):
+    """Resend verification code to email."""
+    user = await get_user_by_email(req.email)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.get("email_verified"):
+        raise HTTPException(status_code=400, detail="Email already verified")
+
+    code = generate_email_code()
+    code_expires = datetime.now(timezone.utc) + timedelta(minutes=10)
+    await update_user(user["id"], email_code=code, email_code_expires=code_expires)
+    await send_verification_email(req.email, code)
+    return {"message": "Verification code resent"}
+
+
+# ── Email/Password Login ─────────────────────────────────────────────────────
+
+@router.post("/login")
+async def login(req: LoginRequest):
+    """Login with email + password. Returns JWT."""
+    user = await get_user_by_email(req.email)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    if not user.get("password_hash"):
+        raise HTTPException(
+            status_code=401,
+            detail="This account uses Google sign-in. Please use Google to log in.",
+        )
+
+    if not verify_password(req.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    if not user.get("email_verified"):
+        # Resend code automatically
+        code = generate_email_code()
+        code_expires = datetime.now(timezone.utc) + timedelta(minutes=10)
+        await update_user(user["id"], email_code=code, email_code_expires=code_expires)
+        await send_verification_email(req.email, code)
+        raise HTTPException(
+            status_code=403,
+            detail="Email not verified. A new verification code has been sent.",
+        )
+
+    token = create_jwt(user["id"], user["email"], user.get("plan", "free"))
+    return {
+        "token": token,
+        "user_id": user["id"],
+        "email": user["email"],
+        "name": user.get("name", ""),
+        "plan": user.get("plan", "free"),
+    }
+
+
+# ── Google OAuth ─────────────────────────────────────────────────────────────
+
+@router.post("/google")
+async def google_auth(req: GoogleAuthRequest):
+    """Exchange Google OAuth authorization code for a JWT.
+    Frontend redirects to Google, gets a code, sends it here."""
+    try:
+        s = get_settings()
+        redirect_uri = req.redirect_uri or f"{s.frontend_url}/auth/google/callback"
+        info = await google_exchange_code(req.code, redirect_uri)
+    except AuthError as e:
+        raise HTTPException(status_code=401, detail=str(e))
+
+    # Find or create user
+    user = await get_user_by_email(info["email"])
+    if user:
+        # Link google_id if not already
+        updates = {}
+        if not user.get("google_id"):
+            updates["google_id"] = info["google_id"]
+        if not user.get("name") and info["name"]:
+            updates["name"] = info["name"]
+        if not user.get("avatar_url") and info["avatar_url"]:
+            updates["avatar_url"] = info["avatar_url"]
+        if not user.get("email_verified"):
+            updates["email_verified"] = True
+        if updates:
+            await update_user(user["id"], **updates)
+            user.update(updates)
+    else:
+        # Create new user from Google
+        from core.database import get_pool
+        import uuid
+        pool = await get_pool()
+        user_id = str(uuid.uuid4())
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """INSERT INTO users (id, email, google_id, name, avatar_url,
+                                      auth_provider, email_verified, plan, tokens_used, tokens_limit)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                   RETURNING *""",
+                uuid.UUID(user_id), info["email"], info["google_id"], info["name"],
+                info["avatar_url"], "google", True, "free", 0, 100_000,
+            )
+        user = dict(row)
+        for k, v in user.items():
+            if hasattr(v, 'hex'):  # UUID
+                user[k] = str(v)
+
+    token = create_jwt(user["id"], user["email"], user.get("plan", "free"))
+    return {
+        "token": token,
+        "user_id": user["id"],
+        "email": user["email"],
+        "name": user.get("name", ""),
+        "avatar_url": user.get("avatar_url", ""),
+        "plan": user.get("plan", "free"),
+    }
+
+
+# ── Google OAuth Config (frontend needs client_id) ──────────────────────────
+
+@router.get("/google/config")
+async def google_config():
+    """Return the Google OAuth client ID for the frontend."""
+    s = get_settings()
+    if not s.google_client_id:
+        raise HTTPException(status_code=501, detail="Google OAuth not configured")
+    return {"client_id": s.google_client_id}
+
+
+# ── Token Verification (unchanged) ──────────────────────────────────────────
+
 @router.post("/verify-token")
 async def verify_token_endpoint(request: Request):
-    """Verify a Clerk JWT or extension token. Returns user profile.
-    Called by frontend on page load + by extension/CLI on startup."""
+    """Verify a JWT or extension token. Returns user profile."""
     auth_header = request.headers.get("authorization", "")
     if not auth_header.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Missing Bearer token")
     token = auth_header.removeprefix("Bearer ").strip()
     try:
-        from core.auth import verify_token
         user = await verify_token(token)
-        from core.database import get_user_by_id
         full = await get_user_by_id(user["user_id"])
         return {
             "valid": True,
@@ -35,29 +285,12 @@ async def verify_token_endpoint(request: Request):
             "email": user["email"],
             "plan": user["plan"],
             "name": full.get("name", "") if full else "",
+            "avatar_url": full.get("avatar_url", "") if full else "",
             "organization": full.get("organization", "") if full else "",
             "email_verified": full.get("email_verified", False) if full else False,
             "tokens_used": full.get("tokens_used", 0) if full else 0,
             "tokens_limit": full.get("tokens_limit", 0) if full else 0,
+            "created_at": full.get("created_at", "") if full else "",
         }
     except AuthError as e:
         raise HTTPException(status_code=401, detail=str(e))
-
-
-@router.post("/webhook/clerk")
-async def clerk_webhook(request: Request):
-    """Clerk webhook — syncs user.created/updated/deleted to Supabase."""
-    body = await request.body()
-    payload = json.loads(body)
-
-    svix_headers = {
-        "svix-id": request.headers.get("svix-id", ""),
-        "svix-timestamp": request.headers.get("svix-timestamp", ""),
-        "svix-signature": request.headers.get("svix-signature", ""),
-    }
-
-    try:
-        await clerk_handle_webhook(payload, svix_headers)
-        return {"status": "ok"}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Webhook failed: {e}")

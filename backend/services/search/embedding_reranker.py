@@ -1,56 +1,53 @@
 """
 search/embedding_reranker.py
 ============================
-Embedding-based paper reranking via external API.
+Embedding-based paper reranking using local SentenceTransformer model.
 
-Sends texts to an embedding API endpoint, gets back vectors,
-computes cosine similarity to rerank papers by relevance.
-
-API contract:
-  POST {EMBEDDING_API_URL}
-  Body: {"texts": ["query text", "paper 1 title. abstract", ...]}
-  Response: {"embeddings": [[0.1, 0.2, ...], [0.3, 0.4, ...], ...]}
-
-Each embedding is a float vector (dimension depends on the model).
+Loads the model once (lazy singleton) and computes embeddings in-process
+instead of calling the external platforms.noteweave.io API.
 """
 
 from __future__ import annotations
 
 import logging
-import os
 from typing import List
 
 import numpy as np
-import requests
 
 from .models import Paper, ResearchBrief
 
 logger = logging.getLogger(__name__)
 
-EMBEDDING_API_URL = os.environ.get("EMBEDDING_API_URL", "https://platforms.noteweave.io/embed")
-EMBEDDING_API_KEY = os.environ.get("EMBEDDING_API_KEY", "")
+# ── Lazy model singleton ─────────────────────────────────────────────────────
+
+_model = None
+MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+
+
+def _get_model():
+    """Load SentenceTransformer once, reuse across calls."""
+    global _model
+    if _model is None:
+        from sentence_transformers import SentenceTransformer
+        logger.info("Loading embedding model: %s ...", MODEL_NAME)
+        _model = SentenceTransformer(MODEL_NAME)
+        logger.info("Model loaded — dim = %d", _model.get_sentence_embedding_dimension())
+    return _model
 
 
 def _get_embeddings(texts: List[str]) -> np.ndarray:
-    """Call the NoteWeave embedding API and return normalized vectors."""
-    logger.info("Calling embedding API for %d texts...", len(texts))
+    """Compute embeddings locally using SentenceTransformer."""
+    logger.info("Computing embeddings for %d texts (local) ...", len(texts))
 
-    resp = requests.post(
-        EMBEDDING_API_URL,
-        json={"key": EMBEDDING_API_KEY, "texts": texts},
-        timeout=60,
+    model = _get_model()
+    embeddings: np.ndarray = model.encode(
+        texts,
+        batch_size=64,
+        show_progress_bar=False,
+        normalize_embeddings=True,  # L2-normalized for cosine sim via dot product
     )
-    resp.raise_for_status()
-    data = resp.json()
 
-    embeddings = np.array(data["embeddings"], dtype=np.float32)
-
-    # L2-normalize for cosine similarity via dot product
-    norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
-    norms[norms == 0] = 1  # avoid division by zero
-    embeddings = embeddings / norms
-
-    return embeddings
+    return embeddings.astype(np.float32)
 
 
 def rerank_by_embedding(
@@ -65,7 +62,7 @@ def rerank_by_embedding(
     Args:
         papers:     Candidate papers (should have abstract).
         brief:      Research brief (used as the query).
-        model_name: Passed to API for model selection (ignored if API uses fixed model).
+        model_name: Ignored (uses local MODEL_NAME).
         top_n:      Number of top papers to return.
 
     Returns:

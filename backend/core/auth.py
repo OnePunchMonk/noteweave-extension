@@ -1,167 +1,175 @@
 """
-core/auth.py — Authentication via Clerk JWT verification + extension tokens.
+core/auth.py — Custom authentication: Google OAuth + email/password + JWT sessions.
 
-Two token types:
-  1. Clerk JWT — issued by Clerk frontend SDK, verified by backend using Clerk's JWKS
-  2. Extension token (nw_ext_*) — our own tokens for VS Code extension + CLI
+Replaces Clerk. Three auth flows:
+  1. Google OAuth — user signs in with Google, backend exchanges code for profile
+  2. Email/password — signup with email+password, verify via 6-digit code
+  3. Extension tokens (nw_ext_*) — for VS Code extension + CLI (unchanged)
 
-Frontend handles all auth UI (sign in, sign up, Google) via Clerk SDK.
-Backend only verifies tokens and syncs users to Supabase.
+All authenticated requests use self-issued JWTs (HS256, 7-day expiry).
 """
 from __future__ import annotations
 
+import hashlib
 import logging
+import secrets
+import smtplib
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+
+import jwt as pyjwt
+import httpx
 
 from core.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+JWT_ALGORITHM = "HS256"
+JWT_EXPIRY_DAYS = 7
 
 
 class AuthError(Exception):
     pass
 
 
-# ── Clerk Backend SDK ─────────────────────────────────────────────────────────
+# ── JWT helpers ──────────────────────────────────────────────────────────────
 
-def _get_clerk():
-    from clerk_backend_api import Clerk
-    return Clerk(bearer_auth=get_settings().clerk_secret_key)
+def create_jwt(user_id: str, email: str, plan: str = "free") -> str:
+    """Issue a self-signed JWT for a verified user."""
+    s = get_settings()
+    payload = {
+        "sub": user_id,
+        "email": email,
+        "plan": plan,
+        "iat": datetime.now(timezone.utc),
+        "exp": datetime.now(timezone.utc) + timedelta(days=JWT_EXPIRY_DAYS),
+    }
+    return pyjwt.encode(payload, s.jwt_secret, algorithm=JWT_ALGORITHM)
 
 
-async def verify_clerk_jwt(token: str) -> dict:
-    """Verify a Clerk-issued JWT and return user info.
-
-    Uses Clerk Backend API to validate the session and get user data.
-    Also syncs the user to Supabase if not already there.
-    """
-    from core.database import get_user_by_clerk_id, create_user_from_clerk
-
-    clerk = _get_clerk()
-
+def decode_jwt(token: str) -> dict:
+    """Decode and verify a self-issued JWT. Returns {sub, email, plan}."""
+    s = get_settings()
     try:
-        # Verify the session token with Clerk
-        # The token from the frontend is a session JWT
-        import jwt as pyjwt
-        # Decode without verification first to get the claims
-        unverified = pyjwt.decode(token, options={"verify_signature": False})
-        clerk_user_id = unverified.get("sub", "")
-
-        if not clerk_user_id:
-            raise AuthError("Invalid Clerk token: no subject")
-
-        # Verify the user exists in Clerk
-        clerk_user = clerk.users.get(user_id=clerk_user_id)
-        if not clerk_user:
-            raise AuthError("User not found in Clerk")
-
-    except AuthError:
-        raise
-    except Exception as e:
-        raise AuthError(f"Clerk token verification failed: {e}")
-
-    # Extract email
-    email = ""
-    email_verified = False
-    for ea in clerk_user.email_addresses:
-        if ea.id == clerk_user.primary_email_address_id:
-            email = ea.email_address
-            email_verified = ea.verification is not None and getattr(ea.verification, 'status', None) == "verified"
-            break
-
-    if not email:
-        raise AuthError("No email found on Clerk user")
-
-    # Sync to Supabase — find by clerk_id first, then by email, then create.
-    # A user may have multiple Clerk IDs (email signup + Google OAuth = 2 Clerk users).
-    # We always resolve to ONE Supabase user by email.
-    from core.database import get_user_by_email, update_user
-    user = await get_user_by_clerk_id(clerk_user.id)
-    if not user:
-        user = await get_user_by_email(email)
-        if user:
-            # Same email, different (or missing) clerk_id — update to latest
-            await update_user(user["id"], clerk_id=clerk_user.id)
-    if not user:
-        user = await create_user_from_clerk(
-            clerk_id=clerk_user.id,
-            email=email,
-            name=f"{clerk_user.first_name or ''} {clerk_user.last_name or ''}".strip(),
-            avatar_url=clerk_user.image_url or "",
-            organization=(clerk_user.public_metadata or {}).get("organization", ""),
-        )
-
-    return {"user_id": user["id"], "email": user["email"], "plan": user["plan"]}
+        payload = pyjwt.decode(token, s.jwt_secret, algorithms=[JWT_ALGORITHM])
+        return {
+            "user_id": payload["sub"],
+            "email": payload["email"],
+            "plan": payload.get("plan", "free"),
+        }
+    except pyjwt.ExpiredSignatureError:
+        raise AuthError("Token expired")
+    except pyjwt.InvalidTokenError as e:
+        raise AuthError(f"Invalid token: {e}")
 
 
-# ── Webhook Handler ───────────────────────────────────────────────────────────
+# ── Password helpers ─────────────────────────────────────────────────────────
 
-async def clerk_handle_webhook(payload: dict, svix_headers: dict) -> None:
-    """Handle Clerk webhook events (user.created, user.updated, user.deleted)."""
-    from svix.webhooks import Webhook
-    from core.database import (
-        create_user_from_clerk, get_user_by_clerk_id, update_user, delete_user,
+def hash_password(password: str) -> str:
+    """Hash a password using bcrypt."""
+    import bcrypt
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+
+
+def verify_password(password: str, hashed: str) -> bool:
+    """Verify a password against its bcrypt hash."""
+    import bcrypt
+    return bcrypt.checkpw(password.encode(), hashed.encode())
+
+
+# ── Email verification ───────────────────────────────────────────────────────
+
+def generate_email_code() -> str:
+    """Generate a 6-digit verification code."""
+    return f"{secrets.randbelow(900000) + 100000}"
+
+
+async def send_verification_email(to_email: str, code: str) -> None:
+    """Send a verification code via SMTP."""
+    s = get_settings()
+    if not s.smtp_host:
+        logger.warning("SMTP not configured — code for %s is: %s", to_email, code)
+        return
+
+    msg = EmailMessage()
+    msg["Subject"] = f"NoteWeave — Verification code: {code}"
+    msg["From"] = s.smtp_from
+    msg["To"] = to_email
+    msg.set_content(
+        f"Your NoteWeave verification code is:\n\n"
+        f"  {code}\n\n"
+        f"This code expires in 10 minutes.\n"
+        f"If you didn't request this, ignore this email."
     )
 
+    try:
+        with smtplib.SMTP(s.smtp_host, s.smtp_port) as server:
+            if s.smtp_port == 587:
+                server.starttls()
+            if s.smtp_user:
+                server.login(s.smtp_user, s.smtp_pass)
+            server.send_message(msg)
+        logger.info("Verification email sent to %s", to_email)
+    except Exception as e:
+        logger.error("Failed to send email to %s: %s", to_email, e)
+        raise AuthError("Failed to send verification email")
+
+
+# ── Google OAuth ─────────────────────────────────────────────────────────────
+
+async def google_exchange_code(code: str, redirect_uri: str) -> dict:
+    """Exchange a Google OAuth authorization code for user info.
+
+    Returns: {google_id, email, name, avatar_url, email_verified}
+    """
     s = get_settings()
-    if s.clerk_webhook_secret:
-        wh = Webhook(s.clerk_webhook_secret)
-        wh.verify(payload, svix_headers)
+    if not s.google_client_id or not s.google_client_secret:
+        raise AuthError("Google OAuth not configured")
 
-    event_type = payload.get("type", "")
-    data = payload.get("data", {})
+    async with httpx.AsyncClient() as client:
+        # Exchange code for tokens
+        token_resp = await client.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": s.google_client_id,
+                "client_secret": s.google_client_secret,
+                "redirect_uri": redirect_uri,
+                "grant_type": "authorization_code",
+            },
+        )
+        if token_resp.status_code != 200:
+            raise AuthError(f"Google token exchange failed: {token_resp.text}")
 
-    if event_type == "user.created":
-        clerk_id = data.get("id", "")
-        email = ""
-        for ea in data.get("email_addresses", []):
-            if ea.get("id") == data.get("primary_email_address_id"):
-                email = ea.get("email_address", "")
-                break
-        if clerk_id and email:
-            existing = await get_user_by_clerk_id(clerk_id)
-            if not existing:
-                await create_user_from_clerk(
-                    clerk_id=clerk_id,
-                    email=email,
-                    name=f"{data.get('first_name', '')} {data.get('last_name', '')}".strip(),
-                    avatar_url=data.get("image_url", ""),
-                    organization=(data.get("public_metadata") or {}).get("organization", ""),
-                )
+        tokens = token_resp.json()
+        access_token = tokens.get("access_token")
+        if not access_token:
+            raise AuthError("No access token in Google response")
 
-    elif event_type == "user.updated":
-        clerk_id = data.get("id", "")
-        user = await get_user_by_clerk_id(clerk_id)
-        if user:
-            email = ""
-            for ea in data.get("email_addresses", []):
-                if ea.get("id") == data.get("primary_email_address_id"):
-                    email = ea.get("email_address", "")
-                    break
-            verified = any(
-                ea.get("verification", {}).get("status") == "verified"
-                for ea in data.get("email_addresses", [])
-            )
-            updates = {}
-            if email:
-                updates["email"] = email
-            updates["name"] = f"{data.get('first_name', '')} {data.get('last_name', '')}".strip()
-            updates["avatar_url"] = data.get("image_url", "")
-            updates["email_verified"] = verified
-            await update_user(user["id"], **updates)
+        # Get user info
+        userinfo_resp = await client.get(
+            "https://www.googleapis.com/oauth2/v2/userinfo",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        if userinfo_resp.status_code != 200:
+            raise AuthError("Failed to fetch Google user info")
 
-    elif event_type == "user.deleted":
-        clerk_id = data.get("id", "")
-        user = await get_user_by_clerk_id(clerk_id)
-        if user:
-            await delete_user(user["id"])
+        info = userinfo_resp.json()
+        return {
+            "google_id": info["id"],
+            "email": info["email"],
+            "name": info.get("name", ""),
+            "avatar_url": info.get("picture", ""),
+            "email_verified": info.get("verified_email", False),
+        }
 
 
-# ── Unified Token Verification ────────────────────────────────────────────────
+# ── Unified token verification ──────────────────────────────────────────────
 
 async def verify_token(token: str) -> dict:
     """Verify any token type:
-    - nw_ext_* → extension token (hash lookup in Supabase)
-    - anything else → Clerk JWT (verify with Clerk API)
+    - nw_ext_* → extension token (hash lookup in DB)
+    - anything else → self-issued JWT
 
     Returns {user_id, email, plan}.
     """
@@ -172,4 +180,4 @@ async def verify_token(token: str) -> dict:
             raise AuthError("Invalid or revoked extension token")
         return {"user_id": user["id"], "email": user["email"], "plan": user["plan"]}
     else:
-        return await verify_clerk_jwt(token)
+        return decode_jwt(token)

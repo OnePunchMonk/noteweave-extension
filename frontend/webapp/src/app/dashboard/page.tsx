@@ -2,9 +2,10 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { useUser, useAuth, UserButton } from "@clerk/nextjs";
-import { Loader2 } from "lucide-react";
+import { Loader2, LogOut } from "lucide-react";
 
+import { useAuth } from "@/lib/auth-context";
+import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { ProfileCard } from "@/components/profile-card";
 import { UsageCard } from "@/components/usage-card";
@@ -21,14 +22,13 @@ type TokenItem = { id: string; name: string; created_at: string; last_used_at: s
 type Profile = {
   user_id: string; email: string; name: string; organization: string;
   plan: string; email_verified: boolean; tokens_used: number; tokens_limit: number;
+  avatar_url?: string; created_at?: string;
 };
 
 export default function DashboardPage() {
   const router = useRouter();
-  const { user, isLoaded: userLoaded } = useUser();
-  const { getToken, isSignedIn } = useAuth();
+  const { user, token, isLoaded, isSignedIn, logout } = useAuth();
 
-  const [clerkJwt, setClerkJwt] = useState<string | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [plans, setPlans] = useState<PlanOption[]>([]);
@@ -37,7 +37,6 @@ export default function DashboardPage() {
 
   const loadData = useCallback(async (jwt: string) => {
     try {
-      // Verify token with backend — this also syncs user to Supabase
       const p = await verifyToken(jwt);
       setProfile(p as unknown as Profile);
 
@@ -50,30 +49,21 @@ export default function DashboardPage() {
       setPlans(pl.plans);
       setTokens(tk.tokens);
     } catch {
-      // Token invalid — Clerk session may have expired
+      logout();
       router.push("/login");
     } finally {
       setLoading(false);
     }
-  }, [router]);
+  }, [router, logout]);
 
   useEffect(() => {
-    if (!userLoaded) return;
-    if (!isSignedIn) {
+    if (!isLoaded) return;
+    if (!isSignedIn || !token) {
       router.push("/login");
       return;
     }
-
-    // Get Clerk session JWT and use it for backend calls
-    getToken().then((jwt) => {
-      if (jwt) {
-        setClerkJwt(jwt);
-        loadData(jwt);
-      } else {
-        setLoading(false);
-      }
-    });
-  }, [userLoaded, isSignedIn, router, getToken, loadData]);
+    loadData(token);
+  }, [isLoaded, isSignedIn, token, router, loadData]);
 
   function handlePlanChanged(newPlan: string, limit: number) {
     if (profile) setProfile({ ...profile, plan: newPlan, tokens_limit: limit });
@@ -81,12 +71,12 @@ export default function DashboardPage() {
   }
 
   function handleTokenRefresh() {
-    if (clerkJwt) {
-      listTokens(clerkJwt).then((res) => setTokens(res.tokens)).catch(() => {});
+    if (token) {
+      listTokens(token).then((res) => setTokens(res.tokens)).catch(() => {});
     }
   }
 
-  if (!userLoaded || loading) {
+  if (!isLoaded || loading) {
     return (
       <div className="flex min-h-full items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -94,7 +84,7 @@ export default function DashboardPage() {
     );
   }
 
-  if (!user || !clerkJwt || !profile) return null;
+  if (!user || !token || !profile) return null;
 
   return (
     <div className="mx-auto w-full max-w-[960px] px-4 py-8">
@@ -104,7 +94,15 @@ export default function DashboardPage() {
           <h1 className="text-2xl font-bold tracking-tight">NoteWeave</h1>
           <p className="text-sm text-muted-foreground">Dashboard</p>
         </div>
-        <UserButton />
+        <div className="flex items-center gap-3">
+          {user.avatar_url && (
+            <img src={user.avatar_url} alt="" className="h-8 w-8 rounded-full" referrerPolicy="no-referrer" />
+          )}
+          <span className="text-sm text-muted-foreground">{user.email}</span>
+          <Button variant="ghost" size="sm" onClick={() => { logout(); router.push("/"); }}>
+            <LogOut className="h-4 w-4 mr-1" /> Sign out
+          </Button>
+        </div>
       </div>
 
       <Separator className="mb-8" />
@@ -112,11 +110,12 @@ export default function DashboardPage() {
       {/* Grid */}
       <div className="grid gap-8 md:grid-cols-2">
         <ProfileCard
-          name={profile.name || user.fullName || ""}
+          name={profile.name || user.name || ""}
           email={profile.email}
           organization={profile.organization}
           plan={profile.plan}
-          createdAt={user.createdAt?.toISOString() || ""}
+          createdAt={profile.created_at || ""}
+          avatarUrl={profile.avatar_url || user.avatar_url}
         />
 
         {usage && (
@@ -129,14 +128,14 @@ export default function DashboardPage() {
 
         <PlanCard
           currentPlan={profile.plan}
-          token={clerkJwt}
+          token={token}
           plans={plans}
           onPlanChanged={handlePlanChanged}
         />
 
         <TokensCard
           tokens={tokens}
-          sessionToken={clerkJwt}
+          sessionToken={token}
           onRefresh={handleTokenRefresh}
         />
       </div>

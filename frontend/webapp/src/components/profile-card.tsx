@@ -10,9 +10,10 @@ type Props = {
   organization: string;
   plan: string;
   createdAt: string;
+  avatarUrl?: string;
 };
 
-export function ProfileCard({ name, email, organization, plan, createdAt }: Props) {
+export function ProfileCard({ name, email, organization, plan, createdAt, avatarUrl }: Props) {
   return (
     <Card>
       <CardHeader className="pb-4">
@@ -25,12 +26,22 @@ export function ProfileCard({ name, email, organization, plan, createdAt }: Prop
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex items-center gap-3">
-          <User className="h-4 w-4 text-muted-foreground" />
-          <span className="text-sm">{name || "—"}</span>
-        </div>
-        <div className="flex items-center gap-3">
-          <Mail className="h-4 w-4 text-muted-foreground" />
-          <span className="text-sm">{email}</span>
+          {avatarUrl ? (
+            <img
+              src={avatarUrl}
+              alt={name || "User"}
+              className="h-10 w-10 rounded-full"
+              referrerPolicy="no-referrer"
+            />
+          ) : (
+            <div className="h-10 w-10 rounded-full bg-muted flex items-center justify-center">
+              <User className="h-5 w-5 text-muted-foreground" />
+            </div>
+          )}
+          <div>
+            <p className="text-sm font-medium">{name || "—"}</p>
+            <p className="text-xs text-muted-foreground">{email}</p>
+          </div>
         </div>
         {organization && (
           <div className="flex items-center gap-3">
@@ -38,12 +49,14 @@ export function ProfileCard({ name, email, organization, plan, createdAt }: Prop
             <span className="text-sm">{organization}</span>
           </div>
         )}
-        <div className="flex items-center gap-3">
-          <Calendar className="h-4 w-4 text-muted-foreground" />
-          <span className="text-sm text-muted-foreground">
-            Joined {new Date(createdAt).toLocaleDateString()}
-          </span>
-        </div>
+        {createdAt && (
+          <div className="flex items-center gap-3">
+            <Calendar className="h-4 w-4 text-muted-foreground" />
+            <span className="text-sm text-muted-foreground">
+              Joined {new Date(createdAt).toLocaleDateString()}
+            </span>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

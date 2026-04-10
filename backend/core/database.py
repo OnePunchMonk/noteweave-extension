@@ -1,17 +1,21 @@
 """
-core/database.py — Async Supabase client for user management, ext tokens, and usage tracking.
+core/database.py — Async PostgreSQL client (asyncpg) for user management,
+ext tokens, and usage tracking.
+
+Replaces Supabase with direct local PostgreSQL.
 """
 from __future__ import annotations
 
 import hashlib
 import secrets
 import uuid
+from datetime import datetime
 
-from supabase._async.client import AsyncClient, create_client
+import asyncpg
 
 from core.config import get_settings
 
-_client: AsyncClient | None = None
+_pool: asyncpg.Pool | None = None
 
 PLAN_LIMITS = {
     "free": 100_000,
@@ -20,12 +24,34 @@ PLAN_LIMITS = {
 }
 
 
-async def get_db() -> AsyncClient:
-    global _client
-    if _client is None:
+async def get_pool() -> asyncpg.Pool:
+    """Return (and lazily create) the global connection pool."""
+    global _pool
+    if _pool is None:
         s = get_settings()
-        _client = await create_client(s.supabase_url, s.supabase_key)
-    return _client
+        _pool = await asyncpg.create_pool(s.database_url, min_size=2, max_size=10)
+    return _pool
+
+
+async def close_pool() -> None:
+    """Shutdown the pool (call on app teardown)."""
+    global _pool
+    if _pool is not None:
+        await _pool.close()
+        _pool = None
+
+
+def _row_to_dict(row: asyncpg.Record | None) -> dict | None:
+    """Convert asyncpg Record to dict, stringifying UUIDs and datetimes for JSON."""
+    if row is None:
+        return None
+    d = dict(row)
+    for k, v in d.items():
+        if isinstance(v, uuid.UUID):
+            d[k] = str(v)
+        elif isinstance(v, datetime):
+            d[k] = v.isoformat()
+    return d
 
 
 # ── User CRUD ─────────────────────────────────────────────────────────────────
@@ -35,12 +61,11 @@ async def create_user_from_clerk(
     organization: str = "",
 ) -> dict:
     """Create or update a user from Clerk data. Handles duplicate emails gracefully."""
-    db = await get_db()
+    pool = await get_pool()
 
     # Check if user already exists by email
     existing = await get_user_by_email(email)
     if existing:
-        # Link the clerk_id if not already linked
         updates = {"clerk_id": clerk_id}
         if name and not existing.get("name"):
             updates["name"] = name
@@ -48,53 +73,68 @@ async def create_user_from_clerk(
             updates["avatar_url"] = avatar_url
         if organization and not existing.get("organization"):
             updates["organization"] = organization
-        await db.table("users").update(updates).eq("id", existing["id"]).execute()
+
+        set_clauses = ", ".join(f"{k} = ${i+2}" for i, k in enumerate(updates))
+        values = [existing["id"]] + list(updates.values())
+        async with pool.acquire() as conn:
+            await conn.execute(
+                f"UPDATE users SET {set_clauses} WHERE id = $1",
+                *values,
+            )
         existing.update(updates)
         return existing
 
-    row = {
-        "id": str(uuid.uuid4()),
-        "clerk_id": clerk_id,
-        "email": email,
-        "name": name,
-        "avatar_url": avatar_url,
-        "organization": organization,
-        "plan": "free",
-        "tokens_used": 0,
-        "tokens_limit": PLAN_LIMITS["free"],
-        "email_verified": False,
-    }
-    result = await db.table("users").insert(row).execute()
-    return result.data[0]
+    user_id = str(uuid.uuid4())
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """INSERT INTO users (id, clerk_id, email, name, avatar_url, organization, plan, tokens_used, tokens_limit, email_verified)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+               RETURNING *""",
+            uuid.UUID(user_id), clerk_id, email, name, avatar_url, organization,
+            "free", 0, PLAN_LIMITS["free"], False,
+        )
+    return _row_to_dict(row)
 
 
 async def get_user_by_clerk_id(clerk_id: str) -> dict | None:
-    db = await get_db()
-    result = await db.table("users").select("*").eq("clerk_id", clerk_id).execute()
-    return result.data[0] if result.data else None
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow("SELECT * FROM users WHERE clerk_id = $1", clerk_id)
+    return _row_to_dict(row)
 
 
 async def get_user_by_email(email: str) -> dict | None:
-    db = await get_db()
-    result = await db.table("users").select("*").eq("email", email).execute()
-    return result.data[0] if result.data else None
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow("SELECT * FROM users WHERE email = $1", email)
+    return _row_to_dict(row)
 
 
 async def get_user_by_id(user_id: str) -> dict | None:
-    db = await get_db()
-    result = await db.table("users").select("*").eq("id", user_id).execute()
-    return result.data[0] if result.data else None
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow("SELECT * FROM users WHERE id = $1", uuid.UUID(user_id))
+    return _row_to_dict(row)
 
 
 async def update_user(user_id: str, **fields) -> dict | None:
-    db = await get_db()
-    result = await db.table("users").update(fields).eq("id", user_id).execute()
-    return result.data[0] if result.data else None
+    if not fields:
+        return await get_user_by_id(user_id)
+    pool = await get_pool()
+    set_clauses = ", ".join(f"{k} = ${i+2}" for i, k in enumerate(fields))
+    values = [uuid.UUID(user_id)] + list(fields.values())
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            f"UPDATE users SET {set_clauses} WHERE id = $1 RETURNING *",  # noqa: S608
+            *values,
+        )
+    return _row_to_dict(row)
 
 
 async def delete_user(user_id: str) -> None:
-    db = await get_db()
-    await db.table("users").delete().eq("id", user_id).execute()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute("DELETE FROM users WHERE id = $1", uuid.UUID(user_id))
 
 
 async def update_user_plan(user_id: str, plan: str) -> dict | None:
@@ -112,52 +152,57 @@ def _hash_token(token: str) -> str:
 async def create_ext_token(user_id: str, name: str = "default") -> str:
     """Generate a new extension token. Returns the plaintext token (shown once)."""
     token = f"nw_ext_{secrets.token_urlsafe(32)}"
-    db = await get_db()
-    await db.table("ext_tokens").insert({
-        "user_id": user_id,
-        "token_hash": _hash_token(token),
-        "name": name,
-    }).execute()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO ext_tokens (user_id, token_hash, name) VALUES ($1, $2, $3)",
+            uuid.UUID(user_id), _hash_token(token), name,
+        )
     return token
 
 
 async def verify_ext_token(token: str) -> dict | None:
     """Verify an extension token. Returns user dict or None."""
     token_hash = _hash_token(token)
-    db = await get_db()
-    result = await db.table("ext_tokens").select(
-        "id, user_id, revoked"
-    ).eq("token_hash", token_hash).execute()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT id, user_id, revoked FROM ext_tokens WHERE token_hash = $1",
+            token_hash,
+        )
+        if not row or row["revoked"]:
+            return None
 
-    if not result.data:
-        return None
-    row = result.data[0]
-    if row["revoked"]:
-        return None
+        # Update last_used_at
+        await conn.execute(
+            "UPDATE ext_tokens SET last_used_at = now() WHERE id = $1",
+            row["id"],
+        )
 
-    # Update last_used_at
-    await db.table("ext_tokens").update(
-        {"last_used_at": "now()"}
-    ).eq("id", row["id"]).execute()
-
-    # Get the user
-    return await get_user_by_id(row["user_id"])
+    return await get_user_by_id(str(row["user_id"]))
 
 
 async def list_ext_tokens(user_id: str) -> list[dict]:
-    db = await get_db()
-    result = await db.table("ext_tokens").select(
-        "id, name, created_at, last_used_at, revoked"
-    ).eq("user_id", user_id).eq("revoked", False).order("created_at", desc=True).execute()
-    return result.data or []
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT id, name, created_at, last_used_at, revoked
+               FROM ext_tokens
+               WHERE user_id = $1 AND revoked = false
+               ORDER BY created_at DESC""",
+            uuid.UUID(user_id),
+        )
+    return [_row_to_dict(r) for r in rows]
 
 
 async def revoke_ext_token(token_id: str, user_id: str) -> bool:
-    db = await get_db()
-    result = await db.table("ext_tokens").update(
-        {"revoked": True}
-    ).eq("id", token_id).eq("user_id", user_id).execute()
-    return bool(result.data)
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        result = await conn.execute(
+            "UPDATE ext_tokens SET revoked = true WHERE id = $1 AND user_id = $2",
+            uuid.UUID(token_id), uuid.UUID(user_id),
+        )
+    return result != "UPDATE 0"
 
 
 # ── Token Usage Tracking ──────────────────────────────────────────────────────
@@ -166,29 +211,31 @@ async def log_token_usage(
     user_id: str, session_id: str, agent: str, model: str,
     input_tokens: int = 0, output_tokens: int = 0,
 ) -> None:
-    db = await get_db()
-    await db.table("token_usage").insert({
-        "user_id": user_id,
-        "session_id": session_id,
-        "agent": agent,
-        "model": model,
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-    }).execute()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """INSERT INTO token_usage (user_id, session_id, agent, model, input_tokens, output_tokens)
+               VALUES ($1, $2, $3, $4, $5, $6)""",
+            uuid.UUID(user_id), session_id, agent, model, input_tokens, output_tokens,
+        )
 
-    total = input_tokens + output_tokens
-    if total > 0:
-        await db.rpc("increment_tokens_used", {"uid": user_id, "amount": total}).execute()
+        total = input_tokens + output_tokens
+        if total > 0:
+            await conn.execute(
+                "SELECT increment_tokens_used($1, $2)",
+                uuid.UUID(user_id), total,
+            )
 
 
 async def get_user_usage(user_id: str) -> dict:
-    db = await get_db()
-    result = await db.table("users").select(
-        "tokens_used, tokens_limit"
-    ).eq("id", user_id).execute()
-    if not result.data:
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT tokens_used, tokens_limit FROM users WHERE id = $1",
+            uuid.UUID(user_id),
+        )
+    if not row:
         return {"tokens_used": 0, "tokens_limit": 0, "remaining": 0}
-    row = result.data[0]
     return {
         "tokens_used": row["tokens_used"],
         "tokens_limit": row["tokens_limit"],
@@ -198,21 +245,19 @@ async def get_user_usage(user_id: str) -> dict:
 
 async def get_usage_breakdown(user_id: str) -> list[dict]:
     """Get token usage grouped by agent and model."""
-    db = await get_db()
-    result = await db.table("token_usage").select(
-        "agent, model, input_tokens, output_tokens"
-    ).eq("user_id", user_id).execute()
-
-    breakdown: dict[str, dict] = {}
-    for row in (result.data or []):
-        key = f"{row['agent']}:{row['model']}"
-        if key not in breakdown:
-            breakdown[key] = {"agent": row["agent"], "model": row["model"], "input_tokens": 0, "output_tokens": 0, "calls": 0}
-        breakdown[key]["input_tokens"] += row["input_tokens"] or 0
-        breakdown[key]["output_tokens"] += row["output_tokens"] or 0
-        breakdown[key]["calls"] += 1
-
-    return list(breakdown.values())
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT agent, model,
+                      SUM(input_tokens)::int AS input_tokens,
+                      SUM(output_tokens)::int AS output_tokens,
+                      COUNT(*)::int AS calls
+               FROM token_usage
+               WHERE user_id = $1
+               GROUP BY agent, model""",
+            uuid.UUID(user_id),
+        )
+    return [_row_to_dict(r) for r in rows]
 
 
 async def check_quota(user_id: str) -> bool:

@@ -11,14 +11,18 @@
     const reviewPanel  = document.getElementById('review-panel');
     const approveBtn   = document.getElementById('btn-approve');
     const cycleBtn     = document.getElementById('btn-cycle');
-    const agentBadge   = document.getElementById('agent-badge');
-    const statusDot    = document.getElementById('status-dot');
-    const statusText   = document.getElementById('status-text');
+    const statusBadge  = document.getElementById('status-badge');
     const btnAttach    = document.getElementById('btn-attach');
     const btnSlash     = document.getElementById('btn-slash');
     const fileContext  = document.getElementById('file-context');
     const fileCtxText  = document.getElementById('file-context-text');
     let _pipelineActive = false;
+
+    // Capture welcome logo src for /clear re-render
+    const _welcomeLogoSrc = (() => {
+        const img = document.querySelector('.welcome-logo');
+        return img ? img.getAttribute('src') : '';
+    })();
 
     // Keys panel elements
     const btnKeys       = document.getElementById('btn-keys');
@@ -149,7 +153,7 @@
         const dateStr = new Date(sess.date).toLocaleString(undefined, {
             month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
         });
-        banner.innerHTML = `📂 Session from ${dateStr} — read only
+        banner.innerHTML = `Session from ${dateStr} — read only
             <button class="history-banner-new" id="btn-new-session">+ New session</button>`;
         messagesEl.appendChild(banner);
 
@@ -187,7 +191,6 @@
     // ── New-chat button ───────────────────────────────────────────────────────
     document.getElementById('btn-new-chat')?.addEventListener('click', () => {
         historyPanel.classList.add('hidden');
-        modesPanel.classList.add('hidden');
         startNewSession();
     });
 
@@ -200,43 +203,38 @@
         historyPanel.classList.toggle('hidden');
         if (!historyPanel.classList.contains('hidden')) {
             keysPanel.classList.add('hidden');
-            modesPanel.classList.add('hidden');
             renderHistoryList();
         }
     });
 
-    // ── Modes panel ───────────────────────────────────────────────────────────
-    const modesPanel       = document.getElementById('modes-panel');
-    const btnMode          = document.getElementById('btn-mode');
+    // ── Mode & agent (controlled via slash commands) ──────────────────────────
     const toolApprovalPanel = document.getElementById('tool-approval-panel');
     const btnToolApprove   = document.getElementById('btn-tool-approve');
     const btnToolDeny      = document.getElementById('btn-tool-deny');
+    const btnMode          = document.getElementById('btn-mode');
+    const modesPanel       = document.getElementById('modes-panel');
 
-    let currentMode   = 'auto';   // 'ask' | 'auto' | 'plan'
-    let currentEffort = 'medium'; // 'low' | 'medium' | 'high'
+    let currentMode   = 'auto';
+    let currentEffort = 'medium';
     let _pendingToolCallId = null;
+    const _savedState = vscode.getState() || {};
+    let currentTargetAgent = _savedState.targetAgent || 'auto';
 
     const MODE_LABELS = { ask: 'ask', auto: 'auto', plan: 'plan' };
 
     function setMode(mode) {
         currentMode = mode;
         btnMode.textContent = MODE_LABELS[mode] || mode;
-        btnMode.className = `input-icon-btn mode-btn ${mode}`;
-
+        btnMode.className = 'input-tool-btn mode-btn ' + mode;
         // Update checkmarks
         modesPanel.querySelectorAll('.mode-item').forEach(item => {
-            const check = item.querySelector('.mode-check');
             const isSelected = item.dataset.mode === mode;
             item.classList.toggle('selected', isSelected);
-            check.classList.toggle('hidden', !isSelected);
         });
-
-        // Notify backend
         vscode.postMessage({ type: 'agent_mode', mode, effort: currentEffort });
         modesPanel.classList.add('hidden');
     }
 
-    // Init default selection
     setMode('auto');
 
     btnMode.addEventListener('click', (e) => {
@@ -252,18 +250,8 @@
         item.addEventListener('click', () => setMode(item.dataset.mode));
     });
 
-    modesPanel.querySelectorAll('.effort-pill').forEach(pill => {
-        pill.addEventListener('click', () => {
-            modesPanel.querySelectorAll('.effort-pill').forEach(p => p.classList.remove('active'));
-            pill.classList.add('active');
-            currentEffort = pill.dataset.effort;
-            vscode.postMessage({ type: 'agent_mode', mode: currentMode, effort: currentEffort });
-        });
-    });
-
-    // Close modes panel when clicking outside
     document.addEventListener('click', (e) => {
-        if (!modesPanel.contains(e.target) && e.target !== btnMode) {
+        if (!modesPanel.contains(e.target) && !btnMode.contains(e.target)) {
             modesPanel.classList.add('hidden');
         }
     });
@@ -283,14 +271,20 @@
 
     function showToolApproval(tool, args, callId) {
         _pendingToolCallId = callId;
-        const icon = { read_file: '📄', write_file: '✏️', bash: '⬡', grep: '🔍' }[tool] || '⚙';
+        const svgIcons = {
+            read_file: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>',
+            write_file: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg>',
+            bash: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+            grep: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+        };
+        const iconSvg = svgIcons[tool] || '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
         let argPreview = args;
         try {
             const parsed = JSON.parse(args);
             argPreview = parsed.command || parsed.path || parsed.pattern || args;
         } catch (_) {}
 
-        toolApprovalPanel.querySelector('.tool-approval-icon').textContent = icon;
+        toolApprovalPanel.querySelector('.tool-approval-icon').innerHTML = iconSvg;
         toolApprovalPanel.querySelector('.tool-approval-name').textContent = tool;
         toolApprovalPanel.querySelector('.tool-approval-args').textContent = String(argPreview).slice(0, 80);
         toolApprovalPanel.classList.remove('hidden');
@@ -302,7 +296,6 @@
         keysPanel.classList.toggle('hidden');
         if (!keysPanel.classList.contains('hidden')) {
             historyPanel.classList.add('hidden');
-            modesPanel.classList.add('hidden');
         }
     });
 
@@ -322,52 +315,6 @@
             openai_api_key:    keyOpenAI.value.trim(),
             s2_api_key:        keyS2.value.trim(),
         });
-    });
-
-    // ── Agent selector ────────────────────────────────────────────────────────
-    const agentSelectBtn  = document.getElementById('btn-agent-select');
-    const agentDropdown   = document.getElementById('agent-dropdown');
-    const _savedState = vscode.getState() || {};
-    let currentTargetAgent = _savedState.targetAgent || 'auto';
-
-    agentSelectBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        agentDropdown.classList.toggle('hidden');
-        if (!agentDropdown.classList.contains('hidden')) {
-            modesPanel.classList.add('hidden');
-            keysPanel.classList.add('hidden');
-            historyPanel.classList.add('hidden');
-        }
-    });
-
-    // Restore agent selector UI from persisted state
-    if (currentTargetAgent !== 'auto') {
-        agentDropdown.querySelectorAll('.agent-opt').forEach(o => o.classList.remove('selected'));
-        const saved = agentDropdown.querySelector(`.agent-opt[data-agent="${currentTargetAgent}"]`);
-        if (saved) { saved.classList.add('selected'); }
-        const labelEl = agentSelectBtn.querySelector('.agent-label');
-        if (labelEl) { labelEl.textContent = currentTargetAgent; }
-        agentSelectBtn.classList.toggle('targeted', true);
-    }
-
-    agentDropdown.querySelectorAll('.agent-opt').forEach(opt => {
-        opt.addEventListener('click', () => {
-            currentTargetAgent = opt.dataset.agent;
-            agentDropdown.querySelectorAll('.agent-opt').forEach(o => o.classList.remove('selected'));
-            opt.classList.add('selected');
-            const labelEl = agentSelectBtn.querySelector('.agent-label');
-            if (labelEl) { labelEl.textContent = currentTargetAgent; }
-            agentSelectBtn.classList.toggle('targeted', currentTargetAgent !== 'auto');
-            agentDropdown.classList.add('hidden');
-            // Persist selection
-            vscode.setState({ ...(vscode.getState() || {}), targetAgent: currentTargetAgent });
-        });
-    });
-
-    document.addEventListener('click', (e) => {
-        if (!agentDropdown.contains(e.target) && e.target !== agentSelectBtn) {
-            agentDropdown.classList.add('hidden');
-        }
     });
 
     // ── @ file picker ─────────────────────────────────────────────────────────
@@ -412,11 +359,11 @@
             const parts = f.split('/');
             const name  = parts.pop();
             const dir   = parts.join('/');
-            item.innerHTML = `<span class="fp-icon">📄</span>
+            item.innerHTML = `<span class="fp-icon"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg></span>
                 <span class="fp-name" title="${escapeHtml(f)}">
-                  ${escapeHtml(name)}<span style="color:var(--faint);font-size:9px"> ${escapeHtml(dir)}</span>
+                  ${escapeHtml(name)}<span class="fp-dir"> ${escapeHtml(dir)}</span>
                 </span>
-                ${_selectedFiles.includes(f) ? '<span class="fp-check">✓</span>' : ''}`;
+                ${_selectedFiles.includes(f) ? '<span class="fp-check"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>' : ''}`;
             item.addEventListener('click', () => toggleFileSelection(f));
             filePickerList.appendChild(item);
         });
@@ -444,9 +391,9 @@
             const chip = document.createElement('div');
             chip.className = 'file-chip';
             const name = path.split('/').pop();
-            chip.innerHTML = `<span class="fp-icon" style="font-size:10px">📄</span>
+            chip.innerHTML = `<span class="fp-icon"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg></span>
                 <span class="file-chip-name" title="${escapeHtml(path)}">${escapeHtml(name)}</span>
-                <button class="file-chip-remove" title="Remove">✕</button>`;
+                <button class="file-chip-remove" title="Remove"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>`;
             chip.querySelector('.file-chip-remove').addEventListener('click', () => {
                 _selectedFiles = _selectedFiles.filter(p => p !== path);
                 renderFileChips();
@@ -532,7 +479,7 @@
 
         // Show file chips in the user message preview
         const fileNote = _selectedFiles.length
-            ? `\n\n📎 ${_selectedFiles.map(f => f.split('/').pop()).join(', ')}`
+            ? `\n\nAttached: ${_selectedFiles.map(f => f.split('/').pop()).join(', ')}`
             : '';
         appendUserMessage(text + fileNote);
         vscode.postMessage({
@@ -569,11 +516,32 @@
 
     // / button toggles slash command menu
     const slashMenu = document.getElementById('slash-menu');
+    let currentSlashCmd = '/research';
     if (btnSlash && slashMenu) {
         btnSlash.addEventListener('click', (e) => {
             e.stopPropagation();
             slashMenu.classList.toggle('hidden');
         });
+
+        function setSlashCmd(cmd) {
+            currentSlashCmd = cmd;
+            // Update button label (strip leading /)
+            const label = btnSlash.querySelector('.slash-label');
+            if (label) { label.textContent = cmd.replace(/^\//, ''); }
+            // Update selected state in menu
+            slashMenu.querySelectorAll('.slash-item').forEach(el => {
+                el.classList.toggle('selected', el.dataset.cmd === cmd);
+            });
+            // Update placeholder text based on mode
+            const placeholders = {
+                '/research': 'Describe your research topic or question…',
+                '/plan':     'Describe an experiment idea to plan…',
+                '/code':     'What experiment should I write and run?',
+                '/draft':    'What paper section should I draft?',
+                '/review':   'Paste or describe the draft to review…',
+            };
+            inputEl.placeholder = placeholders[cmd] || 'What do you want to research?';
+        }
 
         slashMenu.querySelectorAll('.slash-item').forEach(item => {
             item.addEventListener('click', () => {
@@ -584,9 +552,9 @@
                     messagesEl.innerHTML = '';
                     // Re-add welcome screen
                     messagesEl.innerHTML = `<div id="welcome-screen">
-                        <div class="welcome-mascot"><svg width="80" height="80" viewBox="0 0 80 80" fill="none"><rect x="20" y="15" width="40" height="50" rx="6" fill="var(--vscode-editor-background, #1a1717)" stroke="currentColor" stroke-width="2" opacity="0.8"/><line x1="28" y1="28" x2="52" y2="28" stroke="currentColor" stroke-width="1.5" opacity="0.3"/><line x1="28" y1="35" x2="48" y2="35" stroke="currentColor" stroke-width="1.5" opacity="0.3"/><line x1="28" y1="42" x2="50" y2="42" stroke="currentColor" stroke-width="1.5" opacity="0.3"/><circle cx="33" cy="22" r="2.5" fill="currentColor" opacity="0.9"/><circle cx="47" cy="22" r="2.5" fill="currentColor" opacity="0.9"/><path d="M36 56 Q40 60 44 56" stroke="currentColor" stroke-width="1.5" fill="none" opacity="0.7"/><path d="M54 12 Q62 5 58 18 L54 25" stroke="#e8a838" stroke-width="2" fill="none"/></svg></div>
-                        <div class="welcome-title">NoteWeave</div>
-                        <div class="welcome-subtitle">Chat cleared</div>
+                        <img class="welcome-logo" src="${_welcomeLogoSrc}" alt="NoteWeave" />
+                        <div class="welcome-title">Research with Noteweave</div>
+                        <div class="welcome-sub">Plan experiments, search literature, write code, and draft papers.</div>
                     </div>`;
                     currentSessionMsgs = [];
                     inputEl.focus();
@@ -600,7 +568,7 @@
                     return;
                 }
 
-                // For agent commands, map to the right agent and set input
+                // For pipeline commands, set as current and map to agent
                 const agentMap = {
                     '/research': { agent: 'auto', text: '' },
                     '/plan': { agent: 'planner', text: '' },
@@ -610,16 +578,9 @@
                 };
                 const mapping = agentMap[cmd];
                 if (mapping) {
-                    // Set the agent selector
+                    setSlashCmd(cmd);
                     currentTargetAgent = mapping.agent;
-                    const labelEl = agentSelectBtn.querySelector('.agent-label');
-                    if (labelEl) { labelEl.textContent = currentTargetAgent; }
-                    agentSelectBtn.classList.toggle('targeted', currentTargetAgent !== 'auto');
-                    agentDropdown.querySelectorAll('.agent-opt').forEach(o => {
-                        o.classList.toggle('selected', o.dataset.agent === currentTargetAgent);
-                    });
                     vscode.setState({ ...(vscode.getState() || {}), targetAgent: currentTargetAgent });
-
                     inputEl.value = mapping.text;
                     inputEl.focus();
                 }
@@ -628,7 +589,7 @@
 
         // Close slash menu on outside click
         document.addEventListener('click', (e) => {
-            if (!slashMenu.contains(e.target) && e.target !== btnSlash) {
+            if (!slashMenu.contains(e.target) && !btnSlash.contains(e.target)) {
                 slashMenu.classList.add('hidden');
             }
         });
@@ -638,12 +599,12 @@
         _pipelineActive = active;
         // Toggle send button icon between ↑ (send) and ■ (stop)
         if (active) {
-            sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+            sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>';
             sendBtn.title = 'Stop (Esc)';
             sendBtn.classList.add('stop-active');
             sendBtn.disabled = false;
         } else {
-            sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+            sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>';
             sendBtn.title = 'Send (Enter)';
             sendBtn.classList.remove('stop-active');
         }
@@ -685,7 +646,7 @@
 
             case 'keys_saved': {
                 const statusEl = document.getElementById('keys-status');
-                statusEl.textContent = '✓ Saved';
+                statusEl.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Saved';
                 setTimeout(() => { statusEl.textContent = ''; }, 2000);
                 break;
             }
@@ -805,7 +766,7 @@
                 break;
 
             case 'login_success':
-                appendSystemMessage('✓ Logged in successfully.');
+                appendSystemMessage('Logged in successfully.');
                 break;
 
             case 'tool_call':
@@ -891,7 +852,7 @@
             case 'done':
                 finalizeStream();
                 sendBtn.disabled = false;
-                appendSystemMessage(`✓ ${msg.message}`);
+                appendSystemMessage(msg.message);
                 setStatus('done', 'done');
                 setAgent('system');
                 if (_currentGroup) { _currentGroup.classList.add('done'); }
@@ -915,17 +876,31 @@
 
     // ── Status indicator ──────────────────────────────────────────────────────
     function setStatus(label, dotClass) {
-        statusText.textContent = label;
-        statusDot.className = `status-dot ${dotClass || ''}`.trim();
         const active = dotClass === 'active' || dotClass === 'thinking' || label === 'waiting for answer';
         _setPipelineActive(active);
+
+        // Update header status badge
+        if (statusBadge) {
+            if (dotClass === 'disconnected' || label === 'offline') {
+                statusBadge.className = 'offline';
+                statusBadge.innerHTML = '<span class="status-badge-dot"></span>offline';
+                statusBadge.title = 'Backend is unreachable';
+            } else if (active) {
+                statusBadge.className = 'active';
+                statusBadge.innerHTML = '<span class="status-badge-dot"></span>' + label;
+                statusBadge.title = 'Agent is working on your request';
+            } else {
+                statusBadge.className = '';
+                statusBadge.innerHTML = '<span class="status-badge-dot"></span>operational';
+                statusBadge.title = 'All services are operational';
+            }
+        }
     }
 
     // ── DOM helpers ───────────────────────────────────────────────────────────
 
     function setAgent(agent) {
-        agentBadge.textContent = `● ${agent}`;
-        agentBadge.className = agent;
+        // Agent badge removed — no-op
     }
 
     function hideWelcome() {
@@ -1140,7 +1115,7 @@
     function appendToolResult(_tool, result) {
         if (!_lastToolBlock) { return; }
         const status = _lastToolBlock.querySelector('.tool-status');
-        if (status) { status.textContent = '✓'; status.className = 'tool-status tool-done'; }
+        if (status) { status.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'; status.className = 'tool-status tool-done'; }
         const outText = _lastToolBlock.querySelector('.tool-out-text');
         const outDiv = _lastToolBlock.querySelector('.tool-out');
         if (outText && outDiv) {
@@ -1206,11 +1181,11 @@
                     <span class="restart-last-label">Last session (${dateStr}):</span>
                     <span class="restart-last-preview">${escapeHtml(last.preview)}</span>
                 </div>
-                <button class="restart-resume-btn" id="btn-resume-session">↩ Resume this context</button>`;
+                <button class="restart-resume-btn" id="btn-resume-session">Resume this context</button>`;
         }
 
         banner.innerHTML = `
-            <div class="restart-title">⚠ Backend restarted — session reset</div>
+            <div class="restart-title">Backend restarted — session reset</div>
             <div class="restart-sub">Previous pipeline state was lost. Start a new research goal below.</div>
             ${resumeHtml}`;
         messagesEl.appendChild(banner);
@@ -1247,7 +1222,7 @@
         <div class="msg-body dataset-picker">`;
 
         if (fromInstructions && suggested) {
-            html += `<p>📄 Dataset found in instructions: <strong>[${escapeHtml(suggested.source)}] ${escapeHtml(suggested.id)}</strong></p>
+            html += `<p>Dataset found in instructions: <strong>[${escapeHtml(suggested.source)}] ${escapeHtml(suggested.id)}</strong></p>
             <div class="ds-btn-row">
                 <button class="ds-btn ds-use-suggested">Use this dataset</button>
                 <button class="ds-btn ds-search-other">Search for a different one</button>
@@ -1255,7 +1230,7 @@
             </div>`;
         } else {
             if (results.length > 0) {
-                html += `<p>🔍 Found ${results.length} datasets. Pick one or enter manually:</p>
+                html += `<p>Found ${results.length} datasets. Pick one or enter manually:</p>
                 <table class="ds-table">
                     <thead><tr><th>#</th><th>Source</th><th>ID</th><th>Description</th></tr></thead>
                     <tbody>`;

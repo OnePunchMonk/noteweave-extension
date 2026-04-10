@@ -26,7 +26,7 @@ async function api<T = unknown>(path: string, opts: FetchOptions = {}): Promise<
   return res.json() as Promise<T>;
 }
 
-// ── Auth (Clerk JWT → backend verification) ──────────────────────────────
+// ── Auth (JWT → backend verification) ───────────────────────────────────
 
 export async function verifyToken(token: string) {
   return api<{

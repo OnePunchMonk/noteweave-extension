@@ -2,18 +2,19 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useUser, useAuth } from "@clerk/nextjs";
 import { Loader2, Building2 } from "lucide-react";
 
+import { useAuth } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:7432";
+
 export default function OnboardingPage() {
   const router = useRouter();
-  const { user, isLoaded } = useUser();
-  const { getToken } = useAuth();
+  const { token, isLoaded, isSignedIn } = useAuth();
   const [organization, setOrganization] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -22,31 +23,16 @@ export default function OnboardingPage() {
     setLoading(true);
 
     try {
-      // Save org to Clerk user metadata
-      await user?.update({
-        publicMetadata: { organization },
-      });
-
-      // Also sync to backend/Supabase
-      const jwt = await getToken();
-      if (jwt) {
-        const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:7432";
-        // Verify token triggers user sync, then update org separately
-        // Verify token syncs user to Supabase, then update profile
-        await fetch(`${API}/auth/verify-token`, {
-          method: "POST",
-          headers: { "Authorization": `Bearer ${jwt}` },
-        });
-        await fetch(`${API}/users/me`, {
+      if (token) {
+        await fetch(`${API_URL}/users/me`, {
           method: "PUT",
           headers: {
-            "Authorization": `Bearer ${jwt}`,
+            Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ organization }),
         });
       }
-
       router.push("/dashboard");
     } catch {
       router.push("/dashboard");

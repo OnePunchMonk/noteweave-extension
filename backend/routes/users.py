@@ -151,25 +151,14 @@ async def revoke_my_token(token_id: str, user: dict = Depends(require_auth)):
 
 @router.delete("/me")
 async def delete_my_account(user: dict = Depends(require_auth)):
-    """Permanently delete user account, all tokens, and usage data.
-    Also deletes the user from Clerk."""
+    """Permanently delete user account, all tokens, and usage data."""
     from core.database import delete_user
-    from core.auth import _get_clerk
 
     user_full = await get_user_by_id(user["user_id"])
     if not user_full:
         raise HTTPException(status_code=404, detail="User not found")
 
-    # Delete from Clerk
-    clerk_id = user_full.get("clerk_id")
-    if clerk_id:
-        try:
-            clerk = _get_clerk()
-            clerk.users.delete(user_id=clerk_id)
-        except Exception:
-            pass  # Clerk deletion is best-effort
-
-    # Delete from Supabase (CASCADE deletes ext_tokens + token_usage via FK)
+    # CASCADE deletes ext_tokens + token_usage via FK
     await delete_user(user["user_id"])
     return {"message": "Account deleted."}
 

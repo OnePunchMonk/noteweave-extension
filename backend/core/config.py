@@ -1,5 +1,7 @@
 """
 core/config.py — App-wide settings loaded from .env file.
+
+Supports --local and --prod modes with different ports.
 """
 from __future__ import annotations
 
@@ -19,36 +21,44 @@ class Settings(BaseSettings):
     # JWT
     jwt_secret: str = "noteweave-dev-secret-change-in-prod"
 
-    # Supabase
-    supabase_url: str = ""
-    supabase_key: str = ""
+    # PostgreSQL (replaces Supabase)
+    database_url: str = "postgresql://noteweave:noteweave_pass_2024@localhost:5432/noteweave"
 
     # Redis
     redis_url: str = "redis://localhost:6379/0"
 
-    # Clerk
-    clerk_secret_key: str = ""
-    clerk_publishable_key: str = ""
-    clerk_webhook_secret: str = ""
+    # Google OAuth
+    google_client_id: str = ""
+    google_client_secret: str = ""
 
-    # Embedding API
-    embedding_api_url: str = "https://platforms.noteweave.io/embed"
-    embedding_api_key: str = ""
+    # SMTP (for email verification)
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_pass: str = ""
+    smtp_from: str = "noreply@noteweave.io"
 
     # Frontend URL (for OAuth callback redirects)
     frontend_url: str = "http://localhost:3000"
 
-    # Backend mode
-    noteweave_backend: str = "closesource"
+    # Backend mode: "local" or "prod"
+    mode: str = "local"
 
     # Hypothesis agent
     use_extractor: bool = False
 
     # Server
     host: str = "0.0.0.0"
-    port: int = 7432
+    port: int = 7432  # overridden by mode: local=7432, prod=7433
 
     model_config = {"env_file": ".env", "extra": "ignore"}
+
+
+# Port mapping per mode
+MODE_PORTS = {
+    "local": 7432,
+    "prod": 7433,
+}
 
 
 @lru_cache
@@ -59,7 +69,6 @@ def get_settings() -> Settings:
 def apply_env() -> None:
     """Push settings into os.environ so all modules pick them up."""
     s = get_settings()
-    os.environ.setdefault("NOTEWEAVE_BACKEND", s.noteweave_backend)
     if s.anthropic_api_key:
         os.environ.setdefault("ANTHROPIC_API_KEY", s.anthropic_api_key)
     if s.openai_api_key:
