@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     smtp_pass: str = ""
     smtp_from: str = "noreply@noteweave.io"
 
+    # Basic auth for browser access (docs/swagger)
+    docs_user: str = ""
+    docs_pass: str = ""
+
     # Frontend URL (for OAuth callback redirects)
     frontend_url: str = "http://localhost:3000"
 

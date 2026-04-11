@@ -38,6 +38,10 @@ export default function DashboardPage() {
   const loadData = useCallback(async (jwt: string) => {
     try {
       const p = await verifyToken(jwt);
+      if (!p.organization) {
+        router.push("/onboarding");
+        return;
+      }
       setProfile(p as unknown as Profile);
 
       const [u, pl, tk] = await Promise.all([

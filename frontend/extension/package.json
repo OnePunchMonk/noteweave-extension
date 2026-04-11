@@ -2,8 +2,14 @@
   "name": "noteweave",
   "displayName": "NoteWeave",
   "description": "AI research agent: hypothesis → experiments → paper, inside VSCode.",
-  "version": "0.1.0",
+  "version": "0.1.3",
   "publisher": "noteweave",
+  "icon": "media/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Sj0605-DataSci/noteweave-extension"
+  },
+  "license": "MIT",
   "engines": { "vscode": "^1.85.0" },
   "categories": ["AI", "Other"],
   "activationEvents": ["onStartupFinished"],
@@ -42,12 +48,12 @@
       "properties": {
         "noteweave.serverUrl": {
           "type": "string",
-          "default": "ws://localhost:7432",
-          "description": "NoteWeave backend server URL (ws:// for WebSocket)"
+          "default": "wss://api.noteweave.io",
+          "description": "NoteWeave backend server URL (wss:// for WebSocket)"
         },
         "noteweave.dashboardUrl": {
           "type": "string",
-          "default": "http://localhost:3000",
+          "default": "https://apps.noteweave.io",
           "description": "NoteWeave dashboard URL (for sign in / sign up)"
         }
       }

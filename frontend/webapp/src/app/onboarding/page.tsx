@@ -41,10 +41,6 @@ export default function OnboardingPage() {
     }
   }
 
-  function handleSkip() {
-    router.push("/dashboard");
-  }
-
   if (!isLoaded) {
     return (
       <div className="flex min-h-full items-center justify-center">
@@ -80,18 +76,10 @@ export default function OnboardingPage() {
               </div>
             </div>
 
-            <Button type="submit" className="w-full" disabled={loading}>
+            <Button type="submit" className="w-full" disabled={loading || !organization.trim()}>
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Continue to Dashboard
             </Button>
-
-            <button
-              type="button"
-              onClick={handleSkip}
-              className="w-full text-center text-sm text-muted-foreground hover:text-foreground"
-            >
-              Skip for now
-            </button>
           </form>
         </CardContent>
       </Card>

@@ -21,7 +21,7 @@ type AuthContextType = {
   login: (email: string, password: string) => Promise<{ needsVerification?: boolean }>;
   signup: (email: string, password: string, name: string) => Promise<void>;
   verifyEmail: (email: string, code: string) => Promise<void>;
-  loginWithGoogle: (code: string, redirectUri: string) => Promise<void>;
+  loginWithGoogle: (code: string, redirectUri: string) => Promise<{ needs_onboarding?: boolean }>;
   logout: () => void;
   getGoogleClientId: () => Promise<string>;
 };
@@ -150,6 +150,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       plan: data.plan,
       avatar_url: data.avatar_url,
     });
+    return { needs_onboarding: !!data.needs_onboarding };
   }, [saveAuth]);
 
   const logout = useCallback(() => {

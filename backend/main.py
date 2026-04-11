@@ -14,9 +14,12 @@ from __future__ import annotations
 import argparse
 from contextlib import asynccontextmanager
 
+import secrets
+
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 
 from core.config import apply_env, get_settings, MODE_PORTS
 from routes.health import router as health_router
@@ -44,6 +47,40 @@ app = FastAPI(
     version="0.3.0",
     lifespan=lifespan,
 )
+
+# ── Basic Auth gate for browser access (docs, openapi.json, root) ────────────
+# API endpoints work normally via headers — this only blocks browser snooping.
+
+BROWSER_PATHS = {"/", "/docs", "/redoc", "/openapi.json"}
+
+
+@app.middleware("http")
+async def basic_auth_for_browser(request: Request, call_next):
+    s = get_settings()
+    # Only gate browser paths, and only if credentials are configured
+    if s.docs_user and request.url.path in BROWSER_PATHS:
+        import base64
+        auth = request.headers.get("authorization", "")
+        if not auth.startswith("Basic "):
+            return Response(
+                status_code=401,
+                headers={"WWW-Authenticate": 'Basic realm="NoteWeave API"'},
+                content="Unauthorized",
+            )
+        try:
+            decoded = base64.b64decode(auth.split(" ", 1)[1]).decode()
+            user, pwd = decoded.split(":", 1)
+            if not (secrets.compare_digest(user, s.docs_user)
+                    and secrets.compare_digest(pwd, s.docs_pass)):
+                raise ValueError()
+        except Exception:
+            return Response(
+                status_code=401,
+                headers={"WWW-Authenticate": 'Basic realm="NoteWeave API"'},
+                content="Invalid credentials",
+            )
+    return await call_next(request)
+
 
 app.add_middleware(
     CORSMiddleware,

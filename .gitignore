@@ -29,6 +29,12 @@ frontend/webapp/.env.local
 .DS_Store
 Thumbs.db
 
+# Graphify
+graphify-out/cache/
+
 # Misc
 *.log
 *.tmp
+.vsce-token
+frontend/extension/noteweave-0.1.2.vsix
+frontend/extension/noteweave-0.1.0.vsix

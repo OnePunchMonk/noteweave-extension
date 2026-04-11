@@ -20,7 +20,9 @@ function GoogleCallbackInner() {
 
     const redirectUri = `${window.location.origin}/auth/google/callback`;
     loginWithGoogle(code, redirectUri)
-      .then(() => router.push("/dashboard"))
+      .then((result) => {
+        router.push(result?.needs_onboarding ? "/onboarding" : "/dashboard");
+      })
       .catch((err) => setError(err instanceof Error ? err.message : "Google login failed"));
   }, [searchParams, loginWithGoogle, router]);
 

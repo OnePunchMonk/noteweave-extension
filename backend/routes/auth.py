@@ -253,6 +253,7 @@ async def google_auth(req: GoogleAuthRequest):
         "name": user.get("name", ""),
         "avatar_url": user.get("avatar_url", ""),
         "plan": user.get("plan", "free"),
+        "needs_onboarding": not bool(user.get("organization")),
     }
 
 
