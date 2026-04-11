@@ -220,12 +220,26 @@
     const _savedState = vscode.getState() || {};
     let currentTargetAgent = _savedState.targetAgent || 'auto';
 
-    const MODE_LABELS = { ask: 'ask', auto: 'auto', plan: 'plan' };
+    const MODE_LABELS = { ask: 'Ask', auto: 'Auto', plan: 'Scheme' };
+    const MODE_ICONS = {
+        auto: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>',
+        ask:  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>',
+        plan: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 14h6"/><path d="M9 18h6"/></svg>',
+    };
 
     function setMode(mode) {
         currentMode = mode;
-        btnMode.textContent = MODE_LABELS[mode] || mode;
+        const icon = btnMode.querySelector('.mode-btn-icon');
+        const label = btnMode.querySelector('.mode-btn-label');
+        if (icon && MODE_ICONS[mode]) { icon.outerHTML = MODE_ICONS[mode].replace('<svg', '<svg class="mode-btn-icon"'); }
+        if (label) { label.textContent = MODE_LABELS[mode] || mode; }
         btnMode.className = 'input-tool-btn mode-btn ' + mode;
+        // Update input area accent color
+        const inputArea = document.getElementById('input-area');
+        if (inputArea) {
+            inputArea.classList.remove('mode-auto', 'mode-ask', 'mode-plan');
+            inputArea.classList.add('mode-' + mode);
+        }
         // Update checkmarks
         modesPanel.querySelectorAll('.mode-item').forEach(item => {
             const isSelected = item.dataset.mode === mode;
@@ -378,6 +392,7 @@
         }
         renderFilePickerList(fileSearchInput.value);
         renderFileChips();
+        updateSendBtn();
     }
 
     function renderFileChips() {
@@ -419,6 +434,8 @@
             _atStart = pos - 1;
             openFilePicker();
         }
+        // Toggle send button disabled state
+        updateSendBtn();
     });
 
     fileSearchInput.addEventListener('input', () => {
@@ -527,7 +544,7 @@
             currentSlashCmd = cmd;
             // Update button label (strip leading /)
             const label = btnSlash.querySelector('.slash-label');
-            if (label) { label.textContent = cmd.replace(/^\//, ''); }
+            if (label) { const raw = cmd.replace(/^\//, ''); label.textContent = raw.charAt(0).toUpperCase() + raw.slice(1); }
             // Update selected state in menu
             slashMenu.querySelectorAll('.slash-item').forEach(el => {
                 el.classList.toggle('selected', el.dataset.cmd === cmd);
@@ -607,8 +624,17 @@
             sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>';
             sendBtn.title = 'Send (Enter)';
             sendBtn.classList.remove('stop-active');
+            updateSendBtn();
         }
     }
+
+    function updateSendBtn() {
+        if (_pipelineActive) return; // stop button always enabled
+        const hasText  = inputEl.value.trim().length > 0;
+        const hasFiles = _selectedFiles && _selectedFiles.length > 0;
+        sendBtn.disabled = !(hasText || hasFiles);
+    }
+
     inputEl.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
@@ -883,15 +909,15 @@
         if (statusBadge) {
             if (dotClass === 'disconnected' || label === 'offline') {
                 statusBadge.className = 'offline';
-                statusBadge.innerHTML = '<span class="status-badge-dot"></span>offline';
+                statusBadge.innerHTML = '<span class="status-badge-dot"></span>Offline';
                 statusBadge.title = 'Backend is unreachable';
             } else if (active) {
                 statusBadge.className = 'active';
-                statusBadge.innerHTML = '<span class="status-badge-dot"></span>' + label;
+                statusBadge.innerHTML = '<span class="status-badge-dot"></span>' + label.charAt(0).toUpperCase() + label.slice(1);
                 statusBadge.title = 'Agent is working on your request';
             } else {
                 statusBadge.className = '';
-                statusBadge.innerHTML = '<span class="status-badge-dot"></span>operational';
+                statusBadge.innerHTML = '<span class="status-badge-dot"></span>Operational';
                 statusBadge.title = 'All services are operational';
             }
         }
