@@ -44,6 +44,8 @@
     let currentSessionMsgs = [];    // messages in current live session (for saving)
     let viewingHistory     = false;  // true when showing a past session
     let _waitingForAnswer  = false;  // true when agent asked ask_user, next send = answer
+    let _lastAskUserQuestion = '';   // deduplicate consecutive ask_user questions
+    let _lastThoughtDiv = null;      // track last thought div so we can remove it if ask_user follows
 
     // ── Pipeline bar ──────────────────────────────────────────────────────────
     const AGENT_TO_STAGE = {
@@ -589,6 +591,7 @@
                 const agentMap = {
                     '/research': { agent: 'auto', text: '' },
                     '/plan': { agent: 'planner', text: '' },
+                    '/hypothesis': { agent: 'hypothesis', text: '' },
                     '/code': { agent: 'coding', text: '' },
                     '/draft': { agent: 'draft', text: '' },
                     '/review': { agent: 'reviewer', text: '' },
@@ -719,6 +722,10 @@
                         actionText = t.replace('Action:', '').trim();
                     }
                 }
+                // If no Thought: prefix found, use the full text as thought
+                if (!thoughtText && !actionText && msg.text) {
+                    thoughtText = msg.text.trim();
+                }
 
                 // Skip rendering entirely if action is ask_user — the action block shows the question
                 if (actionText === 'ask_user') { break; }
@@ -756,6 +763,7 @@
                 } else {
                     messagesEl.appendChild(thoughtDiv);
                 }
+                _lastThoughtDiv = thoughtDiv;
                 scrollToBottom();
                 break;
             }
@@ -763,10 +771,19 @@
             case 'action': {
                 finalizeStream();
                 if (msg.tool === 'ask_user') {
+                    const question = msg.args?.question || '';
+                    // Deduplicate consecutive identical ask_user questions
+                    if (question === _lastAskUserQuestion) { break; }
+                    _lastAskUserQuestion = question;
+                    // Remove the preceding thought div since ask_user shows the question itself
+                    if (_lastThoughtDiv) {
+                        _lastThoughtDiv.remove();
+                        _lastThoughtDiv = null;
+                    }
                     // Show question prominently + enable input
                     const qDiv = document.createElement('div');
                     qDiv.className = 'ask-user-block';
-                    qDiv.textContent = msg.args?.question || '';
+                    qDiv.textContent = question;
                     if (_currentGroupContent) {
                         _currentGroupContent.appendChild(qDiv);
                     } else {

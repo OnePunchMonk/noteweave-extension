@@ -98,6 +98,17 @@ app.include_router(bfts_router)
 app.include_router(users_router)
 
 
+def _start_rq_worker():
+    """Spawn the RQ worker as a subprocess alongside the server."""
+    import subprocess, sys, os
+    env = os.environ.copy()
+    return subprocess.Popen(
+        [sys.executable, "worker.py"],
+        cwd=os.path.dirname(os.path.abspath(__file__)),
+        env=env,
+    )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="NoteWeave Backend Server")
     group = parser.add_mutually_exclusive_group()
@@ -108,12 +119,21 @@ if __name__ == "__main__":
     parser.set_defaults(mode="local")
     args = parser.parse_args()
 
+    apply_env()
     s = get_settings()
     port = MODE_PORTS[args.mode]
 
+    # Start RQ worker alongside the server
+    worker_proc = _start_rq_worker()
     print(f"\n  NoteWeave Backend [{args.mode.upper()}] — http://{s.host}:{port}")
+    print(f"  RQ Worker: PID {worker_proc.pid}")
     print(f"  Auth:  POST /auth/signup, /auth/login, /auth/google, /auth/verify-token")
     print(f"  Users: GET  /users/me, /users/me/usage, /users/me/tokens")
     print(f"  Agents: POST /agents/hypothesis, /agents/coding, /agents/draft, /agents/review")
     print(f"  WS:    ws://...:{port}/ws/{{session_id}}?token=nw_ext_... (pipeline)\n")
-    uvicorn.run("main:app", host=s.host, port=port, reload=(args.mode == "local"))
+
+    try:
+        uvicorn.run("main:app", host=s.host, port=port, reload=(args.mode == "local"))
+    finally:
+        worker_proc.terminate()
+        worker_proc.wait(timeout=5)

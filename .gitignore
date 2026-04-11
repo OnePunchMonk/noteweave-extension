@@ -36,5 +36,4 @@ graphify-out/cache/
 *.log
 *.tmp
 .vsce-token
-frontend/extension/noteweave-0.1.2.vsix
-frontend/extension/noteweave-0.1.0.vsix
+frontend/extension/*.vsix
