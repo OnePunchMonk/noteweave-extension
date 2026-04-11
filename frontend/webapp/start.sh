@@ -22,7 +22,7 @@ case "$MODE" in
     ;;
   --prod)
     export NW_MODE=prod
-    export NEXT_PUBLIC_API_URL=http://localhost:7433
+    # NEXT_PUBLIC_API_URL comes from .env.production (https://api.noteweave.io)
 
     # Build if needed (uses .next-prod via next.config.ts)
     if [[ ! -f ".next-prod/BUILD_ID" ]]; then
