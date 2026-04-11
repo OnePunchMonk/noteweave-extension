@@ -96,7 +96,7 @@ export function TokensCard({ tokens, sessionToken, onRefresh }: Props) {
 
         {/* Show generated token (once) */}
         {newToken && (
-          <div className="space-y-2 rounded-lg border border-primary/30 bg-accent/50 p-4">
+          <div className="space-y-2 rounded-lg border border-primary/20 bg-primary/5 p-4">
             <p className="text-xs font-medium text-primary">
               Save this token — it won&apos;t be shown again
             </p>
@@ -127,7 +127,7 @@ export function TokensCard({ tokens, sessionToken, onRefresh }: Props) {
         )}
 
         {tokens.map((t) => (
-          <div key={t.id} className="flex items-center justify-between rounded-lg border px-4 py-3">
+          <div key={t.id} className="flex items-center justify-between rounded-lg border border-neutral-200 px-4 py-3">
             <div>
               <p className="text-sm font-medium">{t.name}</p>
               <p className="text-xs text-muted-foreground">

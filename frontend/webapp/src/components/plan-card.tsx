@@ -54,8 +54,8 @@ export function PlanCard({ currentPlan, token, plans, onPlanChanged }: Props) {
               onClick={() => setSelected(p.name)}
               className={`w-full flex items-center justify-between rounded-lg border px-4 py-3 text-left transition-colors ${
                 selected === p.name
-                  ? "border-primary bg-accent"
-                  : "border-border hover:bg-muted"
+                  ? "border-primary/30 bg-primary/5"
+                  : "border-neutral-200 hover:bg-neutral-50"
               }`}
             >
               <div>
