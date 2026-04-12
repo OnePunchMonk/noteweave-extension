@@ -11,15 +11,17 @@ Rules:
 
 ### Backend
 
-**Local** (port 7432, hot-reload):
+**Local** (port 7432, hot-reload + RQ worker):
 ```bash
-tmux new-session -d -s nw-backend-local 'cd backend && python main.py --local'
+tmux new-session -d -s nw-backend-local 'cd backend && source .venv/bin/activate && python main.py --local'
 ```
 
-**Prod** (port 7433):
+**Prod** (port 7433 + RQ worker):
 ```bash
-tmux new-session -d -s nw-backend-prod 'cd backend && python main.py --prod'
+tmux new-session -d -s nw-backend-prod 'cd backend && source .venv/bin/activate && python main.py --prod'
 ```
+
+> `main.py` automatically spawns the RQ worker subprocess. When the server stops, the worker is terminated too.
 
 ### Frontend Webapp
 
@@ -34,6 +36,16 @@ tmux new-session -d -s nw-webapp-prod 'export NVM_DIR="$HOME/.nvm" && . "$NVM_DI
 ```
 
 > **Note:** `.env.local` overrides `.env.production` in Next.js. For prod builds, always pass `NEXT_PUBLIC_API_URL=https://api.noteweave.io` explicitly to avoid the webapp calling localhost.
+
+### VS Code Extension (Publish)
+
+1. Bump version in `frontend/extension/package.json`
+2. Package & publish:
+```bash
+cd frontend/extension && vsce publish --pat "<PAT_TOKEN>"
+```
+
+> PAT is from Azure DevOps (dev.azure.com) → User Settings → Personal Access Tokens. Scope: **Marketplace > Manage**, Organization: **All accessible organizations**. Publisher: `noteweave`.
 
 ### Useful tmux commands
 ```bash

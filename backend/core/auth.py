@@ -48,10 +48,15 @@ def create_jwt(user_id: str, email: str, plan: str = "free") -> str:
 
 
 def decode_jwt(token: str) -> dict:
-    """Decode and verify a self-issued JWT. Returns {sub, email, plan}."""
+    """Decode and verify a self-issued JWT. Returns {user_id, email, plan}."""
     s = get_settings()
     try:
         payload = pyjwt.decode(token, s.jwt_secret, algorithms=[JWT_ALGORITHM])
+        # Validate required fields exist (our JWTs always have sub + email)
+        if "sub" not in payload or "email" not in payload:
+            # Log the payload keys to help diagnose what token was sent
+            logger.warning("JWT missing required fields. Keys present: %s", list(payload.keys()))
+            raise AuthError("Invalid token format: not a NoteWeave JWT")
         return {
             "user_id": payload["sub"],
             "email": payload["email"],

@@ -50,6 +50,8 @@
     let currentSessionMsgs = [];    // messages in current live session (for saving)
     let viewingHistory     = false;  // true when showing a past session
     let _waitingForAnswer  = false;  // true when agent asked ask_user, next send = answer
+    let _lastAskUserQuestion = '';   // deduplicate consecutive ask_user questions
+    let _lastThoughtDiv = null;      // track last thought div so we can remove it if ask_user follows
 
     // ── Pipeline bar ──────────────────────────────────────────────────────────
     const AGENT_TO_STAGE = {
@@ -186,6 +188,7 @@
     }
 
     function startNewSession() {
+        vscode.postMessage({ type: 'new_session' });
         viewingHistory = false;
         messagesEl.innerHTML = '';
         currentSessionMsgs = [];
@@ -662,6 +665,7 @@
                 const agentMap = {
                     '/research': { agent: 'auto', text: '' },
                     '/plan': { agent: 'planner', text: '' },
+                    '/hypothesis': { agent: 'hypothesis', text: '' },
                     '/code': { agent: 'coding', text: '' },
                     '/draft': { agent: 'draft', text: '' },
                     '/review': { agent: 'reviewer', text: '' },
@@ -729,10 +733,60 @@
     });
 
     // ── Messages from the extension host ─────────────────────────────────────
+    let _isRestoring = false;  // true while replaying stored messages after webview recreation
+
     window.addEventListener('message', (event) => {
         const msg = event.data;
 
         switch (msg.type) {
+            // Handle chat history restoration after webview is recreated (e.g., tab switch)
+            case 'restore_start':
+                _isRestoring = true;
+                // Clear any existing content before restoration
+                messagesEl.innerHTML = '';
+                _currentGroup = null;
+                _currentGroupContent = null;
+                currentStreamMsg = null;
+                _waitingForAnswer = false;
+                _lastAskUserQuestion = '';
+                break;
+
+            case 'restore_end':
+                _isRestoring = false;
+                // Scroll to bottom after restoration
+                messagesEl.scrollTop = messagesEl.scrollHeight;
+                break;
+
+            // Restore user messages during chat history restoration
+            case 'user_message':
+                appendUserMessage(msg.text);
+                break;
+
+            case 'session_snapshot': {
+                _pipelineActive = !!msg.pipeline_active;
+
+                if (msg.pending_input?.kind === 'ask_user') {
+                    _waitingForAnswer = true;
+                    _lastAskUserQuestion = msg.pending_input.question || _lastAskUserQuestion;
+                    sendBtn.disabled = false;
+                    inputEl.focus();
+                    setStatus('waiting', 'waiting for answer');
+                } else if (_pipelineActive) {
+                    _waitingForAnswer = false;
+                    sendBtn.disabled = true;
+                    setStatus(msg.current_agent || 'active', 'active');
+                } else if (msg.status === 'done') {
+                    _waitingForAnswer = false;
+                    sendBtn.disabled = false;
+                    setStatus('done', 'done');
+                } else {
+                    _waitingForAnswer = false;
+                    sendBtn.disabled = false;
+                    setStatus('ready', 'connected');
+                }
+                break;
+            }
+
             case 'keys_loaded':
                 if (!msg.use_platform_keys) {
                     document.querySelector('input[name="keys-mode"][value="own"]').checked = true;
@@ -792,6 +846,10 @@
                         actionText = t.replace('Action:', '').trim();
                     }
                 }
+                // If no Thought: prefix found, use the full text as thought
+                if (!thoughtText && !actionText && msg.text) {
+                    thoughtText = msg.text.trim();
+                }
 
                 // Skip rendering entirely if action is ask_user — the action block shows the question
                 if (actionText === 'ask_user') { break; }
@@ -829,6 +887,7 @@
                 } else {
                     messagesEl.appendChild(thoughtDiv);
                 }
+                _lastThoughtDiv = thoughtDiv;
                 scrollToBottom();
                 break;
             }
@@ -836,10 +895,19 @@
             case 'action': {
                 finalizeStream();
                 if (msg.tool === 'ask_user') {
+                    const question = msg.args?.question || '';
+                    // Deduplicate consecutive identical ask_user questions
+                    if (question === _lastAskUserQuestion) { break; }
+                    _lastAskUserQuestion = question;
+                    // Remove the preceding thought div since ask_user shows the question itself
+                    if (_lastThoughtDiv) {
+                        _lastThoughtDiv.remove();
+                        _lastThoughtDiv = null;
+                    }
                     // Show question prominently + enable input
                     const qDiv = document.createElement('div');
                     qDiv.className = 'ask-user-block';
-                    qDiv.textContent = msg.args?.question || '';
+                    qDiv.textContent = question;
                     if (_currentGroupContent) {
                         _currentGroupContent.appendChild(qDiv);
                     } else {

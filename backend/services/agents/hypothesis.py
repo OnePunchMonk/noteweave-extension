@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 from services.agents.base import ReACTAgent, AgentResult
 from services.agents.prompts.base import HYPOTHESIS_STATIC
@@ -14,6 +15,51 @@ from services.tools.analysis import e3_critic_tool
 from services.tools.search import search_papers_tool
 
 logger = logging.getLogger(__name__)
+
+_GENERIC_DIRECT_TASKS = {
+    "continue",
+    "carry on",
+    "go",
+    "run",
+    "run it",
+    "continue hypothesis",
+    "resume",
+    "retry",
+}
+
+
+def _tokenize_topic(text: str) -> set[str]:
+    return {
+        token
+        for token in re.findall(r"[a-z0-9]+", text.lower())
+        if len(token) >= 4
+    }
+
+
+def _looks_like_new_topic(task: str) -> bool:
+    normalized = " ".join(task.lower().split())
+    if not normalized or normalized in _GENERIC_DIRECT_TASKS:
+        return False
+    return len(_tokenize_topic(task)) > 0
+
+
+def _task_conflicts_with_brief(task: str, brief: dict) -> bool:
+    if not _looks_like_new_topic(task):
+        return False
+
+    brief_text = " ".join(
+        str(brief.get(field, ""))
+        for field in ("system_description", "domain", "dataset", "current_method")
+    )
+    if not brief_text.strip():
+        return False
+
+    task_tokens = _tokenize_topic(task)
+    brief_tokens = _tokenize_topic(brief_text)
+    if not task_tokens or not brief_tokens:
+        return False
+
+    return task_tokens.isdisjoint(brief_tokens)
 
 
 class HypothesisAgent(ReACTAgent):
@@ -78,12 +124,33 @@ class HypothesisAgent(ReACTAgent):
             logger.warning("Could not load brief from context: %s", e)
         return {}
 
+    def _direct_run_error(self, task: str, brief: dict) -> str | None:
+        if not brief.get("system_description"):
+            return (
+                "Hypothesis agent requires a planner-generated ResearchBrief. "
+                "Run `planner` first or start a new session before using direct hypothesis."
+            )
+
+        if _task_conflicts_with_brief(task, brief):
+            return (
+                "Hypothesis agent already has a different ResearchBrief in this session. "
+                "Start a new session or rerun `planner` for this topic before using direct hypothesis."
+            )
+
+        return None
+
     async def run(self, task: str, context: dict | None = None) -> AgentResult:
+        is_direct = bool((context or {}).get("direct"))
         brief = self.session.state.get("brief", {})
         if not brief.get("system_description"):
             brief = await self._load_brief_from_context()
             if brief.get("system_description"):
                 self.session.state["brief"] = brief
+
+        if is_direct:
+            guard_error = self._direct_run_error(task, brief)
+            if guard_error:
+                return AgentResult(error=guard_error)
 
         if brief.get("system_description"):
             task = f"{task}\n\nResearchBrief (from planner):\n```json\n{json.dumps(brief, indent=2, default=str)}\n```"

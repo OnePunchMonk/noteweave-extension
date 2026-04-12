@@ -12,6 +12,13 @@ import json
 from abc import ABC, abstractmethod
 
 from fastapi import WebSocket
+from core.session_store import (
+    AsyncSessionStore,
+    CLIENT_SIDE_TOOLS,
+    SyncSessionStore,
+    answer_queue_key,
+    obs_queue_key,
+)
 
 
 # ── Abstract interface (what agents call) ─────────────────────────────────────
@@ -85,36 +92,22 @@ class RedisSession(BaseSession):
         self.workspace_summary = ""
         self.state = _default_state()
         self._r = get_redis_sync()
+        self.store = SyncSessionStore(self._r, session_id)
 
         # Restore state from Redis if it exists
-        saved = self._r.get(f"session:{session_id}:pipeline_state")
-        if saved:
-            self.state.update(json.loads(saved))
+        self.state.update(self.store.load_pipeline_state())
 
-        meta = self._r.hgetall(f"session:{session_id}:state")
+        meta = self.store.load_state_meta()
         if meta:
             self.workspace_path = meta.get("workspace_path", "")
             self.workspace_summary = meta.get("workspace_summary", "")
 
     def _publish(self, msg: dict) -> None:
-        payload = json.dumps(msg)
-        pipe = self._r.pipeline()
-        # Publish for live subscribers
-        pipe.publish(f"channel:session:{self.session_id}", payload)
-        # Buffer for reconnecting clients (capped at 5000 messages, 24h TTL)
-        buf_key = f"session:{self.session_id}:msg_buffer"
-        pipe.rpush(buf_key, payload)
-        pipe.ltrim(buf_key, -5000, -1)
-        pipe.expire(buf_key, 86400)
-        pipe.execute()
+        self.store.append_event(msg, publish_live=True)
 
     def save_state(self) -> None:
         """Persist pipeline state back to Redis."""
-        self._r.set(
-            f"session:{self.session_id}:pipeline_state",
-            json.dumps(self.state),
-            ex=86400,  # 24h TTL (long pipelines)
-        )
+        self.store.save_pipeline_state(self.state)
 
     # ── Send (publish to channel — web process relays to WS) ──
 
@@ -122,39 +115,81 @@ class RedisSession(BaseSession):
         self._publish(msg)
 
     async def send_agent_switch(self, agent: str, description: str) -> None:
+        self.store.update_runtime(status="running", current_agent=agent)
         self._publish({"type": "agent_switch", "agent": agent, "description": description})
 
     async def send_thought(self, agent: str, text: str) -> None:
+        self.store.update_runtime(status="running", current_agent=agent)
         self._publish({"type": "thought", "agent": agent, "text": text})
 
     async def send_action(self, agent: str, tool: str, args: dict) -> None:
+        if tool == "ask_user":
+            self.store.update_runtime(status="waiting_input", current_agent=agent)
+            self.store.set_pending(kind="ask_user", question=args.get("question", ""), tool=tool, agent=agent, args=args)
+        elif tool in CLIENT_SIDE_TOOLS:
+            self.store.update_runtime(status="waiting_tool", current_agent=agent)
+            self.store.set_pending(kind="client_tool", tool=tool, agent=agent, args=args)
+        else:
+            self.store.update_runtime(status="running", current_agent=agent)
+            self.store.clear_pending()
         self._publish({"type": "action", "agent": agent, "tool": tool, "args": args})
 
     async def send_stream(self, agent: str, text: str) -> None:
+        self.store.update_runtime(status="running", current_agent=agent)
         self._publish({"type": "stream", "agent": agent, "text": text})
 
     async def send_done(self, message: str = "Research complete.") -> None:
+        self.store.update_runtime(status="done", current_agent="", last_error="")
+        self.store.clear_pending()
         self._publish({"type": "done", "message": message})
         self.save_state()
 
     async def send_error(self, message: str) -> None:
+        self.store.update_runtime(status="error", last_error=message)
+        self.store.clear_pending()
         self._publish({"type": "error", "message": message})
 
     # ── Receive (block on Redis list — reliable, no missed messages) ──
 
+    def _is_client_connected(self) -> bool:
+        """Check if a websocket client is currently connected for this session."""
+        return self.store.is_client_connected()
+
     async def wait_observation(self, tool: str, timeout: float = 0) -> str:
-        t = int(timeout) if timeout > 0 else 0
-        result = self._r.brpop(f"session:{self.session_id}:obs_queue", timeout=t)
-        if result is None:
-            return ""
-        return result[1]  # (key, value) tuple
+        # Default to 5 minute timeout to prevent infinite blocking on disconnect
+        t = int(timeout) if timeout > 0 else 300
+        total_waited = 0
+        check_interval = min(30, t)  # Check session active every 30s
+        
+        while total_waited < t:
+            # Stop waiting if the websocket client disconnected.
+            if not self._is_client_connected():
+                raise asyncio.CancelledError("Session disconnected")
+            
+            result = self._r.brpop(obs_queue_key(self.session_id), timeout=check_interval)
+            if result is not None:
+                return result[1]  # (key, value) tuple
+            total_waited += check_interval
+        
+        return ""  # Timeout
 
     async def wait_user_answer(self, timeout: float = 0) -> str:
-        t = int(timeout) if timeout > 0 else 0
-        result = self._r.brpop(f"session:{self.session_id}:answer_queue", timeout=t)
-        if result is None:
-            return ""
-        return result[1]
+        # Default to 5 minute timeout to prevent infinite blocking on disconnect
+        t = int(timeout) if timeout > 0 else 300
+        total_waited = 0
+        check_interval = min(30, t)  # Check session active every 30s
+        
+        while total_waited < t:
+            # Stop waiting if the websocket client disconnected.
+            if not self._is_client_connected():
+                raise asyncio.CancelledError("Session disconnected")
+            
+            result = self._r.brpop(answer_queue_key(self.session_id), timeout=check_interval)
+            if result is not None:
+                return result[1]  # (key, value) tuple
+            total_waited += check_interval
+        
+        return ""  # Timeout
 
 
 # ── WebSocketBridge (async — for FastAPI web process) ─────────────────────────
@@ -176,24 +211,30 @@ class WebSocketBridge(BaseSession):
         self.workspace_summary = ""
         self.state = _default_state()
         self._redis = None  # set in start()
+        self.store: AsyncSessionStore | None = None
 
     async def _get_redis(self):
         if self._redis is None:
             from core.redis_client import get_redis
             self._redis = await get_redis()
+            self.store = AsyncSessionStore(self._redis, self.session_id)
         return self._redis
 
     async def init_redis_state(self) -> None:
         """Store session metadata in Redis so workers can read it."""
-        r = await self._get_redis()
-        await r.hset(f"session:{self.session_id}:state", mapping={
-            "user_id": self.user.get("user_id", ""),
-            "email": self.user.get("email", ""),
-            "plan": self.user.get("plan", "free"),
-            "workspace_path": self.workspace_path,
-            "workspace_summary": self.workspace_summary,
-        })
-        await r.expire(f"session:{self.session_id}:state", 86400)
+        await self._get_redis()
+        assert self.store is not None
+        await self.store.initialize_session(self.user, self.workspace_path, self.workspace_summary)
+
+    async def record_user_message(self, text: str, *, source: str = "message") -> None:
+        await self._get_redis()
+        assert self.store is not None
+        await self.store.append_user_message(text, source)
+
+    async def get_snapshot(self) -> dict:
+        await self._get_redis()
+        assert self.store is not None
+        return await self.store.get_snapshot()
 
     async def replay_missed(self, last_index: int = 0) -> int:
         """Replay buffered messages the client missed after a disconnect.
@@ -203,12 +244,9 @@ class WebSocketBridge(BaseSession):
         Returns:
             new index (total messages sent so far).
         """
-        r = await self._get_redis()
-        buf_key = f"session:{self.session_id}:msg_buffer"
-        messages = await r.lrange(buf_key, last_index, -1)
-        for msg in messages:
-            await self.ws.send_text(msg)
-        return last_index + len(messages)
+        await self._get_redis()
+        assert self.store is not None
+        return await self.store.replay_history(self.ws, last_index)
 
     async def relay_from_redis(self) -> None:
         """Subscribe to worker messages and forward to WebSocket. Runs as a task."""
@@ -237,36 +275,40 @@ class WebSocketBridge(BaseSession):
 
     async def route_client_message(self, msg: dict) -> None:
         """Route incoming WS messages to the appropriate Redis queue."""
-        r = await self._get_redis()
+        await self._get_redis()
         t = msg.get("type")
 
         if t == "workspace_path":
             self.workspace_path = msg.get("path", "")
             self.workspace_summary = msg.get("workspace_summary", "")
-            await r.hset(f"session:{self.session_id}:state", mapping={
-                "workspace_path": self.workspace_path,
-                "workspace_summary": self.workspace_summary,
-            })
+            assert self.store is not None
+            await self.store.set_workspace_meta(self.workspace_path, self.workspace_summary)
 
         elif t == "workspace_scan":
             self.workspace_summary = msg.get("summary", "")
-            await r.hset(f"session:{self.session_id}:state", mapping={
-                "workspace_summary": self.workspace_summary,
-            })
+            assert self.store is not None
+            await self.store.set_workspace_meta(workspace_summary=self.workspace_summary)
 
         elif t == "observation":
             result = msg.get("result", "")
-            if isinstance(result, dict):
-                result = json.dumps(result)
-            await r.lpush(f"session:{self.session_id}:obs_queue", result)
+            assert self.store is not None
+            await self.store.push_observation(result)
 
         elif t == "message":
             text = msg.get("text", "")
-            await r.lpush(f"session:{self.session_id}:answer_queue", text)
+            assert self.store is not None
+            await self.store.push_answer(text)
+
+        elif t == "user_answer":
+            # User answered an ask_user question from an agent
+            text = msg.get("text", "")
+            assert self.store is not None
+            await self.store.push_answer(text)
 
         elif t == "approval":
             decision = msg.get("decision", "approve")
-            await r.lpush(f"session:{self.session_id}:answer_queue", decision)
+            assert self.store is not None
+            await self.store.push_answer(decision)
 
     async def cleanup(self, full: bool = False) -> None:
         """Clean up on disconnect.
@@ -275,17 +317,9 @@ class WebSocketBridge(BaseSession):
             full: if True, delete everything (pipeline done). If False (disconnect
                   mid-pipeline), keep msg_buffer + pipeline_state for reconnect.
         """
-        r = await self._get_redis()
-        if full:
-            keys = [
-                f"session:{self.session_id}:state",
-                f"session:{self.session_id}:pipeline_state",
-                f"session:{self.session_id}:obs_queue",
-                f"session:{self.session_id}:answer_queue",
-                f"session:{self.session_id}:active",
-                f"session:{self.session_id}:msg_buffer",
-            ]
-            await r.delete(*keys)
+        await self._get_redis()
+        assert self.store is not None
+        await self.store.disconnect_client(full=full)
         # On non-full cleanup (disconnect), we keep everything for reconnect
 
     # ── These are NOT used in the web process (agents run in workers) ──

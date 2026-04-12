@@ -14,9 +14,13 @@ export type BackendMessage =
     | { type: 'thought';       agent: string; text: string }
     | { type: 'action';        agent: string; tool: string; args: Record<string, any> }
     | { type: 'stream';        agent: string; text: string }
+    | { type: 'user_message';  text: string; source?: string }
     | { type: 'tool_call';     agent: string; tool: string; args: string }
     | { type: 'tool_result';   tool: string; result: string }
     | { type: 'draft_section'; section_key: string; section_title: string; content: string }
+    | { type: 'restore_start'; count?: number }
+    | { type: 'restore_end' }
+    | { type: 'session_snapshot'; status: string; current_agent: string; pipeline_active: boolean; pending_input?: { kind: string; question?: string; tool?: string; agent?: string; args?: Record<string, any> } | null; history_count: number; session_id: string; job_id?: string; last_error?: string }
     | { type: 'done';          message: string }
     | { type: 'error';         message: string }
     | { type: 'ping' }
@@ -28,6 +32,7 @@ const RECONNECT_DELAYS_MS = [500, 1000, 2000, 4000, 8000, 8000, 8000, 8000, 8000
 export class AgentClient {
     private ws: WebSocket | null = null;
     private sessionId: string;
+    private instanceId: string;
     private fsBridge: FileSystemBridge;
     private _destroyed = false;
     private _reconnectAttempt = 0;
@@ -42,9 +47,28 @@ export class AgentClient {
         private readonly serverUrl: string,
         private readonly authToken: string,
         private readonly onTerminalCommand?: (command: string, cwd: string) => Promise<{ stdout: string; stderr: string; exit_code: number }>,
+        existingSessionId?: string,
+        existingInstanceId?: string,
     ) {
-        this.sessionId = `ext_${Date.now()}`;
+        // Reuse existing session ID if provided (for reconnect across webview reloads)
+        this.sessionId = existingSessionId || 'current';
+        this.instanceId = existingInstanceId || `inst_${Date.now()}`;
         this.fsBridge = new FileSystemBridge(workspacePath);
+    }
+
+    /** Get the current session ID (for persistence) */
+    getSessionId(): string {
+        return this.sessionId;
+    }
+
+    updateSessionId(sessionId: string): void {
+        if (sessionId) {
+            this.sessionId = sessionId;
+        }
+    }
+
+    getInstanceId(): string {
+        return this.instanceId;
     }
 
     // ── HTTP endpoints (same as CLI) ─────────────────────────────────────────
@@ -105,7 +129,7 @@ export class AgentClient {
 
     async connectWs(): Promise<boolean> {
         const wsUrl = this.serverUrl.replace('http://', 'ws://').replace('https://', 'wss://');
-        const url = `${wsUrl}/ws/${this.sessionId}?token=${this.authToken}&last_index=${this._lastMsgIndex}`;
+        const url = `${wsUrl}/ws/${this.sessionId}?token=${this.authToken}&last_index=${this._lastMsgIndex}&instance_id=${encodeURIComponent(this.instanceId)}`;
 
         return new Promise((resolve) => {
             this.ws = new WebSocket(url);
@@ -126,6 +150,7 @@ export class AgentClient {
             this.ws.onerror = () => {};
 
             this.ws.onclose = () => {
+                this._pipelineActive = false;  // Mark as inactive so runPipeline will reconnect
                 if (this._destroyed) { return; }
                 this.onMessage({ type: 'ws_status', state: 'disconnected' } as any);
 
@@ -150,9 +175,19 @@ export class AgentClient {
         }
     }
 
+    async restoreSession(): Promise<void> {
+        this._lastMsgIndex = 0;
+        if (this.ws?.readyState === WebSocket.OPEN) {
+            this.sendWs({ type: 'reconnect', last_index: 0 });
+            return;
+        }
+        await this.connectWs();
+    }
+
     /** Start a pipeline run (same as CLI @pipeline) */
     async runPipeline(message: string): Promise<void> {
-        if (!this._pipelineActive) {
+        // Connect if WebSocket isn't open
+        if (this.ws?.readyState !== WebSocket.OPEN) {
             await this.connectWs();
         }
         // Send workspace path + scan (same as CLI)
@@ -191,7 +226,7 @@ export class AgentClient {
 
     /** Send user answer to an ask_user action (same as CLI) */
     sendUserAnswer(text: string): void {
-        this.sendWs({ type: 'message', text });
+        this.sendWs({ type: 'user_answer', text });
     }
 
     sendApproval(decision: 'approve' | 'cycle'): void {
@@ -206,6 +241,11 @@ export class AgentClient {
 
     get isPipelineActive(): boolean {
         return this._pipelineActive;
+    }
+
+    /** Check if WebSocket is currently connected */
+    get isConnected(): boolean {
+        return this.ws?.readyState === WebSocket.OPEN;
     }
 
     disconnect(): void {

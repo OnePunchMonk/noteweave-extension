@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { AgentClient, BackendMessage } from './AgentClient';
+import { AgentClient } from './AgentClient';
 
 const SECRET_TOKEN = 'noteweave.authToken';
 
@@ -9,11 +9,69 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     private client?: AgentClient;
     private _chatHistory: { role: string; content: string }[] = [];
     private _terminal?: vscode.Terminal;
+    private _sessionId?: string;  // persist session ID across webview reloads
+  private _instanceId?: string;
+  private _webviewReady = false;
+  private _pendingWebviewMessages: object[] = [];
 
     constructor(private readonly context: vscode.ExtensionContext) {}
 
+    private _sessionStorageKey(): string | undefined {
+        const workspacePath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        return workspacePath ? `noteweave.sessionId:${workspacePath}` : undefined;
+    }
+
+    private _instanceStorageKey(): string | undefined {
+      const workspacePath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      return workspacePath ? `noteweave.instanceId:${workspacePath}` : undefined;
+    }
+
+    private async _loadPersistedSessionId(): Promise<void> {
+        if (this._sessionId) {
+            return;
+        }
+        const key = this._sessionStorageKey();
+        if (!key) {
+            return;
+        }
+        this._sessionId = this.context.workspaceState.get<string>(key);
+    }
+
+      private async _loadPersistedInstanceId(): Promise<void> {
+        if (this._instanceId) {
+          return;
+        }
+        const key = this._instanceStorageKey();
+        if (!key) {
+          return;
+        }
+        this._instanceId = this.context.workspaceState.get<string>(key);
+        if (!this._instanceId) {
+          this._instanceId = `inst_${Date.now()}`;
+          await this.context.workspaceState.update(key, this._instanceId);
+          return;
+        }
+      }
+
+    private async _persistSessionId(sessionId?: string): Promise<void> {
+        const key = this._sessionStorageKey();
+        if (!key) {
+            return;
+        }
+        await this.context.workspaceState.update(key, sessionId);
+    }
+
+    private async _resetSession(): Promise<void> {
+        this.client?.disconnect();
+        this.client = undefined;
+      this._sessionId = `ext_${Date.now()}`;
+        this._chatHistory = [];
+      await this._persistSessionId(this._sessionId);
+    }
+
     resolveWebviewView(webviewView: vscode.WebviewView): void {
         this.view = webviewView;
+      this._webviewReady = false;
 
         webviewView.webview.options = {
             enableScripts: true,
@@ -48,6 +106,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         webviewView.webview.onDidReceiveMessage(async (msg) => {
             switch (msg.type) {
                 case 'ready': {
+                    await this._loadPersistedSessionId();
+                  await this._loadPersistedInstanceId();
+                    const hadPersistedSession = Boolean(this._sessionId);
+                  this._webviewReady = true;
+                  this._flushPendingWebviewMessages();
                     let token: string | null = await this._getToken() || null;
                     if (!token) {
                         // Auto-prompt login on first use
@@ -55,6 +118,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     }
                     if (token) {
                         await this._initClient();
+                        if (hadPersistedSession) {
+                            await this.client?.restoreSession();
+                        }
                     } else {
                         this._postToWebview({ type: 'error', message: 'Login required. Click the login button to sign in.' });
                     }
@@ -67,6 +133,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                         this._postToWebview({ type: 'chat_done' });
                         break;
                     }
+
                     // Read @-mentioned files for any path
                     let messageWithFiles = msg.text;
                     const files: string[] = msg.context_files ?? [];
@@ -88,15 +155,13 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
                     const agent = msg.target_agent ?? 'auto';
 
-                    if (this.client?.isPipelineActive && agent === 'auto') {
-                        // Pipeline running + auto mode → send as user answer to current agent
-                        this.client.sendUserAnswer(messageWithFiles);
-                    } else if (agent !== 'auto') {
+                    // Always send via runPipeline — server checks Redis for pipeline state
+                    // and routes correctly (new job vs user answer to running agent)
+                    if (agent !== 'auto') {
                         // Specific agent selected → direct call (skip orchestrator)
-                        // Works whether pipeline is active or not
                         await this.client?.runPipeline(`[DIRECT:${agent}] ${messageWithFiles}`);
                     } else {
-                        // auto + no active pipeline → orchestrator decides
+                        // auto mode → server decides: new job or route to running pipeline
                         await this.client?.runPipeline(messageWithFiles);
                     }
                     break;
@@ -127,6 +192,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     }
                     break;
 
+                case 'new_session':
+                    await this._resetSession();
+                    break;
+
                 // User answers an ask_user question from an agent
                 case 'user_answer':
                     this.client?.sendUserAnswer(msg.text);
@@ -141,11 +210,6 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     break;
                 }
             }
-        });
-
-        webviewView.onDidDispose(() => {
-            this.client?.disconnect();
-            this.client = undefined;
         });
     }
 
@@ -255,14 +319,36 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         const httpUrl = serverUrl.replace('ws://', 'http://').replace('wss://', 'https://');
         const workspacePath = workspaceFolders[0].uri.fsPath;
 
-        this.client?.disconnect();
-        this._chatHistory = [];
+        // Reuse existing client — ensure WebSocket is connected
+        if (this.client) {
+            if (this.client.isConnected) {
+                this._postToWebview({ type: 'ws_status', state: 'connected' });
+            } else {
+                this._postToWebview({ type: 'ws_status', state: 'reconnecting' });
+            }
+            return;
+        }
+
+        // First time setup — create client with new or restored session ID
+        this._sessionId = this._sessionId || `ext_${Date.now()}`;
+        await this._persistSessionId(this._sessionId);
         this.client = new AgentClient(
-            (msg) => this._postToWebview(msg),
+          async (msg) => {
+            if ((msg as any).type === 'session_snapshot' && (msg as any).session_id) {
+              this._sessionId = (msg as any).session_id;
+              await this._persistSessionId(this._sessionId);
+              if (this._sessionId) {
+                this.client?.updateSessionId(this._sessionId);
+              }
+            }
+            this._postToWebview(msg);
+          },
             workspacePath,
             httpUrl,
             token,
             (command, cwd) => this._runInTerminal(command, cwd, workspacePath),
+            this._sessionId,  // pass session ID for reconnect
+          this._instanceId,
         );
 
         // Health check via HTTP (same as CLI)
@@ -348,7 +434,26 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     }
 
     private _postToWebview(msg: object): void {
-        this.view?.webview.postMessage(msg);
+      if (this.view && this._webviewReady) {
+            this.view.webview.postMessage(msg);
+        return;
+        }
+
+      this._pendingWebviewMessages.push(msg);
+      if (this._pendingWebviewMessages.length > 1000) {
+        this._pendingWebviewMessages.shift();
+      }
+    }
+
+    private _flushPendingWebviewMessages(): void {
+      if (!this.view || !this._webviewReady || this._pendingWebviewMessages.length === 0) {
+        return;
+      }
+
+      for (const msg of this._pendingWebviewMessages) {
+        this.view.webview.postMessage(msg);
+      }
+      this._pendingWebviewMessages = [];
     }
 
     // ── HTML ─────────────────────────────────────────────────────────────────
@@ -485,6 +590,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             <div class="slash-item selected" data-cmd="/research" data-desc="Start a full research pipeline from a topic">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m10.065 12.493-6.18 1.318a.934.934 0 0 1-1.108-.702l-.537-2.15a1.07 1.07 0 0 1 .691-1.265l13.504-4.44"/><path d="m13.56 11.747 4.332-.924"/><path d="m16 21-3.105-6.21"/><path d="M16.485 5.94a2 2 0 0 1 1.455-2.425l1.09-.272a1 1 0 0 1 1.212.727l1.515 6.06a1 1 0 0 1-.727 1.213l-1.09.272a2 2 0 0 1-2.425-1.455z"/><path d="m6.158 8.633 1.114 4.456"/></svg></span>
               <span class="slash-text"><span class="slash-cmd">Research</span><span class="slash-desc">Full pipeline: plan → search → code → draft</span></span>
+              <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+            </div>
+            <div class="slash-item" data-cmd="/hypothesis" data-desc="Generate research hypotheses from your topic">
+              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg></span>
+              <span class="slash-text"><span class="slash-cmd">Hypothesis</span><span class="slash-desc">Generate hypotheses from topic</span></span>
               <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
             </div>
             <div class="slash-item" data-cmd="/plan" data-desc="Create an experiment plan from a research idea">
