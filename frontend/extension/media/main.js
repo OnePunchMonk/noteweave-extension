@@ -19,85 +19,26 @@
     const fileCtxText  = document.getElementById('file-context-text');
     let _pipelineActive = false;
 
-    // ── Voice input ──────────────────────────────────────────────────────────
-    let _voiceServerUrl = '';
-    let _voiceAuthToken = '';
-    let _mediaRecorder = null;
-    let _audioChunks = [];
+    // ── Voice input (recording handled by extension host) ─────────────────
     let _isRecording = false;
 
     if (btnMic) {
-        btnMic.addEventListener('mousedown', _startRecording);
-        btnMic.addEventListener('mouseup', _stopRecording);
-        btnMic.addEventListener('mouseleave', _stopRecording);
-        // Touch support for mobile/tablet
-        btnMic.addEventListener('touchstart', (e) => { e.preventDefault(); _startRecording(); });
-        btnMic.addEventListener('touchend', (e) => { e.preventDefault(); _stopRecording(); });
-    }
-
-    async function _startRecording() {
-        if (_isRecording || !_voiceServerUrl) return;
-        try {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            _mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus' });
-            _audioChunks = [];
-            _mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) _audioChunks.push(e.data); };
-            _mediaRecorder.start();
+        btnMic.addEventListener('mousedown', () => {
+            if (_isRecording) return;
             _isRecording = true;
             btnMic.classList.add('recording');
-        } catch (err) {
-            console.error('Mic access denied:', err);
-        }
+            vscode.postMessage({ type: 'voice_start' });
+        });
+        btnMic.addEventListener('mouseup', _stopVoice);
+        btnMic.addEventListener('mouseleave', _stopVoice);
     }
 
-    async function _stopRecording() {
-        if (!_isRecording || !_mediaRecorder || _mediaRecorder.state !== 'recording') return;
-        _mediaRecorder.stop();
+    function _stopVoice() {
+        if (!_isRecording) return;
         _isRecording = false;
         btnMic.classList.remove('recording');
         btnMic.classList.add('transcribing');
-
-        _mediaRecorder.onstop = async () => {
-            const blob = new Blob(_audioChunks, { type: 'audio/webm' });
-            _audioChunks = [];
-
-            // Stop mic stream
-            if (_mediaRecorder.stream) {
-                _mediaRecorder.stream.getTracks().forEach(t => t.stop());
-            }
-
-            if (blob.size < 1000) {
-                // Too short — ignore
-                btnMic.classList.remove('transcribing');
-                return;
-            }
-
-            try {
-                const formData = new FormData();
-                formData.append('file', blob, 'recording.webm');
-
-                const resp = await fetch(`${_voiceServerUrl}/transcribe`, {
-                    method: 'POST',
-                    headers: { 'Authorization': `Bearer ${_voiceAuthToken}` },
-                    body: formData,
-                });
-
-                if (resp.ok) {
-                    const data = await resp.json();
-                    if (data.text) {
-                        inputEl.value += (inputEl.value ? ' ' : '') + data.text;
-                        inputEl.focus();
-                        // Auto-resize textarea
-                        inputEl.style.height = 'auto';
-                        inputEl.style.height = inputEl.scrollHeight + 'px';
-                    }
-                }
-            } catch (err) {
-                console.error('Transcription failed:', err);
-            }
-
-            btnMic.classList.remove('transcribing');
-        };
+        vscode.postMessage({ type: 'voice_stop' });
     }
 
     // Capture welcome logo src for /clear re-render
@@ -1130,9 +1071,18 @@
                 }
                 break;
 
-            case 'voice_config':
-                _voiceServerUrl = msg.serverUrl;
-                _voiceAuthToken = msg.token;
+            case 'voice_result':
+                btnMic.classList.remove('transcribing');
+                if (msg.text) {
+                    inputEl.value += (inputEl.value ? ' ' : '') + msg.text;
+                    inputEl.focus();
+                    inputEl.style.height = 'auto';
+                    inputEl.style.height = inputEl.scrollHeight + 'px';
+                }
+                break;
+
+            case 'voice_error':
+                btnMic.classList.remove('transcribing', 'recording');
                 break;
 
             case 'backend_restarted':

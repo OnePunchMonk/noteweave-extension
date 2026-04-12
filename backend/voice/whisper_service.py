@@ -27,17 +27,23 @@ class WhisperService:
 
     def __init__(self) -> None:
         from faster_whisper import WhisperModel
-        import torch
 
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        compute_type = "float16" if device == "cuda" else "int8"
+        # Use CPU with int8 — CUDA driver may be too old
+        device = "cpu"
+        compute_type = "int8"
+
+        # faster-whisper auto-downloads CTranslate2-converted models for
+        # standard whisper sizes: "tiny", "base", "small", "medium", "large-v3"
+        # Oriserve/Swift is not CTranslate2 format, so we use "base" for now.
+        # "base" supports 99 languages including Hindi and English.
+        model_name = "base"
 
         logger.info(
-            "Loading Whisper model: Oriserve/Whisper-Hindi2Hinglish-Swift "
-            "(device=%s, compute_type=%s)", device, compute_type,
+            "Loading Whisper model: %s (device=%s, compute_type=%s)",
+            model_name, device, compute_type,
         )
         self.model = WhisperModel(
-            "Oriserve/Whisper-Hindi2Hinglish-Swift",
+            model_name,
             device=device,
             compute_type=compute_type,
         )
@@ -45,10 +51,25 @@ class WhisperService:
 
     def transcribe(self, audio_path: str, language: str | None = None) -> dict:
         """Transcribe an audio file. Returns {"text": str, "language": str}."""
+        logger.info("Transcribing: %s (language=%s)", audio_path, language)
+
+        # Check audio file
+        import wave
+        try:
+            with wave.open(audio_path, 'rb') as w:
+                n = w.getnframes()
+                r = w.getframerate()
+                logger.info("WAV: %d frames, %d Hz, %.1fs", n, r, n / r if r else 0)
+        except Exception as e:
+            logger.warning("Not a WAV or cannot read header: %s", e)
+
         segments, info = self.model.transcribe(
             audio_path,
             language=language if language and language != "auto" else None,
             beam_size=5,
+            vad_filter=False,
         )
-        text = " ".join(seg.text.strip() for seg in segments if seg.text.strip())
+        seg_list = list(segments)
+        text = " ".join(seg.text.strip() for seg in seg_list if seg.text.strip())
+        logger.info("Result: lang=%s, segments=%d, text='%s'", info.language, len(seg_list), text[:200])
         return {"text": text, "language": info.language}

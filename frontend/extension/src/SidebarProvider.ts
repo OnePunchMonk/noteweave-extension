@@ -118,11 +118,6 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     }
                     if (token) {
                         await this._initClient();
-                        // Send voice config so webview can call /transcribe directly
-                        const voiceConfig = vscode.workspace.getConfiguration('noteweave');
-                        const serverUrl = voiceConfig.get<string>('serverUrl', 'http://localhost:7432')
-                            .replace('ws://', 'http://').replace('wss://', 'https://');
-                        this._postToWebview({ type: 'voice_config', serverUrl, token });
                         if (hadPersistedSession) {
                             await this.client?.restoreSession();
                         }
@@ -214,8 +209,125 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     }
                     break;
                 }
+
+                case 'voice_start':
+                    this._startVoiceRecording();
+                    break;
+
+                case 'voice_stop':
+                    this._stopVoiceRecording();
+                    break;
             }
         });
+    }
+
+    // ── Voice recording via system arecord/ffmpeg ────────────────────────────
+
+    private _voiceProc: import('child_process').ChildProcess | null = null;
+    private _voiceTmpPath: string = '';
+
+    private _startVoiceRecording(): void {
+        const os = require('os');
+        const path = require('path');
+        const cp = require('child_process');
+        const fs = require('fs');
+
+        this._voiceTmpPath = path.join(os.tmpdir(), `nw_voice_${Date.now()}.wav`);
+        console.log('[Voice] Starting recording to:', this._voiceTmpPath);
+
+        // Try arecord (Linux ALSA), fall back to ffmpeg
+        try {
+            // arecord: 16kHz mono WAV (optimal for Whisper)
+            this._voiceProc = cp.spawn('arecord', [
+                '-f', 'S16_LE', '-r', '16000', '-c', '1', '-t', 'wav', this._voiceTmpPath,
+            ]);
+            this._voiceProc!.stderr?.on('data', (d: Buffer) => console.log('[Voice] arecord stderr:', d.toString()));
+            this._voiceProc!.on('error', (err: Error) => {
+                console.log('[Voice] arecord failed, trying ffmpeg:', err.message);
+                this._voiceProc = cp.spawn('ffmpeg', [
+                    '-y', '-f', 'pulse', '-i', 'default',
+                    '-ar', '16000', '-ac', '1', this._voiceTmpPath,
+                ]);
+                this._voiceProc!.stderr?.on('data', (d: Buffer) => console.log('[Voice] ffmpeg stderr:', d.toString()));
+            });
+            console.log('[Voice] arecord spawned, PID:', this._voiceProc!.pid);
+        } catch {
+            this._postToWebview({ type: 'voice_error', message: 'No audio recorder found' });
+        }
+    }
+
+    private async _stopVoiceRecording(): Promise<void> {
+        const fs = require('fs');
+        console.log('[Voice] Stopping recording, proc:', !!this._voiceProc, 'file:', this._voiceTmpPath);
+
+        if (this._voiceProc) {
+            // SIGTERM is gentler than SIGINT — lets arecord flush properly
+            this._voiceProc.kill('SIGTERM');
+            // Wait for process to exit
+            await new Promise<void>(resolve => {
+                this._voiceProc!.on('exit', () => resolve());
+                setTimeout(resolve, 1500); // fallback timeout
+            });
+            this._voiceProc = null;
+        }
+
+        // Extra wait for file flush to disk
+        await new Promise(r => setTimeout(r, 500));
+
+        if (!this._voiceTmpPath || !fs.existsSync(this._voiceTmpPath)) {
+            this._postToWebview({ type: 'voice_error', message: 'Recording failed' });
+            return;
+        }
+
+        const stat = fs.statSync(this._voiceTmpPath);
+        console.log('[Voice] File size:', stat.size, 'bytes');
+        if (stat.size < 5000) {
+            // Too short
+            fs.unlinkSync(this._voiceTmpPath);
+            this._postToWebview({ type: 'voice_error', message: 'Recording too short' });
+            return;
+        }
+
+        // Send to backend /transcribe
+        try {
+            const config = vscode.workspace.getConfiguration('noteweave');
+            const serverUrl = (config.get<string>('serverUrl', 'http://localhost:7432') || 'http://localhost:7432')
+                .replace('ws://', 'http://').replace('wss://', 'https://');
+            const token = await this._getToken();
+
+            console.log('[Voice] Sending to:', `${serverUrl}/transcribe`);
+
+            const fileBuffer: Buffer = fs.readFileSync(this._voiceTmpPath);
+            const blob = new Blob([fileBuffer], { type: 'audio/wav' });
+            const formData = new FormData();
+            formData.set('file', blob, 'recording.wav');
+
+            const resp = await fetch(`${serverUrl}/transcribe`, {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` },
+                body: formData,
+            });
+            console.log('[Voice] Response status:', resp.status);
+
+            if (resp.ok) {
+                const data = await resp.json() as { text?: string; language?: string; error?: string };
+                console.log('[Voice] Response data:', JSON.stringify(data));
+                if (data.text) {
+                    this._postToWebview({ type: 'voice_result', text: data.text });
+                } else {
+                    this._postToWebview({ type: 'voice_error', message: data.error || 'No speech detected' });
+                }
+            } else {
+                const body = await resp.text();
+                console.log('[Voice] Error response:', body);
+                this._postToWebview({ type: 'voice_error', message: `Transcription failed: ${resp.status}` });
+            }
+        } catch (err: any) {
+            this._postToWebview({ type: 'voice_error', message: err.message || 'Transcription failed' });
+        } finally {
+            try { fs.unlinkSync(this._voiceTmpPath); } catch {}
+            this._voiceTmpPath = '';
+        }
     }
 
     // ── Auth ─────────────────────────────────────────────────────────────────
@@ -481,6 +593,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
              font-src https://cdn.fontshare.com;
              script-src 'nonce-${nonce}';
              connect-src ws: wss: http: https:;
+             media-src mediastream:;
              img-src ${webview.cspSource} data:;">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="preconnect" href="https://api.fontshare.com">
