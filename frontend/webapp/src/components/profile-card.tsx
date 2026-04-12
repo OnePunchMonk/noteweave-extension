@@ -19,7 +19,7 @@ export function ProfileCard({ name, email, organization, plan, createdAt, avatar
       <CardHeader className="pb-4">
         <div className="flex items-center justify-between">
           <CardTitle className="text-lg font-semibold">Profile</CardTitle>
-          <Badge variant={plan === "free" ? "secondary" : "default"}>
+          <Badge variant={plan === "free" ? "secondary" : "default"} className={plan === "free" ? "bg-neutral-100 text-neutral-600" : ""}>
             {plan}
           </Badge>
         </div>

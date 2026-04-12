@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import Image from "next/image";
 import { Loader2, LogOut } from "lucide-react";
 
 import { useAuth } from "@/lib/auth-context";
@@ -94,16 +95,22 @@ export default function DashboardPage() {
     <div className="mx-auto w-full max-w-[960px] px-4 py-8">
       {/* Header */}
       <div className="flex items-center justify-between mb-8">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">NoteWeave</h1>
-          <p className="text-sm text-muted-foreground">Dashboard</p>
+        <div className="flex items-center gap-3">
+          <Image
+            src="/noteweave-logo.png"
+            alt="NoteWeave"
+            width={140}
+            height={32}
+            priority
+          />
+          <span className="text-xs font-medium text-neutral-400 bg-neutral-100 px-2 py-0.5 rounded-full">Dashboard</span>
         </div>
         <div className="flex items-center gap-3">
           {user.avatar_url && (
             <img src={user.avatar_url} alt="" className="h-8 w-8 rounded-full" referrerPolicy="no-referrer" />
           )}
-          <span className="text-sm text-muted-foreground">{user.email}</span>
-          <Button variant="ghost" size="sm" onClick={() => { logout(); router.push("/"); }}>
+          <span className="text-sm text-neutral-500">{user.email}</span>
+          <Button variant="ghost" size="sm" className="text-neutral-500 hover:text-neutral-700" onClick={() => { logout(); router.push("/"); }}>
             <LogOut className="h-4 w-4 mr-1" /> Sign out
           </Button>
         </div>

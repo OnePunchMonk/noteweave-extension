@@ -24,6 +24,12 @@
         return img ? img.getAttribute('src') : '';
     })();
 
+    // Capture header logo (symbol) for system messages
+    const _symbolLogoSrc = (() => {
+        const img = document.getElementById('header-logo');
+        return img ? img.getAttribute('src') : '';
+    })();
+
     // Keys panel elements
     const btnKeys       = document.getElementById('btn-keys');
     const keysPanel     = document.getElementById('keys-panel');
@@ -40,10 +46,49 @@
     const historyList   = document.getElementById('history-list');
     const btnClearHist  = document.getElementById('btn-clear-history');
 
+    function clamp(value, min, max) {
+        return Math.min(Math.max(value, min), max);
+    }
+
+    function positionFloatingPanel(panel, anchor, align = 'left') {
+        if (!panel || !anchor) { return; }
+
+        const anchorRect = anchor.getBoundingClientRect();
+        const margin = 8;
+        const gap = 6;
+        const viewportWidth = window.innerWidth;
+        const viewportHeight = window.innerHeight;
+        const panelWidth = panel.offsetWidth;
+        const panelHeight = panel.offsetHeight;
+
+        let left = align === 'right'
+            ? anchorRect.right - panelWidth
+            : anchorRect.left;
+        left = clamp(left, margin, viewportWidth - panelWidth - margin);
+
+        let top = anchorRect.top - panelHeight - gap;
+        if (top < margin) {
+            top = Math.min(anchorRect.bottom + gap, viewportHeight - panelHeight - margin);
+        }
+
+        panel.style.left = `${Math.round(left)}px`;
+        panel.style.top = `${Math.round(top)}px`;
+    }
+
+    function syncFloatingPanels() {
+        if (modesPanel && !modesPanel.classList.contains('hidden')) {
+            positionFloatingPanel(modesPanel, btnMode, 'right');
+        }
+        if (slashMenu && !slashMenu.classList.contains('hidden')) {
+            positionFloatingPanel(slashMenu, btnSlash, 'left');
+        }
+    }
+
     let currentStreamMsg   = null;   // the message div currently being streamed into
     let currentSessionMsgs = [];    // messages in current live session (for saving)
     let viewingHistory     = false;  // true when showing a past session
     let _waitingForAnswer  = false;  // true when agent asked ask_user, next send = answer
+    let _typingIndicatorEl = null;   // transient typing indicator while NoteWeave is preparing a response
     let _lastAskUserQuestion = '';   // deduplicate consecutive ask_user questions
     let _lastThoughtDiv = null;      // track last thought div so we can remove it if ask_user follows
 
@@ -118,10 +163,13 @@
     function renderHistoryList() {
         const sessions = loadHistory();
         historyList.innerHTML = '';
+        // Show/hide clear button based on whether there are sessions
         if (!sessions.length) {
+            btnClearHist.classList.add('hidden');
             historyList.innerHTML = '<div class="history-empty">No previous sessions yet.</div>';
             return;
         }
+        btnClearHist.classList.remove('hidden');
         sessions.forEach(sess => {
             const item = document.createElement('div');
             item.className = 'history-item';
@@ -198,11 +246,46 @@
     });
 
     document.getElementById('btn-login')?.addEventListener('click', () => {
+        document.getElementById('more-menu')?.classList.add('hidden');
         vscode.postMessage({ type: 'login' });
+    });
+
+    // ── Status button ─────────────────────────────────────────────────────────
+    document.getElementById('btn-status')?.addEventListener('click', () => {
+        // Show status by filling input and focusing
+        inputEl.value = 'Show me the current pipeline status and what has been completed so far';
+        inputEl.focus();
+        // Close more menu
+        document.getElementById('more-menu')?.classList.add('hidden');
+    });
+
+    // ── More menu toggle ──────────────────────────────────────────────────────
+    const moreMenu = document.getElementById('more-menu');
+    const btnMore = document.getElementById('btn-more');
+    document.getElementById('btn-more')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        moreMenu?.classList.toggle('hidden');
+        // Toggle open state on button
+        btnMore?.classList.toggle('open', !moreMenu?.classList.contains('hidden'));
+        // Close other panels
+        historyPanel.classList.add('hidden');
+        keysPanel.classList.add('hidden');
+    });
+
+    // Close more menu when clicking outside
+    document.addEventListener('click', (e) => {
+        if (moreMenu && !moreMenu.classList.contains('hidden')) {
+            const wrap = document.querySelector('.more-menu-wrap');
+            if (wrap && !wrap.contains(e.target)) {
+                moreMenu.classList.add('hidden');
+                btnMore?.classList.remove('open');
+            }
+        }
     });
 
     // ── History panel ─────────────────────────────────────────────────────────
     btnHistory.addEventListener('click', () => {
+        moreMenu?.classList.add('hidden');
         historyPanel.classList.toggle('hidden');
         if (!historyPanel.classList.contains('hidden')) {
             keysPanel.classList.add('hidden');
@@ -257,9 +340,12 @@
     btnMode.addEventListener('click', (e) => {
         e.stopPropagation();
         modesPanel.classList.toggle('hidden');
+        // Toggle open state on button
+        btnMode.classList.toggle('open', !modesPanel.classList.contains('hidden'));
         if (!modesPanel.classList.contains('hidden')) {
             historyPanel.classList.add('hidden');
             keysPanel.classList.add('hidden');
+            positionFloatingPanel(modesPanel, btnMode, 'right');
         }
     });
 
@@ -270,8 +356,12 @@
     document.addEventListener('click', (e) => {
         if (!modesPanel.contains(e.target) && !btnMode.contains(e.target)) {
             modesPanel.classList.add('hidden');
+            btnMode.classList.remove('open');
         }
     });
+
+    window.addEventListener('resize', syncFloatingPanels);
+    window.addEventListener('scroll', syncFloatingPanels, true);
 
     // ── Tool approval ─────────────────────────────────────────────────────────
     btnToolApprove.addEventListener('click', () => {
@@ -310,10 +400,21 @@
 
     // ── Keys panel ────────────────────────────────────────────────────────────
     btnKeys.addEventListener('click', () => {
+        moreMenu?.classList.add('hidden');
         keysPanel.classList.toggle('hidden');
         if (!keysPanel.classList.contains('hidden')) {
             historyPanel.classList.add('hidden');
         }
+    });
+
+    // ── Panel close buttons ───────────────────────────────────────────────────
+    document.querySelectorAll('.panel-close-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const panelId = btn.getAttribute('data-panel');
+            if (panelId) {
+                document.getElementById(panelId)?.classList.add('hidden');
+            }
+        });
     });
 
     modeRadios.forEach(radio => {
@@ -350,6 +451,7 @@
         _atActive = true;
         _focusedIdx = -1;
         filePicker.classList.remove('hidden');
+        btnAttach?.classList.add('open');
         fileSearchInput.value = '';
         renderFilePickerList('');
         // request file list if not yet loaded
@@ -362,6 +464,7 @@
     function closeFilePicker() {
         _atActive = false;
         filePicker.classList.add('hidden');
+        btnAttach?.classList.remove('open');
         inputEl.focus();
     }
 
@@ -494,6 +597,7 @@
             _waitingForAnswer = false;
             sendBtn.disabled = true;
             setStatus('thinking', 'active');
+            showTypingIndicator();
             return;
         }
 
@@ -515,6 +619,7 @@
         renderFileChips();
         sendBtn.disabled = true;
         setStatus('thinking', 'active');
+        showTypingIndicator();
     }
 
     // Send button doubles as stop button when pipeline is active
@@ -541,6 +646,21 @@
         btnSlash.addEventListener('click', (e) => {
             e.stopPropagation();
             slashMenu.classList.toggle('hidden');
+            // Toggle open state on button
+            btnSlash.classList.toggle('open', !slashMenu.classList.contains('hidden'));
+            if (!slashMenu.classList.contains('hidden')) {
+                positionFloatingPanel(slashMenu, btnSlash, 'left');
+            }
+        });
+
+        // Close slash menu when clicking outside
+        document.addEventListener('click', (e) => {
+            if (!slashMenu.classList.contains('hidden')) {
+                if (!btnSlash.contains(e.target) && !slashMenu.contains(e.target)) {
+                    slashMenu.classList.add('hidden');
+                    btnSlash.classList.remove('open');
+                }
+            }
         });
 
         function setSlashCmd(cmd) {
@@ -567,6 +687,7 @@
             item.addEventListener('click', () => {
                 const cmd = item.dataset.cmd;
                 slashMenu.classList.add('hidden');
+                btnSlash.classList.remove('open');
 
                 if (cmd === '/clear') {
                     messagesEl.innerHTML = '';
@@ -608,12 +729,6 @@
             });
         });
 
-        // Close slash menu on outside click
-        document.addEventListener('click', (e) => {
-            if (!slashMenu.contains(e.target) && !btnSlash.contains(e.target)) {
-                slashMenu.classList.add('hidden');
-            }
-        });
     }
 
     function _setPipelineActive(active) {
@@ -675,6 +790,7 @@
                 _currentGroupContent = null;
                 currentStreamMsg = null;
                 _waitingForAnswer = false;
+                _typingIndicatorEl = null;
                 _lastAskUserQuestion = '';
                 break;
 
@@ -691,6 +807,7 @@
 
             case 'session_snapshot': {
                 _pipelineActive = !!msg.pipeline_active;
+                hideTypingIndicator();
 
                 if (msg.pending_input?.kind === 'ask_user') {
                     _waitingForAnswer = true;
@@ -732,6 +849,7 @@
             }
 
             case 'agent_switch':
+                hideTypingIndicator();
                 finalizeStream();
                 setAgent(msg.agent);
                 // Don't show inline banner — the header badge is sufficient
@@ -755,10 +873,12 @@
                 break;
 
             case 'stream':
+                hideTypingIndicator();
                 appendStream(msg.agent, msg.text);
                 break;
 
             case 'thought': {
+                hideTypingIndicator();
                 finalizeStream();
 
                 // Extract Thought and Action lines
@@ -820,6 +940,7 @@
             }
 
             case 'action': {
+                hideTypingIndicator();
                 finalizeStream();
                 if (msg.tool === 'ask_user') {
                     const question = msg.args?.question || '';
@@ -854,16 +975,19 @@
             }
 
             case 'needs_login':
+                hideTypingIndicator();
                 finalizeStream();
                 appendSystemMessage('Please log in to continue.');
                 vscode.postMessage({ type: 'login' });
                 break;
 
             case 'login_success':
+                hideTypingIndicator();
                 appendSystemMessage('Logged in successfully.');
                 break;
 
             case 'tool_call':
+                hideTypingIndicator();
                 finalizeStream();
                 appendToolCall(msg.agent, msg.tool, msg.args);
                 break;
@@ -898,16 +1022,19 @@
             }
 
             case 'dataset_picker':
+                hideTypingIndicator();
                 finalizeStream();
                 renderDatasetPicker(msg);
                 break;
 
             case 'draft_section':
+                hideTypingIndicator();
                 finalizeStream();
                 appendDraftSection(msg.section_title, msg.content);
                 break;
 
             case 'review':
+                hideTypingIndicator();
                 finalizeStream();
                 appendAgentMessage('reviewer', msg.feedback);
                 if (msg.ask_continue) {
@@ -916,6 +1043,7 @@
                 break;
 
             case 'chat_done':
+                hideTypingIndicator();
                 finalizeStream();
                 sendBtn.disabled = false;
                 inputEl.focus();
@@ -932,11 +1060,13 @@
                 break;
 
             case 'backend_restarted':
+                hideTypingIndicator();
                 finalizeStream();
                 showBackendRestartedBanner();
                 break;
 
             case 'waiting_input':
+                hideTypingIndicator();
                 finalizeStream();
                 sendBtn.disabled = false;
                 inputEl.focus();
@@ -944,6 +1074,7 @@
                 break;
 
             case 'done':
+                hideTypingIndicator();
                 finalizeStream();
                 sendBtn.disabled = false;
                 appendSystemMessage(msg.message);
@@ -958,6 +1089,7 @@
                 break;
 
             case 'error':
+                hideTypingIndicator();
                 finalizeStream();
                 sendBtn.disabled = false;
                 appendErrorMessage(msg.message);
@@ -973,18 +1105,18 @@
         const active = dotClass === 'active' || dotClass === 'thinking' || label === 'waiting for answer';
         _setPipelineActive(active);
 
-        // Update header status badge
+        // Update header status badge (hidden - kept for future use)
         if (statusBadge) {
             if (dotClass === 'disconnected' || label === 'offline') {
-                statusBadge.className = 'offline';
+                statusBadge.className = 'hidden offline';
                 statusBadge.innerHTML = '<span class="status-badge-dot"></span>Offline';
                 statusBadge.title = 'Backend is unreachable';
             } else if (active) {
-                statusBadge.className = 'active';
+                statusBadge.className = 'hidden active';
                 statusBadge.innerHTML = '<span class="status-badge-dot"></span>' + label.charAt(0).toUpperCase() + label.slice(1);
                 statusBadge.title = 'Agent is working on your request';
             } else {
-                statusBadge.className = '';
+                statusBadge.className = 'hidden';
                 statusBadge.innerHTML = '<span class="status-badge-dot"></span>Operational';
                 statusBadge.title = 'All services are operational';
             }
@@ -1002,8 +1134,28 @@
         if (w) { w.remove(); }
     }
 
+    function showTypingIndicator() {
+        hideWelcome();
+        if (_typingIndicatorEl) { return; }
+
+        const div = document.createElement('div');
+        div.className = 'msg system typing-indicator';
+        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body"><span class="typing-dots" aria-label="NoteWeave is typing" role="status"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span></div>`;
+        messagesEl.appendChild(div);
+        _typingIndicatorEl = div;
+        scrollBottom();
+    }
+
+    function hideTypingIndicator() {
+        if (_typingIndicatorEl) {
+            _typingIndicatorEl.remove();
+            _typingIndicatorEl = null;
+        }
+    }
+
     function appendUserMessage(text) {
         hideWelcome();
+        hideTypingIndicator();
         finalizeStream();
         const div = document.createElement('div');
         div.className = 'msg user';
@@ -1036,6 +1188,7 @@
     }
 
     function appendAgentSwitch(agent, description) {
+        hideTypingIndicator();
         finalizeStream();
 
         // Mark previous group as done
@@ -1084,6 +1237,7 @@
     }
 
     function appendStream(agent, text) {
+        hideTypingIndicator();
         if (!currentStreamMsg || currentStreamMsg.dataset.agent !== agent) {
             finalizeStream();
             currentStreamMsg = document.createElement('div');
@@ -1165,6 +1319,7 @@
     }
 
     function appendToolCall(_agent, tool, argsJson) {
+        hideTypingIndicator();
         finalizeStream();
         const info = TOOL_LABELS[tool] || { label: tool, desc: '' };
         const inputText = _toolInputDisplay(tool, argsJson);
@@ -1236,6 +1391,7 @@
     }
 
     function appendSystemMessage(text) {
+        hideTypingIndicator();
         _appendSystemMsgEl(text);
         currentSessionMsgs.push({ type: 'system', text });
         scrollBottom();
@@ -1244,14 +1400,15 @@
     function _appendSystemMsgEl(text) {
         const div = document.createElement('div');
         div.className = 'msg system';
-        div.innerHTML = `<div class="msg-role">system</div><div class="msg-body">${escapeHtml(text)}</div>`;
+        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
         messagesEl.appendChild(div);
     }
 
     function appendErrorMessage(text) {
+        hideTypingIndicator();
         const div = document.createElement('div');
         div.className = 'msg error';
-        div.innerHTML = `<div class="msg-role">error</div><div class="msg-body">${escapeHtml(text)}</div>`;
+        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
         messagesEl.appendChild(div);
         currentSessionMsgs.push({ type: 'system', text: `[error] ${text}` });
         scrollBottom();

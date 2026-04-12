@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Loader2, Mail, Lock, User } from "lucide-react";
 
+import Image from "next/image";
 import { useAuth } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -108,14 +109,23 @@ function SignupPageInner() {
   if (step === "verify") {
     return (
       <div className="flex min-h-full items-center justify-center px-4 py-16">
-        <Card className="w-full max-w-[400px]">
-          <CardHeader className="space-y-1 pb-4">
-            <CardTitle className="text-2xl font-bold tracking-tight">
-              Verify your email
-            </CardTitle>
-            <p className="text-sm text-muted-foreground">
-              We sent a 6-digit code to <strong>{email}</strong>
-            </p>
+        <Card className="w-full max-w-[400px] border-neutral-200 shadow-sm">
+          <CardHeader className="space-y-3 pb-4">
+            <Image
+              src="/noteweave-symbol.jpg"
+              alt="NoteWeave"
+              width={36}
+              height={36}
+              className="rounded-lg"
+            />
+            <div className="space-y-1">
+              <CardTitle className="text-xl font-semibold text-neutral-900">
+                Verify your email
+              </CardTitle>
+              <p className="text-sm text-neutral-500">
+                We sent a 6-digit code to <strong className="text-neutral-700">{email}</strong>
+              </p>
+            </div>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleVerify} className="space-y-4">
@@ -161,13 +171,22 @@ function SignupPageInner() {
   return (
     <div className="flex min-h-full items-center justify-center px-4 py-16">
       <Card className="w-full max-w-[400px]">
-        <CardHeader className="space-y-1 pb-4">
-          <CardTitle className="text-2xl font-bold tracking-tight">
-            Create an account
-          </CardTitle>
-          <p className="text-sm text-muted-foreground">
-            Sign up to start using NoteWeave
-          </p>
+        <CardHeader className="space-y-3 pb-4">
+          <Image
+            src="/noteweave-logo.png"
+            alt="NoteWeave"
+            width={160}
+            height={36}
+            priority
+          />
+          <div className="space-y-1">
+            <CardTitle className="text-xl font-semibold text-neutral-900">
+              Create an account
+            </CardTitle>
+            <p className="text-sm text-neutral-500">
+              Sign up to start using NoteWeave
+            </p>
+          </div>
         </CardHeader>
         <CardContent className="space-y-4">
           {googleClientId && (

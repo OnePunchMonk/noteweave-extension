@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Building2 } from "lucide-react";
 
+import Image from "next/image";
 import { useAuth } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -51,14 +52,23 @@ export default function OnboardingPage() {
 
   return (
     <div className="flex min-h-full items-center justify-center px-4 py-16">
-      <Card className="w-full max-w-[400px]">
-        <CardHeader className="space-y-1 pb-4">
-          <CardTitle className="text-2xl font-bold tracking-tight">
-            Welcome to NoteWeave
-          </CardTitle>
-          <p className="text-sm text-muted-foreground">
-            One more thing — tell us about your organization
-          </p>
+      <Card className="w-full max-w-[400px] border-neutral-200 shadow-sm">
+        <CardHeader className="space-y-3 pb-4">
+          <Image
+            src="/noteweave-logo.png"
+            alt="NoteWeave"
+            width={160}
+            height={36}
+            priority
+          />
+          <div className="space-y-1">
+            <CardTitle className="text-xl font-semibold text-neutral-900">
+              Welcome!
+            </CardTitle>
+            <p className="text-sm text-neutral-500">
+              One more thing — tell us about your organization
+            </p>
+          </div>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
