@@ -138,6 +138,19 @@ class ReACTAgent:
                 raise last_err
 
             response = await loop.run_in_executor(None, _call)
+
+            # Log token usage
+            if response.usage:
+                from utils.llm_utils import log_token_usage
+                await log_token_usage(
+                    user_id=self.session.user.get("user_id", ""),
+                    session_id=self.session.session_id,
+                    agent=self.name,
+                    model=GENERAL_MODEL,
+                    input_tokens=response.usage.prompt_tokens or 0,
+                    output_tokens=response.usage.completion_tokens or 0,
+                )
+
             choice = response.choices[0]
             message = choice.message
 
@@ -225,6 +238,18 @@ class ReACTAgent:
                         await asyncio.sleep(2 ** attempt)
             if response is None:
                 raise last_err
+
+            # Log token usage
+            if response.usage:
+                from utils.llm_utils import log_token_usage
+                await log_token_usage(
+                    user_id=self.session.user.get("user_id", ""),
+                    session_id=self.session.session_id,
+                    agent=self.name,
+                    model=CODING_MODEL,
+                    input_tokens=response.usage.input_tokens or 0,
+                    output_tokens=response.usage.output_tokens or 0,
+                )
 
             # Process response content blocks
             assistant_content = []
