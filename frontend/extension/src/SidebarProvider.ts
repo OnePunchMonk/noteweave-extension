@@ -381,40 +381,58 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   <div id="app">
     <div id="header">
       <img id="header-logo" src="${logoUri}" alt="NoteWeave" />
-      <span id="status-badge" title="All services are operational"><span class="status-badge-dot"></span>Operational</span>
+      <span id="status-badge" class="hidden" title="All services are operational"><span class="status-badge-dot"></span>Operational</span>
       <div class="header-right">
-        <button id="btn-history" class="header-icon-btn" title="Session history"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></button>
-        <button id="btn-keys" class="header-icon-btn" title="API Keys"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg></button>
         <button id="btn-new-chat" class="header-icon-btn" title="New session"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
-        <button id="btn-login" class="header-icon-btn" title="Login"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg></button>
+        <div class="more-menu-wrap">
+          <button id="btn-more" class="header-icon-btn" title="More options"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
+          <div id="more-menu" class="hidden">
+            <div class="more-menu-item" id="btn-status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg><span>Pipeline Status</span></div>
+            <div class="more-menu-item" id="btn-history"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span>Session History</span></div>
+            <div class="more-menu-item" id="btn-keys"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span>API Keys</span></div>
+            <div class="more-menu-item" id="btn-login"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg><span>Login</span></div>
+          </div>
+        </div>
       </div>
     </div>
 
     <!-- Keys panel -->
     <div id="keys-panel" class="hidden panel-overlay">
-      <div class="panel-title">API Keys</div>
-      <div class="keys-mode-row">
-        <label class="keys-radio"><input type="radio" name="keys-mode" value="platform" checked> Use platform keys</label>
-        <label class="keys-radio"><input type="radio" name="keys-mode" value="own"> Bring your own keys</label>
+      <div class="panel-header">
+        <span class="panel-title">API Keys</span>
+        <div class="panel-header-actions">
+          <button class="panel-close-btn" data-panel="keys-panel" title="Close"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        </div>
       </div>
-      <div id="byok-fields" class="hidden">
-        <label class="key-label">Anthropic<input id="key-anthropic" type="password" placeholder="sk-ant-…" /></label>
-        <label class="key-label">OpenAI<input id="key-openai" type="password" placeholder="sk-…" /></label>
-        <label class="key-label">Semantic Scholar<input id="key-s2" type="password" placeholder="API key" /></label>
-      </div>
-      <div class="keys-footer">
-        <span id="keys-status"></span>
-        <button id="btn-save-keys">Save</button>
+      <div class="panel-body">
+        <div class="keys-mode-row">
+          <label class="keys-radio"><input type="radio" name="keys-mode" value="platform" checked> Use platform keys</label>
+          <label class="keys-radio"><input type="radio" name="keys-mode" value="own"> Bring your own keys</label>
+        </div>
+        <div id="byok-fields" class="hidden">
+          <label class="key-label">Anthropic<input id="key-anthropic" type="password" placeholder="sk-ant-…" /></label>
+          <label class="key-label">OpenAI<input id="key-openai" type="password" placeholder="sk-…" /></label>
+          <label class="key-label">Semantic Scholar<input id="key-s2" type="password" placeholder="API key" /></label>
+        </div>
+        <div class="keys-footer">
+          <span id="keys-status"></span>
+          <button id="btn-save-keys">Save</button>
+        </div>
       </div>
     </div>
 
     <!-- History panel -->
     <div id="history-panel" class="hidden panel-overlay">
-      <div class="history-header">
-        <span>Session History</span>
-        <button id="btn-clear-history" class="history-clear-btn">Clear</button>
+      <div class="panel-header">
+        <span class="panel-title">Session History</span>
+        <div class="panel-header-actions">
+          <button id="btn-clear-history" class="history-clear-btn hidden">Clear</button>
+          <button class="panel-close-btn" data-panel="history-panel" title="Close"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        </div>
       </div>
-      <div id="history-list"></div>
+      <div class="panel-body">
+        <div id="history-list"></div>
+      </div>
     </div>
 
     <!-- Tool approval panel -->
@@ -489,13 +507,12 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
               <span class="slash-text"><span class="slash-cmd">Review</span><span class="slash-desc">Review current draft</span></span>
               <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
             </div>
-            <div class="slash-divider"></div>
-            <div class="slash-item" data-cmd="/status" data-desc="Show current pipeline state">
+            <div class="slash-item hidden" data-cmd="/status" data-desc="Show current pipeline state">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg></span>
               <span class="slash-text"><span class="slash-cmd">Status</span><span class="slash-desc">Show pipeline state</span></span>
               <span class="slash-check"></span>
             </div>
-            <div class="slash-item" data-cmd="/clear" data-desc="Clear chat and start fresh">
+            <div class="slash-item hidden" data-cmd="/clear" data-desc="Clear chat and start fresh">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg></span>
               <span class="slash-text"><span class="slash-cmd">Clear</span><span class="slash-desc">Clear chat, start fresh</span></span>
               <span class="slash-check"></span>
@@ -524,7 +541,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 </div>
                 <span class="mode-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
               </div>
-              <div class="mode-item" data-mode="plan">
+              <div class="mode-item hidden" data-mode="plan">
                 <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 14h6"/><path d="M9 18h6"/></svg></span>
                 <div class="mode-content">
                   <div class="mode-name">Scheme</div>

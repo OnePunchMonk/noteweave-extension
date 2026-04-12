@@ -24,6 +24,12 @@
         return img ? img.getAttribute('src') : '';
     })();
 
+    // Capture header logo (symbol) for system messages
+    const _symbolLogoSrc = (() => {
+        const img = document.getElementById('header-logo');
+        return img ? img.getAttribute('src') : '';
+    })();
+
     // Keys panel elements
     const btnKeys       = document.getElementById('btn-keys');
     const keysPanel     = document.getElementById('keys-panel');
@@ -116,10 +122,13 @@
     function renderHistoryList() {
         const sessions = loadHistory();
         historyList.innerHTML = '';
+        // Show/hide clear button based on whether there are sessions
         if (!sessions.length) {
+            btnClearHist.classList.add('hidden');
             historyList.innerHTML = '<div class="history-empty">No previous sessions yet.</div>';
             return;
         }
+        btnClearHist.classList.remove('hidden');
         sessions.forEach(sess => {
             const item = document.createElement('div');
             item.className = 'history-item';
@@ -195,11 +204,46 @@
     });
 
     document.getElementById('btn-login')?.addEventListener('click', () => {
+        document.getElementById('more-menu')?.classList.add('hidden');
         vscode.postMessage({ type: 'login' });
+    });
+
+    // ── Status button ─────────────────────────────────────────────────────────
+    document.getElementById('btn-status')?.addEventListener('click', () => {
+        // Show status by filling input and focusing
+        inputEl.value = 'Show me the current pipeline status and what has been completed so far';
+        inputEl.focus();
+        // Close more menu
+        document.getElementById('more-menu')?.classList.add('hidden');
+    });
+
+    // ── More menu toggle ──────────────────────────────────────────────────────
+    const moreMenu = document.getElementById('more-menu');
+    const btnMore = document.getElementById('btn-more');
+    document.getElementById('btn-more')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        moreMenu?.classList.toggle('hidden');
+        // Toggle open state on button
+        btnMore?.classList.toggle('open', !moreMenu?.classList.contains('hidden'));
+        // Close other panels
+        historyPanel.classList.add('hidden');
+        keysPanel.classList.add('hidden');
+    });
+
+    // Close more menu when clicking outside
+    document.addEventListener('click', (e) => {
+        if (moreMenu && !moreMenu.classList.contains('hidden')) {
+            const wrap = document.querySelector('.more-menu-wrap');
+            if (wrap && !wrap.contains(e.target)) {
+                moreMenu.classList.add('hidden');
+                btnMore?.classList.remove('open');
+            }
+        }
     });
 
     // ── History panel ─────────────────────────────────────────────────────────
     btnHistory.addEventListener('click', () => {
+        moreMenu?.classList.add('hidden');
         historyPanel.classList.toggle('hidden');
         if (!historyPanel.classList.contains('hidden')) {
             keysPanel.classList.add('hidden');
@@ -254,6 +298,8 @@
     btnMode.addEventListener('click', (e) => {
         e.stopPropagation();
         modesPanel.classList.toggle('hidden');
+        // Toggle open state on button
+        btnMode.classList.toggle('open', !modesPanel.classList.contains('hidden'));
         if (!modesPanel.classList.contains('hidden')) {
             historyPanel.classList.add('hidden');
             keysPanel.classList.add('hidden');
@@ -267,6 +313,7 @@
     document.addEventListener('click', (e) => {
         if (!modesPanel.contains(e.target) && !btnMode.contains(e.target)) {
             modesPanel.classList.add('hidden');
+            btnMode.classList.remove('open');
         }
     });
 
@@ -307,10 +354,21 @@
 
     // ── Keys panel ────────────────────────────────────────────────────────────
     btnKeys.addEventListener('click', () => {
+        moreMenu?.classList.add('hidden');
         keysPanel.classList.toggle('hidden');
         if (!keysPanel.classList.contains('hidden')) {
             historyPanel.classList.add('hidden');
         }
+    });
+
+    // ── Panel close buttons ───────────────────────────────────────────────────
+    document.querySelectorAll('.panel-close-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const panelId = btn.getAttribute('data-panel');
+            if (panelId) {
+                document.getElementById(panelId)?.classList.add('hidden');
+            }
+        });
     });
 
     modeRadios.forEach(radio => {
@@ -347,6 +405,7 @@
         _atActive = true;
         _focusedIdx = -1;
         filePicker.classList.remove('hidden');
+        btnAttach?.classList.add('open');
         fileSearchInput.value = '';
         renderFilePickerList('');
         // request file list if not yet loaded
@@ -359,6 +418,7 @@
     function closeFilePicker() {
         _atActive = false;
         filePicker.classList.add('hidden');
+        btnAttach?.classList.remove('open');
         inputEl.focus();
     }
 
@@ -538,6 +598,18 @@
         btnSlash.addEventListener('click', (e) => {
             e.stopPropagation();
             slashMenu.classList.toggle('hidden');
+            // Toggle open state on button
+            btnSlash.classList.toggle('open', !slashMenu.classList.contains('hidden'));
+        });
+
+        // Close slash menu when clicking outside
+        document.addEventListener('click', (e) => {
+            if (!slashMenu.classList.contains('hidden')) {
+                if (!btnSlash.contains(e.target) && !slashMenu.contains(e.target)) {
+                    slashMenu.classList.add('hidden');
+                    btnSlash.classList.remove('open');
+                }
+            }
         });
 
         function setSlashCmd(cmd) {
@@ -564,6 +636,7 @@
             item.addEventListener('click', () => {
                 const cmd = item.dataset.cmd;
                 slashMenu.classList.add('hidden');
+                btnSlash.classList.remove('open');
 
                 if (cmd === '/clear') {
                     messagesEl.innerHTML = '';
@@ -905,18 +978,18 @@
         const active = dotClass === 'active' || dotClass === 'thinking' || label === 'waiting for answer';
         _setPipelineActive(active);
 
-        // Update header status badge
+        // Update header status badge (hidden - kept for future use)
         if (statusBadge) {
             if (dotClass === 'disconnected' || label === 'offline') {
-                statusBadge.className = 'offline';
+                statusBadge.className = 'hidden offline';
                 statusBadge.innerHTML = '<span class="status-badge-dot"></span>Offline';
                 statusBadge.title = 'Backend is unreachable';
             } else if (active) {
-                statusBadge.className = 'active';
+                statusBadge.className = 'hidden active';
                 statusBadge.innerHTML = '<span class="status-badge-dot"></span>' + label.charAt(0).toUpperCase() + label.slice(1);
                 statusBadge.title = 'Agent is working on your request';
             } else {
-                statusBadge.className = '';
+                statusBadge.className = 'hidden';
                 statusBadge.innerHTML = '<span class="status-badge-dot"></span>Operational';
                 statusBadge.title = 'All services are operational';
             }
@@ -1176,14 +1249,14 @@
     function _appendSystemMsgEl(text) {
         const div = document.createElement('div');
         div.className = 'msg system';
-        div.innerHTML = `<div class="msg-role">system</div><div class="msg-body">${escapeHtml(text)}</div>`;
+        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
         messagesEl.appendChild(div);
     }
 
     function appendErrorMessage(text) {
         const div = document.createElement('div');
         div.className = 'msg error';
-        div.innerHTML = `<div class="msg-role">error</div><div class="msg-body">${escapeHtml(text)}</div>`;
+        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
         messagesEl.appendChild(div);
         currentSessionMsgs.push({ type: 'system', text: `[error] ${text}` });
         scrollBottom();
