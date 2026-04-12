@@ -1,36 +1,98 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# NoteWeave Webapp
 
-## Getting Started
+Next.js dashboard for account management, token generation, and usage analytics.
 
-First, run the development server:
+## Architecture
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+![Frontend Architecture](../../docs/frontend-architecture.png)
+
+## Overview
+
+The webapp is a user-facing dashboard — it does **not** run research pipelines. Its primary purposes are:
+
+1. **Authentication** — Email/password signup + Google OAuth
+2. **Account management** — Profile, organization, plan upgrades
+3. **Extension token generation** — Create `nw_ext_*` tokens for the VS Code extension
+4. **Usage analytics** — Token consumption breakdown by agent and model
+
+## Tech Stack
+
+- Next.js 16 (App Router)
+- React 19
+- TypeScript 5
+- Tailwind CSS v4
+- shadcn/ui components (built on `@base-ui/react`)
+- lucide-react icons
+
+## Routes
+
+| Route | Page | Description |
+|-------|------|-------------|
+| `/` | Landing | Redirects to `/dashboard` if signed in |
+| `/login` | Login | Email+password form + Google OAuth button |
+| `/signup` | Signup | Two-step: signup form -> email verification code |
+| `/onboarding` | Onboarding | Set organization name (first-time users) |
+| `/dashboard` | Dashboard | Main authenticated page with 4 cards |
+| `/auth/google/callback` | OAuth callback | Exchanges Google auth code for JWT |
+
+## Dashboard Cards
+
+| Card | Component | API Endpoints Used |
+|------|-----------|-------------------|
+| ProfileCard | `components/profile-card.tsx` | `GET /users/me` |
+| UsageCard | `components/usage-card.tsx` | `GET /users/me/usage` |
+| PlanCard | `components/plan-card.tsx` | `GET /users/me/plan/options`, `POST /users/me/plan` |
+| TokensCard | `components/tokens-card.tsx` | `POST /users/me/tokens`, `GET /users/me/tokens`, `DELETE /users/me/tokens/{id}` |
+
+## Auth State
+
+Auth is managed via React Context (`src/lib/auth-context.tsx`):
+
+- JWT stored in `localStorage` as `nw_token`
+- Verified on mount via `POST /auth/verify-token`
+- Methods: `login()`, `signup()`, `verifyEmail()`, `loginWithGoogle()`, `logout()`
+
+## Directory Structure
+
+```
+webapp/
+├── src/
+│   ├── app/
+│   │   ├── page.tsx                    # Landing page
+│   │   ├── login/page.tsx              # Login form
+│   │   ├── signup/page.tsx             # Signup + email verification
+│   │   ├── onboarding/page.tsx         # Organization setup
+│   │   ├── dashboard/page.tsx          # Main dashboard
+│   │   ├── auth/google/callback/       # Google OAuth callback
+│   │   └── layout.tsx                  # Root layout (AuthProvider wrapper)
+│   ├── components/
+│   │   ├── profile-card.tsx
+│   │   ├── usage-card.tsx
+│   │   ├── plan-card.tsx
+│   │   └── tokens-card.tsx
+│   └── lib/
+│       ├── auth-context.tsx            # AuthProvider + useAuth hook
+│       ├── api.ts                      # Typed fetch wrapper for backend API
+│       └── utils.ts                    # cn() helper
+├── start.sh                            # Start script (--local or --prod)
+├── package.json
+└── next.config.ts
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Running
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+# Local (port 3000, API -> localhost:7432)
+./start.sh --local
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+# Production (port 3001, API -> https://api.noteweave.io)
+NEXT_PUBLIC_API_URL=https://api.noteweave.io ./start.sh --prod
+```
 
-## Learn More
+> `.env.local` overrides `.env.production` in Next.js. For prod builds, always pass `NEXT_PUBLIC_API_URL` explicitly.
 
-To learn more about Next.js, take a look at the following resources:
+## Environment Variables
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `NEXT_PUBLIC_API_URL` | `http://localhost:7432` | Backend API base URL |

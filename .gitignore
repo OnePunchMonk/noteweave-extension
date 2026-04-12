@@ -37,3 +37,6 @@ graphify-out/cache/
 *.tmp
 .vsce-token
 frontend/extension/*.vsix
+docs/backend-architecture.excalidraw
+docs/frontend-architecture.excalidraw
+docs/full-architecture.excalidraw
