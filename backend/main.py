@@ -29,6 +29,7 @@ from routes.agents import router as agents_router
 from routes.websocket import router as ws_router
 from routes.bfts import router as bfts_router
 from routes.users import router as users_router
+from routes.transcribe import router as transcribe_router
 
 
 @asynccontextmanager
@@ -96,6 +97,7 @@ app.include_router(agents_router)
 app.include_router(ws_router)
 app.include_router(bfts_router)
 app.include_router(users_router)
+app.include_router(transcribe_router)
 
 
 def _start_rq_worker():

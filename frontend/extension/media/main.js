@@ -14,9 +14,91 @@
     const statusBadge  = document.getElementById('status-badge');
     const btnAttach    = document.getElementById('btn-attach');
     const btnSlash     = document.getElementById('btn-slash');
+    const btnMic       = document.getElementById('btn-mic');
     const fileContext  = document.getElementById('file-context');
     const fileCtxText  = document.getElementById('file-context-text');
     let _pipelineActive = false;
+
+    // ── Voice input ──────────────────────────────────────────────────────────
+    let _voiceServerUrl = '';
+    let _voiceAuthToken = '';
+    let _mediaRecorder = null;
+    let _audioChunks = [];
+    let _isRecording = false;
+
+    if (btnMic) {
+        btnMic.addEventListener('mousedown', _startRecording);
+        btnMic.addEventListener('mouseup', _stopRecording);
+        btnMic.addEventListener('mouseleave', _stopRecording);
+        // Touch support for mobile/tablet
+        btnMic.addEventListener('touchstart', (e) => { e.preventDefault(); _startRecording(); });
+        btnMic.addEventListener('touchend', (e) => { e.preventDefault(); _stopRecording(); });
+    }
+
+    async function _startRecording() {
+        if (_isRecording || !_voiceServerUrl) return;
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            _mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus' });
+            _audioChunks = [];
+            _mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) _audioChunks.push(e.data); };
+            _mediaRecorder.start();
+            _isRecording = true;
+            btnMic.classList.add('recording');
+        } catch (err) {
+            console.error('Mic access denied:', err);
+        }
+    }
+
+    async function _stopRecording() {
+        if (!_isRecording || !_mediaRecorder || _mediaRecorder.state !== 'recording') return;
+        _mediaRecorder.stop();
+        _isRecording = false;
+        btnMic.classList.remove('recording');
+        btnMic.classList.add('transcribing');
+
+        _mediaRecorder.onstop = async () => {
+            const blob = new Blob(_audioChunks, { type: 'audio/webm' });
+            _audioChunks = [];
+
+            // Stop mic stream
+            if (_mediaRecorder.stream) {
+                _mediaRecorder.stream.getTracks().forEach(t => t.stop());
+            }
+
+            if (blob.size < 1000) {
+                // Too short — ignore
+                btnMic.classList.remove('transcribing');
+                return;
+            }
+
+            try {
+                const formData = new FormData();
+                formData.append('file', blob, 'recording.webm');
+
+                const resp = await fetch(`${_voiceServerUrl}/transcribe`, {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${_voiceAuthToken}` },
+                    body: formData,
+                });
+
+                if (resp.ok) {
+                    const data = await resp.json();
+                    if (data.text) {
+                        inputEl.value += (inputEl.value ? ' ' : '') + data.text;
+                        inputEl.focus();
+                        // Auto-resize textarea
+                        inputEl.style.height = 'auto';
+                        inputEl.style.height = inputEl.scrollHeight + 'px';
+                    }
+                }
+            } catch (err) {
+                console.error('Transcription failed:', err);
+            }
+
+            btnMic.classList.remove('transcribing');
+        };
+    }
 
     // Capture welcome logo src for /clear re-render
     const _welcomeLogoSrc = (() => {
@@ -1046,6 +1128,11 @@
                 } else {
                     setStatus('offline', 'disconnected');
                 }
+                break;
+
+            case 'voice_config':
+                _voiceServerUrl = msg.serverUrl;
+                _voiceAuthToken = msg.token;
                 break;
 
             case 'backend_restarted':

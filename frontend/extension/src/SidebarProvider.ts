@@ -118,6 +118,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     }
                     if (token) {
                         await this._initClient();
+                        // Send voice config so webview can call /transcribe directly
+                        const voiceConfig = vscode.workspace.getConfiguration('noteweave');
+                        const serverUrl = voiceConfig.get<string>('serverUrl', 'http://localhost:7432')
+                            .replace('ws://', 'http://').replace('wss://', 'https://');
+                        this._postToWebview({ type: 'voice_config', serverUrl, token });
                         if (hadPersistedSession) {
                             await this.client?.restoreSession();
                         }
@@ -585,6 +590,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         <div class="input-left-actions">
           <button id="btn-attach" class="input-tool-btn" title="Attach files"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
           <button id="btn-slash" class="input-tool-btn" title="Commands (/)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 -12 18"/></svg><span class="slash-label">Explore</span></button>
+          <button id="btn-mic" class="input-tool-btn" title="Voice input (hold to record)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
           <div id="slash-menu" class="hidden">
             <div class="slash-menu-title">COMMANDS</div>
             <div class="slash-item selected" data-cmd="/explore" data-desc="Search papers, read PDFs, plan research, deep analysis">

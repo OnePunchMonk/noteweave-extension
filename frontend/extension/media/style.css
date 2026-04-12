@@ -1510,6 +1510,14 @@ body {
 .input-tool-btn:disabled { opacity: var(--btn-disabled-opacity); cursor: not-allowed; pointer-events: none; }
 .input-tool-btn svg { flex-shrink: 0; }
 
+/* Voice recording states */
+#btn-mic.recording { color: #dc2626; background: rgba(220, 38, 38, 0.1); border-color: rgba(220, 38, 38, 0.4); animation: pulse-recording 1s ease-in-out infinite; }
+#btn-mic.transcribing { color: var(--primary); opacity: 0.6; cursor: wait; }
+@keyframes pulse-recording {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+}
+
 #btn-slash {
     min-width: 0;
     max-width: 120px;
