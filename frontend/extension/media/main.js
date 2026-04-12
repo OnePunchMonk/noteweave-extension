@@ -179,6 +179,7 @@
     }
 
     function startNewSession() {
+        vscode.postMessage({ type: 'new_session' });
         viewingHistory = false;
         messagesEl.innerHTML = '';
         currentSessionMsgs = [];
@@ -659,10 +660,60 @@
     });
 
     // ── Messages from the extension host ─────────────────────────────────────
+    let _isRestoring = false;  // true while replaying stored messages after webview recreation
+
     window.addEventListener('message', (event) => {
         const msg = event.data;
 
         switch (msg.type) {
+            // Handle chat history restoration after webview is recreated (e.g., tab switch)
+            case 'restore_start':
+                _isRestoring = true;
+                // Clear any existing content before restoration
+                messagesEl.innerHTML = '';
+                _currentGroup = null;
+                _currentGroupContent = null;
+                currentStreamMsg = null;
+                _waitingForAnswer = false;
+                _lastAskUserQuestion = '';
+                break;
+
+            case 'restore_end':
+                _isRestoring = false;
+                // Scroll to bottom after restoration
+                messagesEl.scrollTop = messagesEl.scrollHeight;
+                break;
+
+            // Restore user messages during chat history restoration
+            case 'user_message':
+                appendUserMessage(msg.text);
+                break;
+
+            case 'session_snapshot': {
+                _pipelineActive = !!msg.pipeline_active;
+
+                if (msg.pending_input?.kind === 'ask_user') {
+                    _waitingForAnswer = true;
+                    _lastAskUserQuestion = msg.pending_input.question || _lastAskUserQuestion;
+                    sendBtn.disabled = false;
+                    inputEl.focus();
+                    setStatus('waiting', 'waiting for answer');
+                } else if (_pipelineActive) {
+                    _waitingForAnswer = false;
+                    sendBtn.disabled = true;
+                    setStatus(msg.current_agent || 'active', 'active');
+                } else if (msg.status === 'done') {
+                    _waitingForAnswer = false;
+                    sendBtn.disabled = false;
+                    setStatus('done', 'done');
+                } else {
+                    _waitingForAnswer = false;
+                    sendBtn.disabled = false;
+                    setStatus('ready', 'connected');
+                }
+                break;
+            }
+
             case 'keys_loaded':
                 if (!msg.use_platform_keys) {
                     document.querySelector('input[name="keys-mode"][value="own"]').checked = true;

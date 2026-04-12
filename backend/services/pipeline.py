@@ -45,7 +45,7 @@ async def run_pipeline(session: Session, first_message: str) -> None:
                 return
 
             agent = AGENTS[agent_name](session)
-            result = await agent.run(task)
+            result = await agent.run(task, context={"direct": True})
 
         else:
             # auto → orchestrator decides

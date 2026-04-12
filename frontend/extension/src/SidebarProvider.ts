@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { AgentClient, BackendMessage } from './AgentClient';
+import { AgentClient } from './AgentClient';
 
 const SECRET_TOKEN = 'noteweave.authToken';
 
@@ -9,11 +9,69 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     private client?: AgentClient;
     private _chatHistory: { role: string; content: string }[] = [];
     private _terminal?: vscode.Terminal;
+    private _sessionId?: string;  // persist session ID across webview reloads
+  private _instanceId?: string;
+  private _webviewReady = false;
+  private _pendingWebviewMessages: object[] = [];
 
     constructor(private readonly context: vscode.ExtensionContext) {}
 
+    private _sessionStorageKey(): string | undefined {
+        const workspacePath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        return workspacePath ? `noteweave.sessionId:${workspacePath}` : undefined;
+    }
+
+    private _instanceStorageKey(): string | undefined {
+      const workspacePath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      return workspacePath ? `noteweave.instanceId:${workspacePath}` : undefined;
+    }
+
+    private async _loadPersistedSessionId(): Promise<void> {
+        if (this._sessionId) {
+            return;
+        }
+        const key = this._sessionStorageKey();
+        if (!key) {
+            return;
+        }
+        this._sessionId = this.context.workspaceState.get<string>(key);
+    }
+
+      private async _loadPersistedInstanceId(): Promise<void> {
+        if (this._instanceId) {
+          return;
+        }
+        const key = this._instanceStorageKey();
+        if (!key) {
+          return;
+        }
+        this._instanceId = this.context.workspaceState.get<string>(key);
+        if (!this._instanceId) {
+          this._instanceId = `inst_${Date.now()}`;
+          await this.context.workspaceState.update(key, this._instanceId);
+          return;
+        }
+      }
+
+    private async _persistSessionId(sessionId?: string): Promise<void> {
+        const key = this._sessionStorageKey();
+        if (!key) {
+            return;
+        }
+        await this.context.workspaceState.update(key, sessionId);
+    }
+
+    private async _resetSession(): Promise<void> {
+        this.client?.disconnect();
+        this.client = undefined;
+      this._sessionId = `ext_${Date.now()}`;
+        this._chatHistory = [];
+      await this._persistSessionId(this._sessionId);
+    }
+
     resolveWebviewView(webviewView: vscode.WebviewView): void {
         this.view = webviewView;
+      this._webviewReady = false;
 
         webviewView.webview.options = {
             enableScripts: true,
@@ -48,6 +106,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         webviewView.webview.onDidReceiveMessage(async (msg) => {
             switch (msg.type) {
                 case 'ready': {
+                    await this._loadPersistedSessionId();
+                  await this._loadPersistedInstanceId();
+                    const hadPersistedSession = Boolean(this._sessionId);
+                  this._webviewReady = true;
+                  this._flushPendingWebviewMessages();
                     let token: string | null = await this._getToken() || null;
                     if (!token) {
                         // Auto-prompt login on first use
@@ -55,6 +118,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     }
                     if (token) {
                         await this._initClient();
+                        if (hadPersistedSession) {
+                            await this.client?.restoreSession();
+                        }
                     } else {
                         this._postToWebview({ type: 'error', message: 'Login required. Click the login button to sign in.' });
                     }
@@ -67,6 +133,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                         this._postToWebview({ type: 'chat_done' });
                         break;
                     }
+
                     // Read @-mentioned files for any path
                     let messageWithFiles = msg.text;
                     const files: string[] = msg.context_files ?? [];
@@ -88,15 +155,13 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
                     const agent = msg.target_agent ?? 'auto';
 
-                    if (this.client?.isPipelineActive && agent === 'auto') {
-                        // Pipeline running + auto mode → send as user answer to current agent
-                        this.client.sendUserAnswer(messageWithFiles);
-                    } else if (agent !== 'auto') {
+                    // Always send via runPipeline — server checks Redis for pipeline state
+                    // and routes correctly (new job vs user answer to running agent)
+                    if (agent !== 'auto') {
                         // Specific agent selected → direct call (skip orchestrator)
-                        // Works whether pipeline is active or not
                         await this.client?.runPipeline(`[DIRECT:${agent}] ${messageWithFiles}`);
                     } else {
-                        // auto + no active pipeline → orchestrator decides
+                        // auto mode → server decides: new job or route to running pipeline
                         await this.client?.runPipeline(messageWithFiles);
                     }
                     break;
@@ -127,6 +192,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     }
                     break;
 
+                case 'new_session':
+                    await this._resetSession();
+                    break;
+
                 // User answers an ask_user question from an agent
                 case 'user_answer':
                     this.client?.sendUserAnswer(msg.text);
@@ -141,11 +210,6 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     break;
                 }
             }
-        });
-
-        webviewView.onDidDispose(() => {
-            this.client?.disconnect();
-            this.client = undefined;
         });
     }
 
@@ -255,14 +319,36 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         const httpUrl = serverUrl.replace('ws://', 'http://').replace('wss://', 'https://');
         const workspacePath = workspaceFolders[0].uri.fsPath;
 
-        this.client?.disconnect();
-        this._chatHistory = [];
+        // Reuse existing client — ensure WebSocket is connected
+        if (this.client) {
+            if (this.client.isConnected) {
+                this._postToWebview({ type: 'ws_status', state: 'connected' });
+            } else {
+                this._postToWebview({ type: 'ws_status', state: 'reconnecting' });
+            }
+            return;
+        }
+
+        // First time setup — create client with new or restored session ID
+        this._sessionId = this._sessionId || `ext_${Date.now()}`;
+        await this._persistSessionId(this._sessionId);
         this.client = new AgentClient(
-            (msg) => this._postToWebview(msg),
+          async (msg) => {
+            if ((msg as any).type === 'session_snapshot' && (msg as any).session_id) {
+              this._sessionId = (msg as any).session_id;
+              await this._persistSessionId(this._sessionId);
+              if (this._sessionId) {
+                this.client?.updateSessionId(this._sessionId);
+              }
+            }
+            this._postToWebview(msg);
+          },
             workspacePath,
             httpUrl,
             token,
             (command, cwd) => this._runInTerminal(command, cwd, workspacePath),
+            this._sessionId,  // pass session ID for reconnect
+          this._instanceId,
         );
 
         // Health check via HTTP (same as CLI)
@@ -348,7 +434,26 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     }
 
     private _postToWebview(msg: object): void {
-        this.view?.webview.postMessage(msg);
+      if (this.view && this._webviewReady) {
+            this.view.webview.postMessage(msg);
+        return;
+        }
+
+      this._pendingWebviewMessages.push(msg);
+      if (this._pendingWebviewMessages.length > 1000) {
+        this._pendingWebviewMessages.shift();
+      }
+    }
+
+    private _flushPendingWebviewMessages(): void {
+      if (!this.view || !this._webviewReady || this._pendingWebviewMessages.length === 0) {
+        return;
+      }
+
+      for (const msg of this._pendingWebviewMessages) {
+        this.view.webview.postMessage(msg);
+      }
+      this._pendingWebviewMessages = [];
     }
 
     // ── HTML ─────────────────────────────────────────────────────────────────

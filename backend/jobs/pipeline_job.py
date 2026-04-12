@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 
 from core.config import apply_env
+from core.session_store import SyncSessionStore, active_key, runtime_key
 
 
 def run_pipeline_job(session_id: str, message: str, user: dict) -> None:
@@ -20,7 +21,11 @@ def run_pipeline_job(session_id: str, message: str, user: dict) -> None:
     from services.pipeline import run_pipeline
 
     r = get_redis_sync()
-    r.set(f"session:{session_id}:active", "1", ex=86400)  # 24h TTL
+    store = SyncSessionStore(r, session_id)
+    # Note: active flag is already set by websocket.py when job is enqueued
+    # to avoid race conditions. We just refresh the TTL here.
+    r.expire(active_key(session_id), 86400)
+    store.update_runtime(status="running", last_error="")
 
     session = RedisSession(session_id=session_id, user=user)
 
@@ -36,6 +41,7 @@ def run_pipeline_job(session_id: str, message: str, user: dict) -> None:
             json.dumps({"type": "error", "message": f"Pipeline failed: {e}"}),
         )
     finally:
-        r.delete(f"session:{session_id}:active")
+        r.delete(active_key(session_id))
+        r.hdel(runtime_key(session_id), "job_id")
         session.save_state()
         loop.close()
