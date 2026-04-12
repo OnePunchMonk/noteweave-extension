@@ -31,7 +31,7 @@ async def run_e3_critic(session, text: str = "", domain: str = "auto", title: st
         return "Error: No text provided to review."
 
     display_title = title or "document"
-    await session.send_stream("reviewer", f"Running E3 critic on {display_title}...\n")
+    await session.send_stream("reviewer", f"Running deep analysis on {display_title}...\n")
 
     try:
         from services.deep_analysis.analyzer import analyze_paper

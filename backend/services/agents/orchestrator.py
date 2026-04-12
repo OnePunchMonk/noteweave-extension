@@ -50,14 +50,6 @@ class OrchestratorAgent(ReACTAgent):
 
         session.state.update(result.output)
 
-        # Special handling for reviewer decision
-        if agent == "reviewer" and result.output.get("decision") == "cycle":
-            return (
-                f"Agent reviewer completed. Decision: CYCLE (revise). "
-                f"Cycle count: {session.state.get('cycle_count', 1)}. "
-                f"Use run_continuation to decide next steps, then route back to hypothesis."
-            )
-
         return f"Agent {agent} completed. Output: {list(result.output.keys())}"
 
     async def run(self, task: str, context: dict | None = None) -> AgentResult:

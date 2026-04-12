@@ -559,7 +559,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       <div id="welcome-screen">
         <img class="welcome-logo" src="${wordmarkUri}" alt="NoteWeave" />
         <div class="welcome-title">Research with Noteweave</div>
-        <div class="welcome-sub">Plan experiments, search literature, write code, and draft papers.</div>
+        <div class="welcome-sub">Plan research, search papers, analyze literature, and generate experiment plans.</div>
       </div>
     </div>
 
@@ -584,38 +584,18 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       <div class="input-actions">
         <div class="input-left-actions">
           <button id="btn-attach" class="input-tool-btn" title="Attach files"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
-          <button id="btn-slash" class="input-tool-btn" title="Commands (/)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 -12 18"/></svg><span class="slash-label">Research</span></button>
+          <button id="btn-slash" class="input-tool-btn" title="Commands (/)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 -12 18"/></svg><span class="slash-label">Explore</span></button>
           <div id="slash-menu" class="hidden">
             <div class="slash-menu-title">COMMANDS</div>
-            <div class="slash-item selected" data-cmd="/research" data-desc="Start a full research pipeline from a topic">
-              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m10.065 12.493-6.18 1.318a.934.934 0 0 1-1.108-.702l-.537-2.15a1.07 1.07 0 0 1 .691-1.265l13.504-4.44"/><path d="m13.56 11.747 4.332-.924"/><path d="m16 21-3.105-6.21"/><path d="M16.485 5.94a2 2 0 0 1 1.455-2.425l1.09-.272a1 1 0 0 1 1.212.727l1.515 6.06a1 1 0 0 1-.727 1.213l-1.09.272a2 2 0 0 1-2.425-1.455z"/><path d="m6.158 8.633 1.114 4.456"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">Research</span><span class="slash-desc">Full pipeline: plan → search → code → draft</span></span>
-              <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
-            </div>
-            <div class="slash-item" data-cmd="/hypothesis" data-desc="Generate research hypotheses from your topic">
-              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">Hypothesis</span><span class="slash-desc">Generate hypotheses from topic</span></span>
-              <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
-            </div>
-            <div class="slash-item" data-cmd="/plan" data-desc="Create an experiment plan from a research idea">
-              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">Plan</span><span class="slash-desc">Create experiment plan from idea</span></span>
-              <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
-            </div>
-            <div class="slash-item" data-cmd="/code" data-desc="Write and run experiments">
-              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">Code</span><span class="slash-desc">Write &amp; run experiments</span></span>
-              <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
-            </div>
-            <div class="slash-item" data-cmd="/draft" data-desc="Write a paper from experiment results">
-              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">Draft</span><span class="slash-desc">Write paper from results</span></span>
-              <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
-            </div>
-            <div class="slash-item" data-cmd="/review" data-desc="Review the current draft">
+            <div class="slash-item selected" data-cmd="/explore" data-desc="Search papers, read PDFs, plan research, deep analysis">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">Review</span><span class="slash-desc">Review current draft</span></span>
+              <span class="slash-text"><span class="slash-cmd">Explore</span><span class="slash-desc">Search, plan, read &amp; analyze papers</span></span>
               <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+            </div>
+            <div class="slash-item disabled" data-cmd="/execution" data-desc="Code, draft, and review — coming soon">
+              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
+              <span class="slash-text"><span class="slash-cmd">Execution</span><span class="slash-desc">Code, draft &amp; review — coming soon</span></span>
+              <span class="slash-check"></span>
             </div>
             <div class="slash-item hidden" data-cmd="/status" data-desc="Show current pipeline state">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg></span>
@@ -631,35 +611,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           <span id="file-context" class="file-context hidden" title="Current file context"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13H8"/><path d="M16 17H8"/><path d="M16 13h-2"/></svg><span id="file-context-text"></span></span>
         </div>
         <div class="input-right-actions">
-          <div class="mode-select-wrap">
-            <button id="btn-mode" class="input-tool-btn mode-btn" title="Agent mode"><svg class="mode-btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg><span class="mode-btn-label">Auto</span></button>
-            <div id="modes-panel" class="hidden">
-              <div class="modes-header">Mode</div>
-              <div class="mode-item selected" data-mode="auto">
-                <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg></span>
-                <div class="mode-content">
-                  <div class="mode-name">Auto</div>
-                  <div class="mode-desc">Acts autonomously without asking</div>
-                </div>
-                <span class="mode-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
-              </div>
-              <div class="mode-item" data-mode="ask">
-                <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></span>
-                <div class="mode-content">
-                  <div class="mode-name">Ask</div>
-                  <div class="mode-desc">Confirms before each action</div>
-                </div>
-                <span class="mode-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
-              </div>
-              <div class="mode-item hidden" data-mode="plan">
-                <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 14h6"/><path d="M9 18h6"/></svg></span>
-                <div class="mode-content">
-                  <div class="mode-name">Scheme</div>
-                  <div class="mode-desc">Drafts a full plan before executing</div>
-                </div>
-                <span class="mode-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
-              </div>
-            </div>
+          <!-- Mode selector hidden — only exploration agent for now -->
+          <div class="mode-select-wrap" style="display:none">
+            <button id="btn-mode" class="input-tool-btn mode-btn" title="Agent mode"><span class="mode-btn-label">Auto</span></button>
+            <div id="modes-panel" class="hidden"></div>
           </div>
           <button id="btn-send" title="Send (Enter)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
         </div>

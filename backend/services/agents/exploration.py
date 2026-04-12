@@ -1,0 +1,215 @@
+"""
+agents/exploration.py — Exploration ReACT agent.
+
+Merges the old planner + hypothesis agents into a single agent with granular tools:
+  - ask_user / finalize_brief / search_datasets  (from existing tools)
+  - search_papers / download_and_read / deep_analysis / write_instructions  (new)
+
+The agent decides which tools to use based on the user's query:
+  - Vague query → plan first (ask_user + finalize_brief)
+  - "Find papers on X" → search_papers only
+  - "Understand this paper" → download_and_read + deep_analysis
+  - Full research task → plan → search → download → analyze → write_instructions
+"""
+from __future__ import annotations
+
+import json
+import logging
+
+from services.agents.base import ReACTAgent, AgentResult
+from services.agents.prompts.base import EXPLORATION_STATIC
+from services.tools.common import ask_user_tool
+from services.tools.datasets import search_datasets_tool
+from services.tools.brief import finalize_brief_tool
+from services.tools.exploration_tools import (
+    search_papers_tool,
+    download_and_read_tool,
+    deep_analysis_tool,
+    write_instructions_tool,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class ExplorationAgent(ReACTAgent):
+    name = "exploration"
+    max_iterations = 25
+    static_prompt = EXPLORATION_STATIC
+    enable_bash = False
+    enable_read_file = True
+    enable_write_file = True
+    llm_provider = "openai"
+
+    def __init__(self, session) -> None:
+        super().__init__(session)
+        # Existing tools (reused as-is)
+        self.register_tool(ask_user_tool(self.name))
+        self.register_tool(search_datasets_tool(self.name))
+        self.register_tool(finalize_brief_tool())
+        # New granular tools
+        self.register_tool(search_papers_tool(self.name))
+        self.register_tool(download_and_read_tool(self.name))
+        self.register_tool(deep_analysis_tool(self.name))
+        self.register_tool(write_instructions_tool(self.name))
+
+    async def _load_brief_from_context(self) -> dict:
+        """Try to recover a brief from .noteweave/context_planner.md on the client."""
+        try:
+            await self.session.send_action(
+                self.name, "read_file",
+                {"path": ".noteweave/context_planner.md", "offset": 0, "limit": 8000},
+            )
+            content = await self.session.wait_observation("read_file", timeout=10)
+            if content:
+                import re
+                match = re.search(r'```json\s*(\{.*?\})\s*```', content, re.DOTALL)
+                if match:
+                    return json.loads(match.group(1))
+        except Exception as e:
+            logger.debug("Could not load brief from context: %s", e)
+        return {}
+
+    async def run(self, task: str, context: dict | None = None) -> AgentResult:
+        # Only inject brief if it's already in session state (don't auto-read from disk)
+        brief = self.session.state.get("brief", {})
+
+        # Inject brief into task if available
+        if brief.get("system_description"):
+            task = (
+                f"{task}\n\n"
+                f"Existing ResearchBrief (already finalized):\n"
+                f"```json\n{json.dumps(brief, indent=2, default=str)}\n```\n"
+                f"You do NOT need to ask the user for requirements again. "
+                f"Proceed with search, analysis, or instruction generation as appropriate."
+            )
+
+        # Inject existing state summary
+        state_summary_parts = []
+        found = self.session.state.get("found_papers", [])
+        if found:
+            state_summary_parts.append(f"Papers found so far: {len(found)}")
+        texts = self.session.state.get("paper_texts", {})
+        if texts:
+            state_summary_parts.append(f"Papers read: {len(texts)} ({', '.join(texts.keys())})")
+        analyses = self.session.state.get("analyses", {})
+        if analyses:
+            state_summary_parts.append(f"Papers analyzed: {len(analyses)}")
+        if self.session.state.get("instructions_md"):
+            state_summary_parts.append("Experimental plan: generated")
+
+        if state_summary_parts:
+            task += "\n\nCurrent session state:\n" + "\n".join(f"  - {s}" for s in state_summary_parts)
+
+        result = await super().run(task, context)
+
+        return AgentResult(output={
+            "brief": self.session.state.get("brief", {}),
+            "requirements": self.session.state.get("requirements", ""),
+            "papers": self.session.state.get("papers", []),
+            "paper_records": self.session.state.get("paper_records", []),
+            "instructions_md": self.session.state.get("instructions_md", ""),
+            "query_session_id": self.session.state.get("query_session_id", ""),
+        })
+
+    async def _save_stage_context(self, result: dict) -> None:
+        """Write context files (also writes planner/hypothesis context for future execution agent)."""
+        from datetime import datetime
+
+        brief = self.session.state.get("brief", {})
+        papers = self.session.state.get("papers", [])
+        found = self.session.state.get("found_papers", [])
+        instructions = self.session.state.get("instructions_md", "")
+        analyses = self.session.state.get("analyses", {})
+
+        # --- Write .noteweave/context_exploration.md (combined) ---
+        lines = [
+            f"<!-- Updated: {datetime.now().isoformat()} -->",
+            "# Exploration Results\n",
+        ]
+
+        if brief.get("system_description"):
+            lines.append("## Research Brief")
+            lines.append(f"**System:** {brief.get('system_description', '')}")
+            lines.append(f"**Metric:** {brief.get('primary_metric', '')} | "
+                         f"Current: {brief.get('current_value', '')} | "
+                         f"Target: {brief.get('target_value', '')}")
+            lines.append(f"**Dataset:** {brief.get('dataset', '')}")
+            lines.append("")
+
+        if papers or found:
+            paper_list = papers or found
+            lines.append(f"## Papers ({len(paper_list)} selected)")
+            for i, p in enumerate(paper_list[:10], 1):
+                title = p.get("title", "Untitled")
+                year = p.get("year", "?")
+                lines.append(f"{i}. **{title}** ({year})")
+                abstract = p.get("abstract", "")
+                if abstract:
+                    lines.append(f"   {abstract[:200]}...")
+                lines.append("")
+
+        if instructions:
+            lines.append("## Experimental Plan (preview)")
+            lines.append(instructions[:5000])
+            if len(instructions) > 5000:
+                lines.append(f"\n... (truncated, {len(instructions)} chars)")
+
+        exploration_content = "\n".join(lines)
+        try:
+            await self.session.send_action(self.name, "write_file", {
+                "path": ".noteweave/context_exploration.md",
+                "content": exploration_content,
+            })
+            await self.session.wait_observation("write_file", timeout=10)
+        except Exception:
+            pass
+
+        # --- Write .noteweave/context_planner.md (backward compat for coding agent) ---
+        if brief.get("system_description"):
+            planner_lines = [
+                f"<!-- Updated: {datetime.now().isoformat()} -->",
+                "# Research Brief\n",
+            ]
+            for key in ("system_description", "primary_metric", "current_value",
+                         "target_value", "dataset", "tried_so_far", "prior_results",
+                         "hardware", "timeline_days", "failure_condition",
+                         "current_method", "current_library", "domain"):
+                val = brief.get(key, "")
+                if val:
+                    label = key.replace("_", " ").title()
+                    planner_lines.append(f"**{label}:** {val}")
+            planner_lines.append(f"\n```json\n{json.dumps(brief, indent=2, default=str)}\n```")
+
+            try:
+                await self.session.send_action(self.name, "write_file", {
+                    "path": ".noteweave/context_planner.md",
+                    "content": "\n".join(planner_lines),
+                })
+                await self.session.wait_observation("write_file", timeout=10)
+            except Exception:
+                pass
+
+        # --- Write .noteweave/context_hypothesis.md (backward compat for coding agent) ---
+        if papers or instructions:
+            hypo_lines = [
+                f"<!-- Updated: {datetime.now().isoformat()} -->",
+                "# Hypothesis Results\n",
+                f"**Papers found:** {len(papers or found)}\n",
+            ]
+            if papers:
+                hypo_lines.append("## Selected Papers")
+                for i, p in enumerate(papers[:10], 1):
+                    hypo_lines.append(f"{i}. **{p.get('title', '')}** ({p.get('year', '?')})")
+                    hypo_lines.append("")
+            if instructions:
+                hypo_lines.append("## Experimental Plan\n")
+                hypo_lines.append(instructions[:5000])
+
+            try:
+                await self.session.send_action(self.name, "write_file", {
+                    "path": ".noteweave/context_hypothesis.md",
+                    "content": "\n".join(hypo_lines),
+                })
+                await self.session.wait_observation("write_file", timeout=10)
+            except Exception:
+                pass

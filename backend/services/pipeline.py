@@ -4,6 +4,9 @@ services/pipeline.py — Runs the agent pipeline for a session.
 Routes:
   - auto (no prefix) → orchestrator decides which agents to call
   - [DIRECT:agent_name] prefix → run that specific agent directly
+
+Currently only the exploration agent is active.
+Execution (coding + draft + review) is coming soon.
 """
 from __future__ import annotations
 
@@ -13,18 +16,10 @@ import traceback
 
 from core.session import BaseSession as Session
 from services.agents.orchestrator import OrchestratorAgent
-from services.agents.planner import PlannerAgent
-from services.agents.hypothesis import HypothesisAgent
-from services.agents.coding import CodingAgent
-from services.agents.draft import DraftAgent
-from services.agents.reviewer import ReviewerAgent
+from services.agents.exploration import ExplorationAgent
 
 AGENTS = {
-    "planner": PlannerAgent,
-    "hypothesis": HypothesisAgent,
-    "coding": CodingAgent,
-    "draft": DraftAgent,
-    "reviewer": ReviewerAgent,
+    "exploration": ExplorationAgent,
 }
 
 
@@ -49,19 +44,11 @@ async def run_pipeline(session: Session, first_message: str) -> None:
 
         else:
             # auto → orchestrator decides
-            planner = PlannerAgent(session)
-            hypothesis = HypothesisAgent(session)
-            coding = CodingAgent(session)
-            draft = DraftAgent(session)
-            reviewer = ReviewerAgent(session)
+            exploration = ExplorationAgent(session)
 
             orchestrator = OrchestratorAgent(session)
             orchestrator.set_agents({
-                "planner": planner,
-                "hypothesis": hypothesis,
-                "coding": coding,
-                "draft": draft,
-                "reviewer": reviewer,
+                "exploration": exploration,
             })
 
             print(f"[Pipeline] Orchestrator mode. Message: {first_message[:100]}", flush=True)

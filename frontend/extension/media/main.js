@@ -94,11 +94,9 @@
 
     // ── Pipeline bar ──────────────────────────────────────────────────────────
     const AGENT_TO_STAGE = {
-        orchestrator: 'plan', planner: 'plan',
-        hypothesis: 'research', coding: 'code',
-        draft: 'write', reviewer: 'review',
+        orchestrator: 'explore', exploration: 'explore',
     };
-    const STAGE_ORDER = ['plan', 'research', 'code', 'write', 'review'];
+    const STAGE_ORDER = ['explore'];
 
     function updatePipelineBar(agent, allDone = false) {
         const currentStage = allDone ? null : AGENT_TO_STAGE[agent];
@@ -641,7 +639,7 @@
 
     // / button toggles slash command menu
     const slashMenu = document.getElementById('slash-menu');
-    let currentSlashCmd = '/research';
+    let currentSlashCmd = '/explore';
     if (btnSlash && slashMenu) {
         btnSlash.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -674,11 +672,7 @@
             });
             // Update placeholder text based on mode
             const placeholders = {
-                '/research': 'Describe your research topic or question…',
-                '/plan':     'Describe an experiment idea to plan…',
-                '/code':     'What experiment should I write and run?',
-                '/draft':    'What paper section should I draft?',
-                '/review':   'Paste or describe the draft to review…',
+                '/explore':  'Search papers, analyze, or plan research…',
             };
             inputEl.placeholder = placeholders[cmd] || 'What do you want to research?';
         }
@@ -695,7 +689,7 @@
                     messagesEl.innerHTML = `<div id="welcome-screen">
                         <img class="welcome-logo" src="${_welcomeLogoSrc}" alt="NoteWeave" />
                         <div class="welcome-title">Research with Noteweave</div>
-                        <div class="welcome-sub">Plan experiments, search literature, write code, and draft papers.</div>
+                        <div class="welcome-sub">Plan research, search papers, analyze literature, and generate experiment plans.</div>
                     </div>`;
                     currentSessionMsgs = [];
                     inputEl.focus();
@@ -711,12 +705,7 @@
 
                 // For pipeline commands, set as current and map to agent
                 const agentMap = {
-                    '/research': { agent: 'auto', text: '' },
-                    '/plan': { agent: 'planner', text: '' },
-                    '/hypothesis': { agent: 'hypothesis', text: '' },
-                    '/code': { agent: 'coding', text: '' },
-                    '/draft': { agent: 'draft', text: '' },
-                    '/review': { agent: 'reviewer', text: '' },
+                    '/explore': { agent: 'exploration', text: '' },
                 };
                 const mapping = agentMap[cmd];
                 if (mapping) {
