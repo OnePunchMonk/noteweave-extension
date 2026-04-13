@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "noteweave-cli"
+name = "noteweave"
 version = "0.1.1"
 description = "NoteWeave CLI — AI Research Assistant in your terminal"
 readme = "README.md"
