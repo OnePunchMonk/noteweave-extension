@@ -102,10 +102,10 @@ async def _repl(env: dict) -> None:
     client = NoteWeaveClient(server, headers, console)
 
     if client.health() == "unreachable":
-        console.print(f"[{ERROR}]Server not reachable at {server}[/]")
+        console.print(f"[{ERROR}]Server not reachable. Check your connection.[/]")
         return
 
-    console.print(f"[{SUCCESS}]Connected to {server}[/]")
+    console.print(f"[{SUCCESS}]Connected.[/]")
 
     # ── Workspace setup ──────────────────────────────────────────────────
     workspace = _setup_workspace()
