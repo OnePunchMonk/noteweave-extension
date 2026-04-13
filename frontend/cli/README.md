@@ -5,13 +5,13 @@ AI research assistant in your terminal. Search papers, analyze findings, and bui
 ## Install
 
 ```bash
-pip install noteweave-cli
+pip install noteweave
 ```
 
 or
 
 ```bash
-uv pip install noteweave-cli
+uv pip install noteweave
 ```
 
 ## Usage
