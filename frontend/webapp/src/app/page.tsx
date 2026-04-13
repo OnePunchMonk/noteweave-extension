@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { useAuth } from "@/lib/auth-context";
-import { Loader2 } from "lucide-react";
+import { Loader2, Copy, Check, Terminal } from "lucide-react";
 
 export default function Home() {
   const router = useRouter();
@@ -55,6 +55,59 @@ export default function Home() {
             Sign up
           </Link>
         </div>
+
+        {/* CLI Install Section */}
+        <div className="mt-16 w-full max-w-lg mx-auto text-left space-y-4">
+          <div className="flex items-center gap-2 justify-center mb-6">
+            <Terminal className="h-4 w-4 text-primary" />
+            <span className="text-sm font-medium text-neutral-500">
+              Also available as a CLI
+            </span>
+          </div>
+
+          <CodeBlock
+            label="pip"
+            command="pip install noteweave"
+          />
+          <CodeBlock
+            label="uv"
+            command="uv pip install noteweave"
+          />
+          <CodeBlock
+            label="then run"
+            command="noteweave"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CodeBlock({ label, command }: { label: string; command: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const copy = () => {
+    navigator.clipboard.writeText(command);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <div className="space-y-1">
+      <span className="text-xs text-neutral-400 pl-1">{label}</span>
+      <div className="flex items-center gap-2 rounded-lg bg-nw-rose-900 px-4 py-3 font-mono text-sm text-nw-rose-200">
+        <span className="text-primary">$</span>
+        <span className="flex-1">{command}</span>
+        <button
+          onClick={copy}
+          className="text-neutral-500 hover:text-neutral-300 transition-colors"
+        >
+          {copied ? (
+            <Check className="h-4 w-4 text-green-400" />
+          ) : (
+            <Copy className="h-4 w-4" />
+          )}
+        </button>
       </div>
     </div>
   );
