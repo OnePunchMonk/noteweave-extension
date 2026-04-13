@@ -18,9 +18,10 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.prompt import Prompt
 
-from cli.executor import write_file, run_code, read_file
-from cli.context import gather_workspace_context
-from cli.bfts_runner import BftsRunner
+from noteweave_cli.executor import write_file, run_code, read_file
+from noteweave_cli.context import gather_workspace_context
+from noteweave_cli.bfts_runner import BftsRunner
+from noteweave_cli.theme import PRIMARY, PRIMARY_LT, MUTED, SUCCESS, ERROR, CYAN, YELLOW
 
 
 class NoteWeaveClient:
@@ -50,10 +51,10 @@ class NoteWeaveClient:
             headers=self.headers, stream=True, timeout=120,
         )
         if resp.status_code == 401:
-            self.console.print("[red]Auth failed. Run /login[/red]")
+            self.console.print(f"[{ERROR}]Auth failed. Run /login[/]")
             return ""
         if resp.status_code != 200:
-            self.console.print(f"[red]Error: {resp.status_code}[/red]")
+            self.console.print(f"[{ERROR}]Error: {resp.status_code}[/]")
             return ""
 
         full = ""
@@ -78,7 +79,7 @@ class NoteWeaveClient:
             self.ws = await websockets.connect(url, ping_interval=30)
             return True
         except Exception as e:
-            self.console.print(f"[red]WS connection failed:[/red] {e}")
+            self.console.print(f"[{ERROR}]WS connection failed:[/] {e}")
             return False
 
     async def disconnect_ws(self) -> None:
@@ -109,9 +110,9 @@ class NoteWeaveClient:
                 if done:
                     return
         except asyncio.TimeoutError:
-            self.console.print("[yellow]Timed out waiting for server.[/yellow]")
+            self.console.print(f"[{YELLOW}]Timed out waiting for server.[/]")
         except websockets.ConnectionClosed:
-            self.console.print("[red]Connection lost.[/red]")
+            self.console.print(f"[{ERROR}]Connection lost.[/]")
 
     async def _handle(self, msg: dict) -> bool:
         """Handle one server message. Returns True if pipeline is done."""
@@ -119,8 +120,8 @@ class NoteWeaveClient:
 
         if t == "agent_switch":
             self.console.print(
-                f"\n[bold magenta]● {msg['agent']}[/bold magenta] "
-                f"[dim]{msg.get('description', '')}[/dim]"
+                f"\n[bold {PRIMARY}]● {msg['agent']}[/] "
+                f"[{MUTED}]{msg.get('description', '')}[/]"
             )
 
         elif t == "thought":
@@ -130,9 +131,9 @@ class NoteWeaveClient:
             for line in text.split("\n"):
                 line = line.strip()
                 if line.startswith("Thought:"):
-                    self.console.print(f"[dim italic]{line}[/dim italic]")
+                    self.console.print(f"[dim italic]{line}[/]")
                 elif line.startswith("Action:"):
-                    self.console.print(f"[yellow]{line}[/yellow]")
+                    self.console.print(f"[{YELLOW}]{line}[/]")
 
         elif t == "action":
             tool = msg.get("tool", "")
@@ -141,8 +142,8 @@ class NoteWeaveClient:
             if tool == "ask_user":
                 # Server is asking user a question
                 question = args.get("question", "")
-                self.console.print(f"\n[bold]{question}[/bold]")
-                answer = Prompt.ask("[cyan]>[/cyan]")
+                self.console.print(f"\n[bold]{question}[/]")
+                answer = Prompt.ask(f"[{PRIMARY_LT}]>[/]")
                 await self.send_ws({"type": "message", "text": answer})
 
             elif tool == "write_file":
@@ -266,7 +267,7 @@ class NoteWeaveClient:
 
             else:
                 # Server-side tool — just show it's happening
-                self.console.print(f"[dim yellow]⚙ {tool}[/dim yellow]")
+                self.console.print(f"[{YELLOW}]⚙ {tool}[/]")
 
         elif t == "stream":
             self.console.print(msg.get("text", ""), end="", highlight=False)
@@ -274,16 +275,16 @@ class NoteWeaveClient:
         elif t == "draft_section":
             self.console.print(Panel(
                 msg.get("content", "")[:500],
-                title=f"[cyan]§ {msg.get('section_title', '')}[/cyan]",
-                border_style="cyan",
+                title=f"[{CYAN}]§ {msg.get('section_title', '')}[/]",
+                border_style=PRIMARY,
             ))
 
         elif t == "done":
-            self.console.print(f"\n[bold green]✓ {msg.get('message', 'Done.')}[/bold green]\n")
+            self.console.print(f"\n[bold {SUCCESS}]✓ {msg.get('message', 'Done.')}[/]\n")
             return True
 
         elif t == "error":
-            self.console.print(f"\n[bold red]✗ {msg.get('message', 'Error')}[/bold red]\n")
+            self.console.print(f"\n[bold {ERROR}]✗ {msg.get('message', 'Error')}[/]\n")
             return True
 
         return False
@@ -297,7 +298,7 @@ class NoteWeaveClient:
         nw_dir = os.path.join(ws, ".noteweave")
         if os.path.isdir(nw_dir):
             found_stages = []
-            for stage in ("plan", "hypothesis", "coding", "draft", "review"):
+            for stage in ("exploration", "execution"):
                 ctx_file = os.path.join(nw_dir, f"context_{stage}.md")
                 if os.path.isfile(ctx_file):
                     found_stages.append(stage)

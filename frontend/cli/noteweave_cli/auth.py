@@ -14,11 +14,12 @@ import requests
 from rich.console import Console
 from rich.prompt import Prompt
 
+from noteweave_cli.theme import NW_THEME, PRIMARY, PRIMARY_LT, MUTED, SUCCESS, ERROR, YELLOW, CYAN
+
 TOKEN_DIR = Path.home() / ".noteweave"
 TOKEN_FILE = TOKEN_DIR / "token"
-DASHBOARD_URL = os.environ.get("NOTEWEAVE_DASHBOARD_URL", "http://localhost:3000")
 
-console = Console()
+console = Console(theme=NW_THEME)
 
 
 def get_token() -> str | None:
@@ -61,40 +62,40 @@ def verify_token(server_url: str, token: str | None = None) -> dict | None:
         return None
 
 
-def login(server_url: str) -> bool:
+def login(server_url: str, dashboard_url: str = "https://apps.noteweave.io") -> bool:
     """Interactive login — open dashboard or paste token."""
-    console.print("\n[bold cyan]NoteWeave — Login[/bold cyan]\n")
-    console.print("  Sign in on the NoteWeave dashboard, generate an extension")
-    console.print("  token, and paste it below.\n")
+    console.print(f"\n[bold {PRIMARY}]noteweave[/] [{MUTED}]login[/]\n")
+    console.print(f"  Sign in on the NoteWeave dashboard, generate an extension")
+    console.print(f"  token, and paste it below.\n")
 
     # Offer to open dashboard
     open_browser = Prompt.ask(
-        "  Open dashboard in browser?",
+        f"  Open dashboard in browser?",
         choices=["yes", "no"],
         default="yes",
     )
     if open_browser == "yes":
-        url = f"{DASHBOARD_URL}/login"
-        console.print(f"  Opening [link={url}]{url}[/link] ...")
+        url = f"{dashboard_url}/login"
+        console.print(f"  Opening [{CYAN}]{url}[/] ...")
         webbrowser.open(url)
-        console.print("  [dim]Sign in → Dashboard → Extension Tokens → Generate → Copy[/dim]\n")
+        console.print(f"  [{MUTED}]Sign in > Dashboard > Extension Tokens > Generate > Copy[/]\n")
 
     # Prompt for token
-    token = Prompt.ask("  Paste extension token")
+    token = Prompt.ask(f"  [{PRIMARY_LT}]Paste extension token[/]")
     if not token or not token.startswith("nw_ext_"):
-        console.print("\n  [red]Invalid token — must start with nw_ext_[/red]")
-        console.print("  [dim]Get one from the dashboard: Extension Tokens → Generate[/dim]\n")
+        console.print(f"\n  [{ERROR}]Invalid token — must start with nw_ext_[/]")
+        console.print(f"  [{MUTED}]Get one from the dashboard: Extension Tokens > Generate[/]\n")
         return False
 
     info = verify_token(server_url, token)
     if info and info.get("valid"):
         _store_token(token)
-        console.print(f"\n  [green]Connected as {info['email']}[/green]")
-        console.print(f"  [dim]Plan: {info.get('plan', 'free')} | Usage: {info.get('tokens_used', 0):,}/{info.get('tokens_limit', 0):,}[/dim]\n")
+        console.print(f"\n  [{SUCCESS}]Connected as {info['email']}[/]")
+        console.print(f"  [{MUTED}]Plan: {info.get('plan', 'free')} | Usage: {info.get('tokens_used', 0):,}/{info.get('tokens_limit', 0):,}[/]\n")
         return True
     else:
-        console.print("\n  [red]Token is invalid or expired.[/red]")
-        console.print("  [dim]Generate a new one from the dashboard.[/dim]\n")
+        console.print(f"\n  [{ERROR}]Token is invalid or expired.[/]")
+        console.print(f"  [{MUTED}]Generate a new one from the dashboard.[/]\n")
         return False
 
 
@@ -102,21 +103,21 @@ def status(server_url: str) -> None:
     """Show current auth status and usage."""
     token = get_token()
     if not token:
-        console.print("  [yellow]Not logged in.[/yellow] Run /login to connect.\n")
+        console.print(f"  [{YELLOW}]Not logged in.[/] Run /login to connect.\n")
         return
 
     info = verify_token(server_url, token)
     if info and info.get("valid"):
-        console.print(f"  [green]Connected as {info['email']}[/green]")
-        console.print(f"  Name: {info.get('name', '-')}")
-        console.print(f"  Org:  {info.get('organization', '-')}")
-        console.print(f"  Plan: {info.get('plan', 'free')}")
-        console.print(f"  Usage: {info.get('tokens_used', 0):,} / {info.get('tokens_limit', 0):,}\n")
+        console.print(f"  [{SUCCESS}]Connected as {info['email']}[/]")
+        console.print(f"  [{MUTED}]Name:[/] {info.get('name', '-')}")
+        console.print(f"  [{MUTED}]Org:[/]  {info.get('organization', '-')}")
+        console.print(f"  [{MUTED}]Plan:[/] {info.get('plan', 'free')}")
+        console.print(f"  [{MUTED}]Usage:[/] {info.get('tokens_used', 0):,} / {info.get('tokens_limit', 0):,}\n")
     else:
-        console.print("  [red]Token is invalid or expired.[/red] Run /login to reconnect.\n")
+        console.print(f"  [{ERROR}]Token is invalid or expired.[/] Run /login to reconnect.\n")
 
 
 def logout() -> None:
     if TOKEN_FILE.is_file():
         TOKEN_FILE.unlink()
-    console.print("  [green]Logged out.[/green]")
+    console.print(f"  [{SUCCESS}]Logged out.[/]")

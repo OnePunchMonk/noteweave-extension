@@ -23,7 +23,7 @@ _terminal = None
 def init_terminal(workspace: str) -> None:
     """Initialize tmux terminal session for live command execution."""
     global _terminal
-    from cli.terminal import TerminalSession
+    from noteweave_cli.terminal import TerminalSession
     _terminal = TerminalSession(workspace)
     if _terminal.start():
         console.print("[dim]Terminal session started (tmux). Commands will run in live terminal.[/dim]")
