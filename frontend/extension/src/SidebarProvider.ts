@@ -3,6 +3,7 @@ import * as path from 'path';
 import { AgentClient } from './AgentClient';
 
 const SECRET_TOKEN = 'noteweave.authToken';
+const API_KEYS_SECRET = 'noteweave.apiKeys';
 
 export class SidebarProvider implements vscode.WebviewViewProvider {
     private view?: vscode.WebviewView;
@@ -15,6 +16,69 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   private _pendingWebviewMessages: object[] = [];
 
     constructor(private readonly context: vscode.ExtensionContext) {}
+
+    private _postAuthState(authenticated: boolean): void {
+      this._postToWebview({ type: 'auth_state', authenticated });
+    }
+
+    private async _getSavedApiKeys(): Promise<{
+      use_platform_keys: boolean;
+      anthropic_api_key: boolean;
+      openai_api_key: boolean;
+      s2_api_key: boolean;
+    }> {
+      const raw = await this.context.secrets.get(API_KEYS_SECRET);
+      if (!raw) {
+        return {
+          use_platform_keys: true,
+          anthropic_api_key: false,
+          openai_api_key: false,
+          s2_api_key: false,
+        };
+      }
+
+      try {
+        const parsed = JSON.parse(raw) as {
+          use_platform_keys?: boolean;
+          anthropic_api_key?: string;
+          openai_api_key?: string;
+          s2_api_key?: string;
+        };
+        return {
+          use_platform_keys: parsed.use_platform_keys !== false,
+          anthropic_api_key: Boolean(parsed.anthropic_api_key),
+          openai_api_key: Boolean(parsed.openai_api_key),
+          s2_api_key: Boolean(parsed.s2_api_key),
+        };
+      } catch {
+        return {
+          use_platform_keys: true,
+          anthropic_api_key: false,
+          openai_api_key: false,
+          s2_api_key: false,
+        };
+      }
+    }
+
+    private async _saveApiKeys(payload: {
+      use_platform_keys: boolean;
+      anthropic_api_key?: string;
+      openai_api_key?: string;
+      s2_api_key?: string;
+    }): Promise<void> {
+      await this.context.secrets.store(API_KEYS_SECRET, JSON.stringify({
+        use_platform_keys: payload.use_platform_keys,
+        anthropic_api_key: payload.use_platform_keys ? '' : (payload.anthropic_api_key ?? ''),
+        openai_api_key: payload.use_platform_keys ? '' : (payload.openai_api_key ?? ''),
+        s2_api_key: payload.use_platform_keys ? '' : (payload.s2_api_key ?? ''),
+      }));
+    }
+
+    private async _logout(): Promise<void> {
+      await this.context.secrets.delete(SECRET_TOKEN);
+      this.client?.disconnect();
+      this.client = undefined;
+    }
 
     private _sessionStorageKey(): string | undefined {
         const workspacePath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -112,24 +176,23 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                   this._webviewReady = true;
                   this._flushPendingWebviewMessages();
                     let token: string | null = await this._getToken() || null;
-                    if (!token) {
-                        // Auto-prompt login on first use
-                        token = await this._loginFlow();
-                    }
                     if (token) {
+                    this._postAuthState(true);
                         await this._initClient();
                         if (hadPersistedSession) {
                             await this.client?.restoreSession();
                         }
                     } else {
-                        this._postToWebview({ type: 'error', message: 'Login required. Click the login button to sign in.' });
+                    this._postAuthState(false);
+                    this._postToWebview({ type: 'needs_login', message: 'Login to start using NoteWeave.' });
                     }
                     break;
                 }
 
                 case 'userMessage': {
                     if (!this.client) {
-                        this._postToWebview({ type: 'error', message: 'Not connected. Click the login button first.' });
+                    this._postAuthState(false);
+                    this._postToWebview({ type: 'needs_login', message: 'Login to start using NoteWeave.' });
                         this._postToWebview({ type: 'chat_done' });
                         break;
                     }
@@ -204,10 +267,40 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 case 'login': {
                     const token = await this._loginFlow();
                     if (token) {
+                    this._postAuthState(true);
                         this._postToWebview({ type: 'login_success' });
                         await this._initClient();
                     }
                     break;
+                }
+
+                case 'logout': {
+                  await this._logout();
+                  this._postAuthState(false);
+                  this._postToWebview({ type: 'logout_success' });
+                  this._postToWebview({ type: 'needs_login', message: 'Login to start using NoteWeave.' });
+                  break;
+                }
+
+                case 'load_keys': {
+                  const saved = await this._getSavedApiKeys();
+                  this._postToWebview({ type: 'keys_loaded', ...saved });
+                  break;
+                }
+
+                case 'save_keys': {
+                  if (!msg.use_platform_keys && (!msg.anthropic_api_key || !msg.openai_api_key || !msg.s2_api_key)) {
+                    this._postToWebview({ type: 'keys_error', message: 'Fill API keys' });
+                    break;
+                  }
+                  await this._saveApiKeys({
+                    use_platform_keys: Boolean(msg.use_platform_keys),
+                    anthropic_api_key: msg.anthropic_api_key,
+                    openai_api_key: msg.openai_api_key,
+                    s2_api_key: msg.s2_api_key,
+                  });
+                  this._postToWebview({ type: 'keys_saved' });
+                  break;
                 }
 
                 case 'voice_start':
@@ -416,6 +509,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
         let token = await this._getToken();
         if (!token) {
+          this._postAuthState(false);
             this._postToWebview({ type: 'needs_login' });
             return;
         }
@@ -428,10 +522,12 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         const info = await this._verifyToken(httpCheck, token);
         if (!info?.valid) {
             await this.context.secrets.delete(SECRET_TOKEN);
+          this._postAuthState(false);
             this._postToWebview({ type: 'needs_login' });
             vscode.window.showWarningMessage('Session expired. Please log in again.');
             return;
         }
+        this._postAuthState(true);
         // Convert to HTTP for REST calls
         const httpUrl = serverUrl.replace('ws://', 'http://').replace('wss://', 'https://');
         const workspacePath = workspaceFolders[0].uri.fsPath;
@@ -698,16 +794,18 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     <!-- Input area -->
     <div id="input-area">
       <div id="file-chips" class="hidden"></div>
-      <textarea id="input" placeholder="What do you want to research?" rows="2"></textarea>
+      <div class="input-text-row">
+        <textarea id="input" placeholder="What do you want to research?" rows="2"></textarea>
+        <button id="btn-mic" class="input-tool-btn" title="Voice input (hold to record)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
+      </div>
       <div class="input-actions">
         <div class="input-left-actions">
           <button id="btn-attach" class="input-tool-btn" title="Attach files"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
-          <button id="btn-slash" class="input-tool-btn" title="Commands (/)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 -12 18"/></svg><span class="slash-label">Explore</span></button>
-          <button id="btn-mic" class="input-tool-btn" title="Voice input (hold to record)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
+          <button id="btn-slash" class="input-tool-btn" title="Commands (/)"><span class="slash-btn-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></span><span class="slash-label">Explore</span></button>
           <div id="slash-menu" class="hidden">
             <div class="slash-menu-title">COMMANDS</div>
             <div class="slash-item selected" data-cmd="/explore" data-desc="Search papers, read PDFs, plan research, deep analysis">
-              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
+              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></span>
               <span class="slash-text"><span class="slash-cmd">Explore</span><span class="slash-desc">Search, plan, read &amp; analyze papers</span></span>
               <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
             </div>
