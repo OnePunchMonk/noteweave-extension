@@ -5,9 +5,8 @@ All business logic, API keys, agents, and LLM calls live here.
 CLI and extension are thin clients that talk to this server.
 
 Start with:
-  python main.py --local   # port 7432 (default)
-  python main.py --prod    # port 7433
-  # or: uvicorn main:app --host 0.0.0.0 --port 7432 --reload
+  python main.py --local   # port 7432, 1 worker, hot-reload (dev)
+  python main.py --prod    # port 7433, 4 uvicorn workers, 8 RQ workers
 """
 from __future__ import annotations
 
@@ -22,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
 from core.config import apply_env, get_settings, MODE_PORTS
+from core.redis_setup import configure_redis
 from routes.health import router as health_router
 from routes.auth import router as auth_router
 from routes.chat import router as chat_router
@@ -100,15 +100,45 @@ app.include_router(users_router)
 app.include_router(transcribe_router)
 
 
-def _start_rq_worker():
-    """Spawn the RQ worker as a subprocess alongside the server."""
+# ── Worker management ────────────────────────────────────────────────────────
+
+def _start_rq_workers(count: int = 1):
+    """Spawn RQ worker subprocesses. Returns list of Popen objects."""
     import subprocess, sys, os
     env = os.environ.copy()
-    return subprocess.Popen(
-        [sys.executable, "worker.py"],
-        cwd=os.path.dirname(os.path.abspath(__file__)),
-        env=env,
-    )
+    cwd = os.path.dirname(os.path.abspath(__file__))
+    procs = []
+    log_dir = os.path.join(cwd, "logs")
+    os.makedirs(log_dir, exist_ok=True)
+    for i in range(count):
+        log_file = open(os.path.join(log_dir, f"worker-{i}.log"), "a")
+        p = subprocess.Popen(
+            [sys.executable, "worker.py"],
+            cwd=cwd,
+            env=env,
+            stdout=log_file,
+            stderr=log_file,
+        )
+        procs.append(p)
+    return procs
+
+
+def _stop_workers(procs):
+    """Terminate all worker subprocesses."""
+    import signal
+    for p in procs:
+        try:
+            p.terminate()
+        except Exception:
+            pass
+    for p in procs:
+        try:
+            p.wait(timeout=10)
+        except Exception:
+            try:
+                p.kill()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":
@@ -125,17 +155,38 @@ if __name__ == "__main__":
     s = get_settings()
     port = MODE_PORTS[args.mode]
 
-    # Start RQ worker alongside the server
-    worker_proc = _start_rq_worker()
+    # ── Redis config (same for local and prod — no divergence) ──
+    configure_redis()
+
+    # ── Workers — same count for both modes ──
+    # Only one instance runs at a time on this machine (32GB, 16 cores).
+    # Same workers = same behavior. What breaks locally breaks in prod.
+    UVICORN_WORKERS = 4   # async, hold WS connections
+    RQ_WORKER_COUNT = 8   # sync, run pipelines (CPU/IO bound)
+
+    # Local mode: hot-reload requires single-process uvicorn (can't use --workers).
+    # We still spawn 8 RQ workers so pipeline concurrency matches prod.
+    use_reload = args.mode == "local"
+
+    worker_procs = _start_rq_workers(RQ_WORKER_COUNT)
+    pids = [p.pid for p in worker_procs]
+
     print(f"\n  NoteWeave Backend [{args.mode.upper()}] — http://{s.host}:{port}")
-    print(f"  RQ Worker: PID {worker_proc.pid}")
-    print(f"  Auth:  POST /auth/signup, /auth/login, /auth/google, /auth/verify-token")
-    print(f"  Users: GET  /users/me, /users/me/usage, /users/me/tokens")
-    print(f"  Agents: POST /agents/hypothesis, /agents/coding, /agents/draft, /agents/review")
-    print(f"  WS:    ws://...:{port}/ws/{{session_id}}?token=nw_ext_... (pipeline)\n")
+    print(f"  Uvicorn: {'1 (reload)' if use_reload else str(UVICORN_WORKERS) + ' workers'}")
+    print(f"  RQ Workers: {RQ_WORKER_COUNT} (PIDs: {pids})")
+    print(f"  Redis: {s.redis_url}")
+    print(f"  WS:    ws://...:{port}/ws/{{session_id}}?token=nw_ext_...\n")
 
     try:
-        uvicorn.run("main:app", host=s.host, port=port, reload=(args.mode == "local"))
+        uvicorn.run(
+            "main:app",
+            host=s.host,
+            port=port,
+            workers=None if use_reload else UVICORN_WORKERS,
+            reload=use_reload,
+            timeout_keep_alive=0,  # Never kill long-lived WS connections
+            ws_ping_interval=25,   # Match our heartbeat interval
+            ws_ping_timeout=60,    # 60s before considering WS dead
+        )
     finally:
-        worker_proc.terminate()
-        worker_proc.wait(timeout=5)
+        _stop_workers(worker_procs)

@@ -2,7 +2,7 @@
   "name": "noteweave",
   "displayName": "NoteWeave",
   "description": "AI research agent: hypothesis → experiments → paper, inside VSCode.",
-  "version": "0.1.9",
+  "version": "0.2.2",
   "publisher": "noteweave",
   "icon": "media/icon.png",
   "repository": {
@@ -48,7 +48,7 @@
       "properties": {
         "noteweave.serverUrl": {
           "type": "string",
-          "default": "wss://api.noteweave.io",
+          "default": "https://api.noteweave.io",
           "description": "NoteWeave backend server URL (wss:// for WebSocket)"
         },
         "noteweave.dashboardUrl": {

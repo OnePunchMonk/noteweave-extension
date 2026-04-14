@@ -21,7 +21,11 @@ tmux new-session -d -s nw-backend-local 'cd backend && source .venv/bin/activate
 tmux new-session -d -s nw-backend-prod 'cd backend && source .venv/bin/activate && python main.py --prod'
 ```
 
-> `main.py` automatically spawns the RQ worker subprocess. When the server stops, the worker is terminated too.
+> `main.py` automatically spawns RQ worker subprocesses. When the server stops, workers are terminated too.
+> - **Local**: 1 uvicorn worker (hot-reload), 8 RQ workers
+> - **Prod**: 4 uvicorn workers (async WS), 8 RQ workers
+> - Same Redis config, same RQ workers, same behavior. Only difference: local has hot-reload (forces single uvicorn process).
+> - Redis config (4GB, allkeys-lru, RDB every 15min) applied automatically on startup via `core/redis_setup.py`
 
 ### Frontend Webapp
 

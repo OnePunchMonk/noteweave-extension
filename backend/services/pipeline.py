@@ -23,6 +23,33 @@ AGENTS = {
 }
 
 
+def _build_task_with_history(session: Session, message: str) -> str:
+    """Prepend conversation history to the user's message so the agent
+    has context from prior turns in this chat thread."""
+    history = session.store.load_chat_history(max_turns=20)
+    if not history:
+        return message
+
+    # Build a conversation transcript — skip the last user message
+    # (it's the current one we're about to send)
+    prior = history[:-1] if history and history[-1].get("content") == message else history
+
+    if not prior:
+        return message
+
+    lines = ["<conversation_history>"]
+    for turn in prior:
+        role = turn["role"]
+        content = turn["content"].strip()
+        if content:
+            lines.append(f"[{role}]: {content[:2000]}")
+    lines.append("</conversation_history>")
+    lines.append("")
+    lines.append(f"[user]: {message}")
+
+    return "\n".join(lines)
+
+
 async def run_pipeline(session: Session, first_message: str) -> None:
     """Run the ReACT agent pipeline."""
 
@@ -33,6 +60,7 @@ async def run_pipeline(session: Session, first_message: str) -> None:
         if direct_match:
             agent_name = direct_match.group(1)
             task = direct_match.group(2).strip()
+            task = _build_task_with_history(session, task)
             print(f"[Pipeline] DIRECT route to: {agent_name}", flush=True)
 
             if agent_name not in AGENTS:
@@ -44,6 +72,7 @@ async def run_pipeline(session: Session, first_message: str) -> None:
 
         else:
             # auto → orchestrator decides
+            task = _build_task_with_history(session, first_message)
             exploration = ExplorationAgent(session)
 
             orchestrator = OrchestratorAgent(session)
@@ -52,7 +81,7 @@ async def run_pipeline(session: Session, first_message: str) -> None:
             })
 
             print(f"[Pipeline] Orchestrator mode. Message: {first_message[:100]}", flush=True)
-            result = await orchestrator.run(first_message)
+            result = await orchestrator.run(task)
 
         if result.error:
             await session.send_error(result.error)

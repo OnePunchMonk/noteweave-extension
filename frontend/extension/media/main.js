@@ -1162,9 +1162,21 @@
                 if (msg.state === 'connected') {
                     setStatus('ready', 'connected');
                     sendBtn.disabled = false;
+                } else if (msg.state === 'reconnecting') {
+                    // Transient drop — subtle indicator, don't alarm user
+                    setStatus('reconnecting', 'reconnecting\u2026');
                 } else {
                     setStatus('offline', 'disconnected');
                 }
+                break;
+
+            case 'idle_timeout':
+                hideTypingIndicator();
+                finalizeStream();
+                _pipelineActive = false;
+                sendBtn.disabled = false;
+                setStatus('offline', 'disconnected');
+                appendSystemMessage('Session timed out after inactivity. Send a new message to reconnect.');
                 break;
 
             case 'voice_result':
@@ -1214,10 +1226,22 @@
                 hideTypingIndicator();
                 finalizeStream();
                 sendBtn.disabled = false;
+                if (_isRestoring) {
+                    console.warn('[NW] Suppressing replayed error during restore:', msg.message);
+                    break;
+                }
                 appendErrorMessage(msg.message);
                 setStatus('waiting', 'waiting');
                 setAgent('system');
                 recordSession('Error session');
+                break;
+
+            case 'quota_exceeded':
+                hideTypingIndicator();
+                finalizeStream();
+                sendBtn.disabled = true;
+                appendErrorMessage(msg.message || 'You\u2019ve used all your tokens. Upgrade your plan or contact support.');
+                setStatus('offline', 'quota exceeded');
                 break;
         }
     });

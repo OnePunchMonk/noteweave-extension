@@ -77,6 +77,10 @@ class ReACTAgent:
 
     async def _execute_tool(self, tool_name: str, tool_args: dict) -> str:
         """Execute a tool and return the observation string."""
+        # Check cancellation before each tool execution
+        if self.session.store.is_cancelled():
+            return "Error: Pipeline cancelled by user."
+
         if tool_name not in self._tools:
             return f"Error: Unknown tool '{tool_name}'. Available: {list(self._tools.keys())}"
 
@@ -121,6 +125,11 @@ class ReACTAgent:
         loop = asyncio.get_event_loop()
 
         for i in range(self.max_iterations):
+            # Check cancellation before each LLM call
+            if self.session.store.is_cancelled():
+                logger.info("[%s] Pipeline cancelled by user — stopping", self.name)
+                return AgentResult(output="Pipeline stopped by user.", error="")
+
             def _call(msgs=messages):
                 import time
                 client = _openai_client(api_key)
@@ -218,6 +227,11 @@ class ReACTAgent:
         client = anthropic.AsyncAnthropic(api_key=api_key)
 
         for i in range(self.max_iterations):
+            # Check cancellation before each LLM call
+            if self.session.store.is_cancelled():
+                logger.info("[%s] Pipeline cancelled by user — stopping", self.name)
+                return AgentResult(output="Pipeline stopped by user.", error="")
+
             last_err = None
             response = None
             for attempt in range(5):
