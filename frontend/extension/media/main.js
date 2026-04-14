@@ -68,6 +68,12 @@
     const historyPanel  = document.getElementById('history-panel');
     const historyList   = document.getElementById('history-list');
     const btnClearHist  = document.getElementById('btn-clear-history');
+    const btnLogin      = document.getElementById('btn-login');
+
+    let _isAuthenticated = false;
+
+    const LOGIN_ICON = '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/>';
+    const LOGOUT_ICON = '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>';
 
     function clamp(value, min, max) {
         return Math.min(Math.max(value, min), max);
@@ -179,7 +185,51 @@
     btnClearHist.addEventListener('click', () => {
         saveHistory([]);
         renderHistoryList();
+        historyPanel.classList.add('hidden');
     });
+
+    function requestLogin() {
+        document.getElementById('more-menu')?.classList.add('hidden');
+        vscode.postMessage({ type: 'login' });
+    }
+
+    function requestLogout() {
+        document.getElementById('more-menu')?.classList.add('hidden');
+        vscode.postMessage({ type: 'logout' });
+    }
+
+    function setAuthAction(authenticated) {
+        _isAuthenticated = !!authenticated;
+        if (!btnLogin) {
+            return;
+        }
+        const icon = btnLogin.querySelector('svg');
+        const label = btnLogin.querySelector('span');
+        if (icon) {
+            icon.innerHTML = _isAuthenticated ? LOGOUT_ICON : LOGIN_ICON;
+        }
+        if (label) {
+            label.textContent = _isAuthenticated ? 'Logout' : 'Login';
+        }
+    }
+
+    function showKeysStatus(message, tone = 'success') {
+        const statusEl = document.getElementById('keys-status');
+        if (!statusEl) {
+            return;
+        }
+        statusEl.classList.remove('success', 'error');
+        if (!message) {
+            statusEl.textContent = '';
+            return;
+        }
+        statusEl.classList.add(tone);
+        if (tone === 'success') {
+            statusEl.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> ' + escapeHtml(message);
+            return;
+        }
+        statusEl.textContent = message;
+    }
 
     function renderHistoryList() {
         const sessions = loadHistory();
@@ -266,9 +316,12 @@
         startNewSession();
     });
 
-    document.getElementById('btn-login')?.addEventListener('click', () => {
-        document.getElementById('more-menu')?.classList.add('hidden');
-        vscode.postMessage({ type: 'login' });
+    btnLogin?.addEventListener('click', () => {
+        if (_isAuthenticated) {
+            requestLogout();
+        } else {
+            requestLogin();
+        }
     });
 
     // ── Status button ─────────────────────────────────────────────────────────
@@ -276,6 +329,7 @@
         // Show status by filling input and focusing
         inputEl.value = 'Show me the current pipeline status and what has been completed so far';
         inputEl.focus();
+        updateSendBtn();
         // Close more menu
         document.getElementById('more-menu')?.classList.add('hidden');
     });
@@ -425,6 +479,8 @@
         keysPanel.classList.toggle('hidden');
         if (!keysPanel.classList.contains('hidden')) {
             historyPanel.classList.add('hidden');
+            showKeysStatus('');
+            vscode.postMessage({ type: 'load_keys' });
         }
     });
 
@@ -442,17 +498,25 @@
         radio.addEventListener('change', () => {
             const own = document.querySelector('input[name="keys-mode"]:checked').value === 'own';
             byokFields.classList.toggle('hidden', !own);
+            showKeysStatus('');
         });
     });
 
     btnSaveKeys.addEventListener('click', () => {
         const usePlatform = document.querySelector('input[name="keys-mode"]:checked').value === 'platform';
+        const anthropic = keyAnthropic.value.trim();
+        const openai = keyOpenAI.value.trim();
+        const s2 = keyS2.value.trim();
+        if (!usePlatform && (!anthropic || !openai || !s2)) {
+            showKeysStatus('Fill API keys', 'error');
+            return;
+        }
         vscode.postMessage({
             type: 'save_keys',
             use_platform_keys: usePlatform,
-            anthropic_api_key: keyAnthropic.value.trim(),
-            openai_api_key:    keyOpenAI.value.trim(),
-            s2_api_key:        keyS2.value.trim(),
+            anthropic_api_key: anthropic,
+            openai_api_key:    openai,
+            s2_api_key:        s2,
         });
     });
 
@@ -686,9 +750,19 @@
 
         function setSlashCmd(cmd) {
             currentSlashCmd = cmd;
-            // Update button label (strip leading /)
+            // Update button icon + label from selected menu item
+            const selectedItem = slashMenu.querySelector(`.slash-item[data-cmd="${cmd}"]`);
+            const iconWrap = btnSlash.querySelector('.slash-btn-icon');
             const label = btnSlash.querySelector('.slash-label');
-            if (label) { const raw = cmd.replace(/^\//, ''); label.textContent = raw.charAt(0).toUpperCase() + raw.slice(1); }
+            if (selectedItem) {
+                const icon = selectedItem.querySelector('.slash-icon');
+                const cmdLabel = selectedItem.querySelector('.slash-cmd');
+                if (iconWrap && icon) { iconWrap.innerHTML = icon.innerHTML; }
+                if (label && cmdLabel) { label.textContent = cmdLabel.textContent || ''; }
+            } else if (label) {
+                const raw = cmd.replace(/^\//, '');
+                label.textContent = raw.charAt(0).toUpperCase() + raw.slice(1);
+            }
             // Update selected state in menu
             slashMenu.querySelectorAll('.slash-item').forEach(el => {
                 el.classList.toggle('selected', el.dataset.cmd === cmd);
@@ -723,6 +797,7 @@
                     // Show status inline
                     inputEl.value = 'Show me the current pipeline status and what has been completed so far';
                     inputEl.focus();
+                    updateSendBtn();
                     return;
                 }
 
@@ -740,6 +815,8 @@
                 }
             });
         });
+
+        setSlashCmd(currentSlashCmd);
 
     }
 
@@ -844,19 +921,27 @@
             }
 
             case 'keys_loaded':
-                if (!msg.use_platform_keys) {
-                    document.querySelector('input[name="keys-mode"][value="own"]').checked = true;
-                    byokFields.classList.remove('hidden');
-                    if (msg.anthropic_api_key) { keyAnthropic.placeholder = '••••••••  (saved)'; }
-                    if (msg.openai_api_key)    { keyOpenAI.placeholder    = '••••••••  (saved)'; }
-                    if (msg.s2_api_key)        { keyS2.placeholder        = '••••••••  (saved)'; }
-                }
+                document.querySelector('input[name="keys-mode"][value="platform"]').checked = !!msg.use_platform_keys;
+                document.querySelector('input[name="keys-mode"][value="own"]').checked = !msg.use_platform_keys;
+                byokFields.classList.toggle('hidden', !!msg.use_platform_keys);
+                keyAnthropic.value = '';
+                keyOpenAI.value = '';
+                keyS2.value = '';
+                keyAnthropic.placeholder = msg.anthropic_api_key ? '••••••••  (saved)' : 'sk-ant-…';
+                keyOpenAI.placeholder = msg.openai_api_key ? '••••••••  (saved)' : 'sk-…';
+                keyS2.placeholder = msg.s2_api_key ? '••••••••  (saved)' : 'API key';
+                showKeysStatus('');
                 break;
 
             case 'keys_saved': {
-                const statusEl = document.getElementById('keys-status');
-                statusEl.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Saved';
-                setTimeout(() => { statusEl.textContent = ''; }, 2000);
+                showKeysStatus('Saved', 'success');
+                keysPanel.classList.add('hidden');
+                setTimeout(() => { showKeysStatus(''); }, 2000);
+                break;
+            }
+
+            case 'keys_error': {
+                showKeysStatus(msg.message || 'Fill API keys', 'error');
                 break;
             }
 
@@ -989,13 +1074,24 @@
             case 'needs_login':
                 hideTypingIndicator();
                 finalizeStream();
-                appendSystemMessage('Please log in to continue.');
-                vscode.postMessage({ type: 'login' });
+                setAuthAction(false);
+                appendLoginPromptMessage(msg.message || 'Login to start using NoteWeave.');
                 break;
 
             case 'login_success':
                 hideTypingIndicator();
+                setAuthAction(true);
                 appendSystemMessage('Logged in successfully.');
+                break;
+
+            case 'logout_success':
+                hideTypingIndicator();
+                setAuthAction(false);
+                appendSystemMessage('Logged out successfully.');
+                break;
+
+            case 'auth_state':
+                setAuthAction(!!msg.authenticated);
                 break;
 
             case 'tool_call':
@@ -1179,28 +1275,37 @@
         }
     }
 
+    function stripDirectPrefix(text) {
+        if (typeof text !== 'string') {
+            return text;
+        }
+        return text.replace(/^\s*\[DIRECT:[^\]]+\]\s*/i, '');
+    }
+
     function appendUserMessage(text) {
         hideWelcome();
         hideTypingIndicator();
         finalizeStream();
+        const displayText = stripDirectPrefix(text);
         const div = document.createElement('div');
         div.className = 'msg user';
-        div.innerHTML = `<div class="msg-body">${escapeHtml(text)}</div>`;
+        div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}</div>`;
         // If pipeline is active, put user answer inside the agent group
         if (_currentGroupContent) {
             _currentGroupContent.appendChild(div);
         } else {
             messagesEl.appendChild(div);
         }
-        currentSessionMsgs.push({ type: 'user', text });
+        currentSessionMsgs.push({ type: 'user', text: displayText });
         scrollBottom();
     }
 
     function _appendUserMsgEl(text) {
         // Used by history replay only
+        const displayText = stripDirectPrefix(text);
         const div = document.createElement('div');
         div.className = 'msg user';
-        div.innerHTML = `<div class="msg-body">${escapeHtml(text)}</div>`;
+        div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}</div>`;
         messagesEl.appendChild(div);
     }
 
@@ -1428,6 +1533,18 @@
         div.className = 'msg system';
         div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
         messagesEl.appendChild(div);
+    }
+
+    function appendLoginPromptMessage(text) {
+        const div = document.createElement('div');
+        div.className = 'msg system login-prompt-msg';
+        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body"><div class="login-prompt-text">${escapeHtml(text)}</div><button class="login-inline-btn" type="button">Login</button></div>`;
+        div.querySelector('.login-inline-btn')?.addEventListener('click', () => {
+            requestLogin();
+        });
+        messagesEl.appendChild(div);
+        currentSessionMsgs.push({ type: 'system', text: text });
+        scrollBottom();
     }
 
     function appendErrorMessage(text) {
