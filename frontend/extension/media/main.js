@@ -15,30 +15,74 @@
     const btnAttach    = document.getElementById('btn-attach');
     const btnSlash     = document.getElementById('btn-slash');
     const btnMic       = document.getElementById('btn-mic');
+    const voiceStatusEl = document.getElementById('voice-status');
+    const inputAreaEl   = document.getElementById('input-area');
     const fileContext  = document.getElementById('file-context');
     const fileCtxText  = document.getElementById('file-context-text');
     let _pipelineActive = false;
 
     // ── Voice input (recording handled by extension host) ─────────────────
-    let _isRecording = false;
+    let _voiceState = 'idle';
 
-    if (btnMic) {
-        btnMic.addEventListener('mousedown', () => {
-            if (_isRecording) return;
-            _isRecording = true;
-            btnMic.classList.add('recording');
-            vscode.postMessage({ type: 'voice_start' });
-        });
-        btnMic.addEventListener('mouseup', _stopVoice);
-        btnMic.addEventListener('mouseleave', _stopVoice);
+    function setVoiceState(state, text = '') {
+        _voiceState = state;
+        btnMic?.classList.remove('recording', 'transcribing');
+        voiceStatusEl?.classList.remove('hidden', 'recording', 'transcribing', 'error');
+        inputAreaEl?.classList.remove('voice-recording', 'voice-transcribing');
+
+        if (state === 'recording') {
+            btnMic?.classList.add('recording');
+            if (voiceStatusEl) {
+                voiceStatusEl.textContent = text || 'Listening… Click the mic again to stop.';
+                voiceStatusEl.classList.add('recording');
+            }
+            inputAreaEl?.classList.add('voice-recording');
+            return;
+        }
+
+        if (state === 'transcribing') {
+            btnMic?.classList.add('transcribing');
+            if (voiceStatusEl) {
+                voiceStatusEl.textContent = text || 'Transcribing voice to text…';
+                voiceStatusEl.classList.add('transcribing');
+            }
+            inputAreaEl?.classList.add('voice-transcribing');
+            return;
+        }
+
+        if (state === 'error') {
+            if (voiceStatusEl) {
+                voiceStatusEl.textContent = text || 'Voice input failed.';
+                voiceStatusEl.classList.remove('hidden');
+            }
+            return;
+        }
+
+        voiceStatusEl?.classList.add('hidden');
     }
 
-    function _stopVoice() {
-        if (!_isRecording) return;
-        _isRecording = false;
-        btnMic.classList.remove('recording');
-        btnMic.classList.add('transcribing');
+    function startVoiceRecording() {
+        if (_voiceState !== 'idle') return;
+        setVoiceState('recording');
+        vscode.postMessage({ type: 'voice_start' });
+    }
+
+    function stopVoiceRecording() {
+        if (_voiceState !== 'recording') return;
+        setVoiceState('transcribing');
         vscode.postMessage({ type: 'voice_stop' });
+    }
+
+    if (btnMic) {
+        btnMic.addEventListener('click', () => {
+            if (_voiceState === 'recording') {
+                stopVoiceRecording();
+                return;
+            }
+            if (_voiceState === 'idle') {
+                startVoiceRecording();
+            }
+        });
     }
 
     // Capture welcome logo src for /clear re-render
@@ -69,6 +113,11 @@
     const historyList   = document.getElementById('history-list');
     const btnClearHist  = document.getElementById('btn-clear-history');
     const btnLogin      = document.getElementById('btn-login');
+    const tokenLimitPopup = document.getElementById('token-limit-popup');
+    const tokenLimitReturnTime = document.getElementById('token-limit-return-time');
+    const btnCloseTokenLimit = document.getElementById('btn-close-token-limit');
+    const btnTokenLimitWait = document.getElementById('btn-token-limit-wait');
+    const btnTokenLimitByok = document.getElementById('btn-token-limit-byok');
 
     let _isAuthenticated = false;
 
@@ -120,6 +169,7 @@
     let _typingIndicatorEl = null;   // transient typing indicator while NoteWeave is preparing a response
     let _lastAskUserQuestion = '';   // deduplicate consecutive ask_user questions
     let _lastThoughtDiv = null;      // track last thought div so we can remove it if ask_user follows
+    let _forceOwnKeysMode = false;
 
     // ── Pipeline bar ──────────────────────────────────────────────────────────
     const AGENT_TO_STAGE = {
@@ -188,6 +238,10 @@
         historyPanel.classList.add('hidden');
     });
 
+    btnCloseTokenLimit?.addEventListener('click', hideTokenLimitPopup);
+    btnTokenLimitWait?.addEventListener('click', hideTokenLimitPopup);
+    btnTokenLimitByok?.addEventListener('click', openKeysPanelForOwnKeys);
+
     function requestLogin() {
         document.getElementById('more-menu')?.classList.add('hidden');
         vscode.postMessage({ type: 'login' });
@@ -229,6 +283,61 @@
             return;
         }
         statusEl.textContent = message;
+    }
+
+    function selectOwnKeysMode() {
+        document.querySelector('input[name="keys-mode"][value="own"]').checked = true;
+        byokFields.classList.remove('hidden');
+        showKeysStatus('');
+    }
+
+    function formatReturnTimeAfter24Hours() {
+        const returnAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+        return new Intl.DateTimeFormat(undefined, {
+            weekday: 'short',
+            month: 'short',
+            day: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+        }).format(returnAt);
+    }
+
+    function hideTokenLimitPopup() {
+        tokenLimitPopup?.classList.add('hidden');
+    }
+
+    function showTokenLimitPopup() {
+        if (tokenLimitReturnTime) {
+            tokenLimitReturnTime.textContent = `Come back after 24 hours: ${formatReturnTimeAfter24Hours()}`;
+        }
+        tokenLimitPopup?.classList.remove('hidden');
+    }
+
+    function openKeysPanelForOwnKeys() {
+        hideTokenLimitPopup();
+        moreMenu?.classList.add('hidden');
+        historyPanel.classList.add('hidden');
+        keysPanel.classList.remove('hidden');
+        _forceOwnKeysMode = true;
+        selectOwnKeysMode();
+        vscode.postMessage({ type: 'load_keys' });
+        keyAnthropic.focus();
+    }
+
+    function isTokenExhaustedError(text) {
+        const normalized = String(text || '').toLowerCase();
+        return [
+            'out of tokens',
+            'tokens exhausted',
+            'token limit',
+            'daily limit',
+            'usage limit',
+            'quota exceeded',
+            'quota reached',
+            'credits exhausted',
+            'credit limit',
+            '429',
+        ].some(fragment => normalized.includes(fragment));
     }
 
     function renderHistoryList() {
@@ -476,6 +585,7 @@
     // ── Keys panel ────────────────────────────────────────────────────────────
     btnKeys.addEventListener('click', () => {
         moreMenu?.classList.add('hidden');
+        hideTokenLimitPopup();
         keysPanel.classList.toggle('hidden');
         if (!keysPanel.classList.contains('hidden')) {
             historyPanel.classList.add('hidden');
@@ -553,10 +663,34 @@
         inputEl.focus();
     }
 
+    function triggerAtFilePicker() {
+        const start = inputEl.selectionStart ?? inputEl.value.length;
+        const end = inputEl.selectionEnd ?? start;
+        const value = inputEl.value;
+        const nextValue = `${value.slice(0, start)}@${value.slice(end)}`;
+
+        inputEl.value = nextValue;
+        _atStart = start;
+        inputEl.focus();
+        inputEl.setSelectionRange(start + 1, start + 1);
+        inputEl.style.height = 'auto';
+        inputEl.style.height = inputEl.scrollHeight + 'px';
+        updateSendBtn();
+        openFilePicker();
+    }
+
     function renderFilePickerList(filter) {
         const q = filter.toLowerCase();
         const filtered = _allFiles.filter(f => !q || f.toLowerCase().includes(q)).slice(0, 80);
         filePickerList.innerHTML = '';
+        if (_allFiles.length === 0) {
+            filePickerList.innerHTML = '<div class="file-picker-empty">Loading files…</div>';
+            return;
+        }
+        if (filtered.length === 0) {
+            filePickerList.innerHTML = '<div class="file-picker-empty">No matching files</div>';
+            return;
+        }
         filtered.forEach((f) => {
             const item = document.createElement('div');
             item.className = 'file-picker-item' + (_selectedFiles.includes(f) ? ' selected' : '');
@@ -656,7 +790,7 @@
 
     // Close picker when clicking outside
     document.addEventListener('click', (e) => {
-        if (_atActive && !filePicker.contains(e.target) && e.target !== inputEl) {
+        if (_atActive && !filePicker.contains(e.target) && e.target !== inputEl && e.target !== btnAttach && !btnAttach?.contains?.(e.target)) {
             closeFilePicker();
         }
     });
@@ -721,7 +855,11 @@
 
     // + button opens file picker
     if (btnAttach) {
-        btnAttach.addEventListener('click', () => openFilePicker());
+        btnAttach.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            triggerAtFilePicker();
+        });
     }
 
     // / button toggles slash command menu
@@ -784,7 +922,7 @@
                     messagesEl.innerHTML = '';
                     // Re-add welcome screen
                     messagesEl.innerHTML = `<div id="welcome-screen">
-                        <img class="welcome-logo" src="${_welcomeLogoSrc}" alt="NoteWeave" />
+                        <img class="welcome-logo" src="${_welcomeLogoSrc}" alt="Noteweave" />
                         <div class="welcome-title">Research with Noteweave</div>
                         <div class="welcome-sub">Plan research, search papers, analyze literature, and generate experiment plans.</div>
                     </div>`;
@@ -891,7 +1029,7 @@
 
             // Restore user messages during chat history restoration
             case 'user_message':
-                appendUserMessage(msg.text);
+                appendUserMessage(msg.text, { store: false });
                 break;
 
             case 'session_snapshot': {
@@ -921,15 +1059,17 @@
             }
 
             case 'keys_loaded':
-                document.querySelector('input[name="keys-mode"][value="platform"]').checked = !!msg.use_platform_keys;
-                document.querySelector('input[name="keys-mode"][value="own"]').checked = !msg.use_platform_keys;
-                byokFields.classList.toggle('hidden', !!msg.use_platform_keys);
+                const usePlatformKeys = _forceOwnKeysMode ? false : !!msg.use_platform_keys;
+                document.querySelector('input[name="keys-mode"][value="platform"]').checked = usePlatformKeys;
+                document.querySelector('input[name="keys-mode"][value="own"]').checked = !usePlatformKeys;
+                byokFields.classList.toggle('hidden', usePlatformKeys);
                 keyAnthropic.value = '';
                 keyOpenAI.value = '';
                 keyS2.value = '';
                 keyAnthropic.placeholder = msg.anthropic_api_key ? '••••••••  (saved)' : 'sk-ant-…';
                 keyOpenAI.placeholder = msg.openai_api_key ? '••••••••  (saved)' : 'sk-…';
                 keyS2.placeholder = msg.s2_api_key ? '••••••••  (saved)' : 'API key';
+                _forceOwnKeysMode = false;
                 showKeysStatus('');
                 break;
 
@@ -1075,7 +1215,7 @@
                 hideTypingIndicator();
                 finalizeStream();
                 setAuthAction(false);
-                appendLoginPromptMessage(msg.message || 'Login to start using NoteWeave.');
+                appendLoginPromptMessage(msg.message || 'Login to start using Noteweave.');
                 break;
 
             case 'login_success':
@@ -1168,17 +1308,23 @@
                 break;
 
             case 'voice_result':
-                btnMic.classList.remove('transcribing');
+                setVoiceState('idle');
                 if (msg.text) {
                     inputEl.value += (inputEl.value ? ' ' : '') + msg.text;
                     inputEl.focus();
                     inputEl.style.height = 'auto';
                     inputEl.style.height = inputEl.scrollHeight + 'px';
+                    updateSendBtn();
                 }
                 break;
 
             case 'voice_error':
-                btnMic.classList.remove('transcribing', 'recording');
+                setVoiceState('error', msg.message || 'Voice input failed.');
+                setTimeout(() => {
+                    if (_voiceState === 'error') {
+                        setVoiceState('idle');
+                    }
+                }, 2200);
                 break;
 
             case 'backend_restarted':
@@ -1214,7 +1360,12 @@
                 hideTypingIndicator();
                 finalizeStream();
                 sendBtn.disabled = false;
-                appendErrorMessage(msg.message);
+                if (isTokenExhaustedError(msg.message)) {
+                    showTokenLimitPopup();
+                    appendSystemMessage('Daily token limit reached. Choose when to return or switch to your own API keys.');
+                } else {
+                    appendErrorMessage(msg.message);
+                }
                 setStatus('waiting', 'waiting');
                 setAgent('system');
                 recordSession('Error session');
@@ -1262,7 +1413,7 @@
 
         const div = document.createElement('div');
         div.className = 'msg system typing-indicator';
-        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body"><span class="typing-dots" aria-label="NoteWeave is typing" role="status"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span></div>`;
+        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body"><span class="typing-dots" aria-label="Noteweave is typing" role="status"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span></div>`;
         messagesEl.appendChild(div);
         _typingIndicatorEl = div;
         scrollBottom();
@@ -1282,31 +1433,18 @@
         return text.replace(/^\s*\[DIRECT:[^\]]+\]\s*/i, '');
     }
 
-    function appendUserMessage(text) {
+    function appendUserMessage(text, options = {}) {
         hideWelcome();
         hideTypingIndicator();
         finalizeStream();
         const displayText = stripDirectPrefix(text);
-        const div = document.createElement('div');
-        div.className = 'msg user';
-        div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}</div>`;
-        // If pipeline is active, put user answer inside the agent group
-        if (_currentGroupContent) {
-            _currentGroupContent.appendChild(div);
-        } else {
-            messagesEl.appendChild(div);
+        if (options.store !== false) {
+            currentSessionMsgs.push({ type: 'user', text: displayText });
         }
-        currentSessionMsgs.push({ type: 'user', text: displayText });
-        scrollBottom();
     }
 
     function _appendUserMsgEl(text) {
-        // Used by history replay only
-        const displayText = stripDirectPrefix(text);
-        const div = document.createElement('div');
-        div.className = 'msg user';
-        div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}</div>`;
-        messagesEl.appendChild(div);
+        void text;
     }
 
     let _currentGroup     = null;   // .agent-group wrapper for the active agent
@@ -1386,10 +1524,13 @@
             const body = currentStreamMsg.querySelector('.msg-body');
             if (body) {
                 body.classList.remove('streaming');
+                const finalText = body.textContent || '';
+                body.innerHTML = renderFormattedMessage(finalText);
+                body.classList.add('formatted-answer');
                 currentSessionMsgs.push({
                     type: 'agent',
                     agent: currentStreamMsg.dataset.agent || 'agent',
-                    text: body.textContent,
+                    text: finalText,
                 });
             }
             currentStreamMsg = null;
@@ -1406,7 +1547,7 @@
     function _appendAgentMsgEl(agent, text) {
         const div = document.createElement('div');
         div.className = 'msg agent';
-        div.innerHTML = `<div class="msg-role">${escapeHtml(agent)}</div><div class="msg-body">${escapeHtml(text)}</div>`;
+        div.innerHTML = `<div class="msg-role">${escapeHtml(agent)}</div><div class="msg-body formatted-answer">${renderFormattedMessage(text)}</div>`;
         _groupAppend(div);
     }
 
@@ -1453,7 +1594,6 @@
         hideTypingIndicator();
         finalizeStream();
         const info = TOOL_LABELS[tool] || { label: tool, desc: '' };
-        const inputText = _toolInputDisplay(tool, argsJson);
         const descText = info.desc || _toolInputDisplay(tool, argsJson).slice(0, 60);
 
         const block = document.createElement('div');
@@ -1467,10 +1607,6 @@
                         <span class="tool-label">${escapeHtml(info.label)}</span>
                         <span class="tool-desc">${escapeHtml(descText)}</span>
                         <span class="tool-status tool-spinner">…</span>
-                    </div>
-                    <div class="tool-in" title="${escapeHtml(argsJson)}">
-                        <span class="tool-section-tag">IN</span>
-                        <span class="tool-in-text">${escapeHtml(String(inputText).slice(0, 200))}</span>
                     </div>
                     <div class="tool-out hidden">
                         <span class="tool-section-tag">OUT</span>
@@ -1531,14 +1667,15 @@
     function _appendSystemMsgEl(text) {
         const div = document.createElement('div');
         div.className = 'msg system';
-        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
+        const shouldFormat = shouldFormatRichText(text);
+        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body${shouldFormat ? ' formatted-answer' : ''}">${shouldFormat ? renderFormattedMessage(text) : escapeHtml(text)}</div>`;
         messagesEl.appendChild(div);
     }
 
     function appendLoginPromptMessage(text) {
         const div = document.createElement('div');
         div.className = 'msg system login-prompt-msg';
-        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body"><div class="login-prompt-text">${escapeHtml(text)}</div><button class="login-inline-btn" type="button">Login</button></div>`;
+        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body"><div class="login-prompt-text">${escapeHtml(text)}</div><button class="login-inline-btn" type="button">Login</button></div>`;
         div.querySelector('.login-inline-btn')?.addEventListener('click', () => {
             requestLogin();
         });
@@ -1551,7 +1688,7 @@
         hideTypingIndicator();
         const div = document.createElement('div');
         div.className = 'msg error';
-        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
+        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
         messagesEl.appendChild(div);
         currentSessionMsgs.push({ type: 'system', text: `[error] ${text}` });
         scrollBottom();
@@ -1728,5 +1865,67 @@
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;');
+    }
+
+    function shouldFormatRichText(text) {
+        const value = String(text || '');
+        return /(^|\s)#{1,6}\s|\*\*[^*]+\*\*|(^|\n)\s*[-*+]\s|(^|\n)\s*\d+[.)]\s|`[^`]+`|\n\n/.test(value);
+    }
+
+    function formatInlineMarkdown(text) {
+        let html = escapeHtml(text);
+        html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+        html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+        html = html.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
+        return html;
+    }
+
+    function renderFormattedMessage(text) {
+        const normalized = String(text || '')
+            .replace(/\r\n/g, '\n')
+            .replace(/\r/g, '\n')
+            .replace(/\s(#{1,6}\s+)/g, '\n\n$1')
+            .trim();
+
+        if (!normalized) {
+            return '';
+        }
+
+        const blocks = normalized.split(/\n\s*\n/).filter(Boolean);
+        const htmlBlocks = [];
+
+        for (const block of blocks) {
+            const lines = block.split('\n').map(line => line.trim()).filter(Boolean);
+            if (!lines.length) {
+                continue;
+            }
+
+            if (lines.every(line => /^[-*+]\s+/.test(line))) {
+                htmlBlocks.push(`<ul>${lines.map(line => `<li>${formatInlineMarkdown(line.replace(/^[-*+]\s+/, ''))}</li>`).join('')}</ul>`);
+                continue;
+            }
+
+            if (lines.every(line => /^\d+[.)]\s+/.test(line))) {
+                htmlBlocks.push(`<ol>${lines.map(line => `<li>${formatInlineMarkdown(line.replace(/^\d+[.)]\s+/, ''))}</li>`).join('')}</ol>`);
+                continue;
+            }
+
+            const headingMatch = lines.length === 1 ? lines[0].match(/^(#{1,6})\s+(.*)$/) : null;
+            if (headingMatch) {
+                const level = Math.min(headingMatch[1].length + 1, 6);
+                htmlBlocks.push(`<h${level}>${formatInlineMarkdown(headingMatch[2])}</h${level}>`);
+                continue;
+            }
+
+            if (lines.every(line => /^>\s?/.test(line))) {
+                const quote = lines.map(line => formatInlineMarkdown(line.replace(/^>\s?/, ''))).join(' ');
+                htmlBlocks.push(`<blockquote>${quote}</blockquote>`);
+                continue;
+            }
+
+            htmlBlocks.push(`<p>${formatInlineMarkdown(lines.join(' '))}</p>`);
+        }
+
+        return htmlBlocks.join('');
     }
 })();

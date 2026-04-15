@@ -184,7 +184,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                         }
                     } else {
                     this._postAuthState(false);
-                    this._postToWebview({ type: 'needs_login', message: 'Login to start using NoteWeave.' });
+                    this._postToWebview({ type: 'needs_login', message: 'Login to start using Noteweave.' });
                     }
                     break;
                 }
@@ -192,7 +192,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 case 'userMessage': {
                     if (!this.client) {
                     this._postAuthState(false);
-                    this._postToWebview({ type: 'needs_login', message: 'Login to start using NoteWeave.' });
+                        this._postToWebview({ type: 'needs_login', message: 'Login to start using Noteweave.' });
                         this._postToWebview({ type: 'chat_done' });
                         break;
                     }
@@ -278,7 +278,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                   await this._logout();
                   this._postAuthState(false);
                   this._postToWebview({ type: 'logout_success' });
-                  this._postToWebview({ type: 'needs_login', message: 'Login to start using NoteWeave.' });
+                    this._postToWebview({ type: 'needs_login', message: 'Login to start using Noteweave.' });
                   break;
                 }
 
@@ -453,18 +453,18 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         // Show options: open dashboard or paste token
         const choice = await vscode.window.showQuickPick(
             [
-                { label: '$(globe) Sign in on NoteWeave', description: 'Opens dashboard in browser to sign in / sign up' },
+                { label: '$(globe) Sign in on Noteweave', description: 'Opens dashboard in browser to sign in / sign up' },
                 { label: '$(key) Paste Extension Token', description: 'Already have a token? Paste it here' },
             ],
-            { placeHolder: 'Connect to NoteWeave' },
+            { placeHolder: 'Connect to Noteweave' },
         );
         if (!choice) { return null; }
 
-        if (choice.label.includes('Sign in on NoteWeave')) {
+        if (choice.label.includes('Sign in on Noteweave')) {
             // Open dashboard in browser, then prompt for token
             vscode.env.openExternal(vscode.Uri.parse(`${dashboardUrl}/login`));
             vscode.window.showInformationMessage(
-                'Sign in on the NoteWeave dashboard, then generate an extension token and paste it here.',
+                'Sign in on the Noteweave dashboard, then generate an extension token and paste it here.',
             );
             // Wait a moment then prompt for the token
             return this._promptForToken(serverUrl);
@@ -475,7 +475,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
     private async _promptForToken(serverUrl: string): Promise<string | null> {
         const token = await vscode.window.showInputBox({
-            prompt: 'Paste your extension token from the NoteWeave dashboard',
+            prompt: 'Paste your extension token from the Noteweave dashboard',
             placeHolder: 'nw_ext_...',
             password: true,
             ignoreFocusOut: true,
@@ -580,16 +580,16 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         cwd: string,
         workspacePath: string,
     ): Promise<{ stdout: string; stderr: string; exit_code: number }> {
-        // Create or reuse terminal with NoteWeave branding
+        // Create or reuse terminal with Noteweave branding
         if (!this._terminal || this._terminal.exitStatus !== undefined) {
             this._terminal = vscode.window.createTerminal({
-                name: 'NoteWeave Agent',
+                name: 'Noteweave Agent',
                 cwd: workspacePath,
                 shellPath: '/bin/bash',
                 iconPath: new vscode.ThemeIcon('beaker'),
-                message: '── NoteWeave Agent Terminal ── Commands run here are controlled by the AI agent.',
+                message: '── Noteweave Agent Terminal ── Commands run here are controlled by the AI agent.',
             });
-            this._terminal.sendText('export PS1="\\[\\e[36m\\]NoteWeave\\[\\e[0m\\] $ "');
+            this._terminal.sendText('export PS1="\\[\\e[36m\\]Noteweave\\[\\e[0m\\] $ "');
             this._terminal.sendText(`cd "${workspacePath}"`);
         }
         this._terminal.show(false); // Show terminal panel but don't steal focus
@@ -694,12 +694,12 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="preconnect" href="https://api.fontshare.com">
   <link href="${styleUri}" rel="stylesheet">
-  <title>NoteWeave</title>
+  <title>Noteweave</title>
 </head>
 <body>
   <div id="app">
     <div id="header">
-      <img id="header-logo" src="${logoUri}" alt="NoteWeave" />
+      <img id="header-logo" src="${logoUri}" alt="Noteweave" />
       <span id="status-badge" class="hidden" title="All services are operational"><span class="status-badge-dot"></span>Operational</span>
       <div class="header-right">
         <button id="btn-new-chat" class="header-icon-btn" title="New session"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
@@ -769,9 +769,29 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       </div>
     </div>
 
+    <div id="token-limit-popup" class="hidden">
+      <div class="token-limit-card" role="dialog" aria-modal="true" aria-labelledby="token-limit-title">
+        <div class="panel-header">
+          <span class="panel-title" id="token-limit-title">Daily Limit Reached</span>
+          <div class="panel-header-actions">
+            <button id="btn-close-token-limit" class="panel-close-btn" title="Close"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+          </div>
+        </div>
+        <div class="panel-body token-limit-body">
+          <div class="token-limit-message">You’ve used all of your Noteweave tokens for now.</div>
+          <div class="token-limit-subtext">You can come back after 24 hours, or continue right away with your own API keys.</div>
+          <div class="token-limit-return" id="token-limit-return-time"></div>
+          <div class="token-limit-actions">
+            <button id="btn-token-limit-wait" class="token-limit-secondary-btn" type="button">Come back in 24 hours</button>
+            <button id="btn-token-limit-byok" class="token-limit-primary-btn" type="button">Use your own API keys</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div id="messages">
       <div id="welcome-screen">
-        <img class="welcome-logo" src="${wordmarkUri}" alt="NoteWeave" />
+        <img class="welcome-logo" src="${wordmarkUri}" alt="Noteweave" />
         <div class="welcome-title">Research with Noteweave</div>
         <div class="welcome-sub">Plan research, search papers, analyze literature, and generate experiment plans.</div>
       </div>
@@ -796,8 +816,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       <div id="file-chips" class="hidden"></div>
       <div class="input-text-row">
         <textarea id="input" placeholder="What do you want to research?" rows="2"></textarea>
-        <button id="btn-mic" class="input-tool-btn" title="Voice input (hold to record)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
+        <button id="btn-mic" class="input-tool-btn" title="Voice input"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
       </div>
+      <div id="voice-status" class="voice-status hidden" aria-live="polite"></div>
       <div class="input-actions">
         <div class="input-left-actions">
           <button id="btn-attach" class="input-tool-btn" title="Attach files"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
