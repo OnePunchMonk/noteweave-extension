@@ -293,6 +293,108 @@ body {
     background: var(--btn-active-bg);
 }
 
+#token-limit-popup {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(16, 7, 7, 0.62);
+    backdrop-filter: blur(2px);
+    z-index: 320;
+}
+
+.token-limit-card {
+    width: min(100%, 420px);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.34);
+}
+
+.token-limit-body {
+    gap: 12px;
+}
+
+.token-limit-message {
+    font-family: var(--font);
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--text);
+}
+
+.token-limit-subtext,
+.token-limit-return {
+    font-family: var(--font);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.5;
+}
+
+.token-limit-subtext {
+    color: var(--muted);
+}
+
+.token-limit-return {
+    padding: 10px 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-sm);
+    color: var(--primary-lt);
+}
+
+.token-limit-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.token-limit-primary-btn,
+.token-limit-secondary-btn {
+    width: 100%;
+    font-family: var(--font);
+    padding: 10px 14px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    transition: background 0.15s, color 0.15s, border-color 0.15s, opacity 0.15s;
+}
+
+.token-limit-primary-btn {
+    background: var(--primary-dim);
+    color: var(--primary-lt);
+    border: 1px solid rgba(183,93,87,0.2);
+}
+
+.token-limit-primary-btn:hover {
+    background: rgba(183,93,87,0.18);
+    color: var(--primary-pale);
+    border-color: rgba(183,93,87,0.32);
+}
+
+.token-limit-primary-btn:active {
+    background: rgba(183,93,87,0.22);
+    border-color: rgba(183,93,87,0.38);
+}
+
+.token-limit-secondary-btn {
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+}
+
+.token-limit-secondary-btn:hover {
+    background: var(--btn-hover-bg);
+    border-color: var(--border-soft);
+}
+
+.token-limit-secondary-btn:active {
+    background: var(--btn-active-bg);
+}
+
 .panel-body {
     padding: 0 12px 12px;
     display: flex;
@@ -653,6 +755,84 @@ body {
     word-break: break-word;
 }
 
+.msg-body.formatted-answer {
+    white-space: normal;
+}
+
+.msg-body.formatted-answer > :first-child {
+    margin-top: 0;
+}
+
+.msg-body.formatted-answer > :last-child {
+    margin-bottom: 0;
+}
+
+.msg-body.formatted-answer p,
+.msg-body.formatted-answer ul,
+.msg-body.formatted-answer ol,
+.msg-body.formatted-answer blockquote,
+.msg-body.formatted-answer h2,
+.msg-body.formatted-answer h3,
+.msg-body.formatted-answer h4,
+.msg-body.formatted-answer h5,
+.msg-body.formatted-answer h6 {
+    margin: 0 0 10px;
+}
+
+.msg-body.formatted-answer h2,
+.msg-body.formatted-answer h3,
+.msg-body.formatted-answer h4,
+.msg-body.formatted-answer h5,
+.msg-body.formatted-answer h6 {
+    font-family: var(--font);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--text);
+    line-height: 1.35;
+}
+
+.msg-body.formatted-answer h2 { font-size: 18px; }
+.msg-body.formatted-answer h3 { font-size: 16px; }
+.msg-body.formatted-answer h4,
+.msg-body.formatted-answer h5,
+.msg-body.formatted-answer h6 { font-size: 14px; }
+
+.msg-body.formatted-answer ul,
+.msg-body.formatted-answer ol {
+    padding-left: 18px;
+}
+
+.msg-body.formatted-answer li {
+    margin: 0 0 6px;
+}
+
+.msg-body.formatted-answer strong {
+    font-weight: 700;
+    color: var(--primary-pale);
+}
+
+.msg-body.formatted-answer em {
+    font-style: italic;
+    color: var(--text);
+}
+
+.msg-body.formatted-answer code {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-soft);
+    border-radius: 6px;
+    padding: 1px 5px;
+    color: var(--primary-lt);
+}
+
+.msg-body.formatted-answer blockquote {
+    margin-left: 0;
+    padding-left: 12px;
+    border-left: 2px solid var(--border-soft);
+    color: var(--muted);
+}
+
 .msg-body.streaming::after {
     content: '▌';
     animation: blink 0.7s step-start infinite;
@@ -668,6 +848,7 @@ body {
 }
 .msg.system .msg-role { display: flex; align-items: center; flex-shrink: 0; }
 .msg.system .msg-body { color: var(--muted); font-size: 14px; font-style: italic; font-weight: 500; padding-top: 4px; }
+.msg.system .msg-body.formatted-answer { color: var(--text); font-style: normal; }
 
 .msg.system.typing-indicator .msg-body {
     padding-top: 6px;
@@ -1340,6 +1521,14 @@ body {
 
 #file-picker-list { overflow-y: auto; flex: 1; }
 
+.file-picker-empty {
+    padding: 12px;
+    color: var(--muted);
+    font-family: var(--font);
+    font-size: 13px;
+    font-weight: 500;
+}
+
 .file-picker-item {
     display: flex;
     align-items: center;
@@ -1528,6 +1717,16 @@ body {
     padding: 10px 12px 2px;
 }
 
+#input-area.voice-recording {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 1px rgba(183,93,87,0.22);
+}
+
+#input-area.voice-transcribing {
+    border-color: rgba(183,93,87,0.42);
+    box-shadow: 0 0 0 1px rgba(183,93,87,0.16);
+}
+
 #input {
     flex: 1;
     resize: none;
@@ -1544,6 +1743,45 @@ body {
     max-height: 128px;
 }
 #input::placeholder { color: var(--faint); }
+
+.voice-status {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: 8px;
+    margin: 0 12px 6px;
+    padding: 6px 10px;
+    background: rgba(183,93,87,0.1);
+    border: 1px solid rgba(183,93,87,0.18);
+    border-radius: var(--radius-sm);
+    font-family: var(--font);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--primary-lt);
+}
+
+.voice-status::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: currentColor;
+    opacity: 0.9;
+    flex-shrink: 0;
+}
+
+.voice-status.recording::before {
+    animation: pulse-recording 1s ease-in-out infinite;
+}
+
+.voice-status.transcribing::before {
+    animation: voiceBlink 1.1s ease-in-out infinite;
+}
+
+@keyframes voiceBlink {
+    0%, 100% { opacity: 0.35; }
+    50% { opacity: 1; }
+}
 
 .input-actions {
     display: flex;
