@@ -46,6 +46,10 @@ def job_key(session_id: str) -> str:
     return f"session:{session_id}:job_id"
 
 
+def cancelled_key(session_id: str) -> str:
+    return f"session:{session_id}:cancelled"
+
+
 def instance_session_key(user_id: str, instance_id: str) -> str:
     return f"user:{user_id}:instance:{instance_id}:session"
 
@@ -114,18 +118,54 @@ class SyncSessionStore:
     def append_event(self, msg: dict, publish_live: bool = True) -> None:
         payload = json.dumps(msg)
         pipe = self.redis.pipeline()
-        if publish_live:
-            pipe.publish(f"channel:session:{self.session_id}", payload)
+        # IMPORTANT: rpush BEFORE publish — message must be durable in buffer
+        # before the live relay tries to forward it. If WS drops between
+        # publish and rpush, replay_missed would miss the message.
         pipe.rpush(buffer_key(self.session_id), payload)
         pipe.ltrim(buffer_key(self.session_id), -5000, -1)
         pipe.expire(buffer_key(self.session_id), SESSION_TTL)
+        if publish_live:
+            pipe.publish(f"channel:session:{self.session_id}", payload)
         pipe.execute()
 
     def append_user_message(self, text: str, source: str) -> None:
         self.append_event({"type": "user_message", "text": text, "source": source}, publish_live=False)
 
+    def load_chat_history(self, max_turns: int = 20) -> list[dict]:
+        """Load recent conversation turns from msg_buffer for context.
+
+        Returns list of {role: "user"|"assistant", content: str} dicts,
+        most recent last. Only includes user messages and agent responses
+        (thoughts/streams), not actions/tool calls/system messages.
+        """
+        raw = self.redis.lrange(buffer_key(self.session_id), 0, -1)
+        turns: list[dict] = []
+        for item in raw:
+            try:
+                msg = json.loads(item)
+            except Exception:
+                continue
+            t = msg.get("type")
+            if t == "user_message":
+                turns.append({"role": "user", "content": msg.get("text", "")})
+            elif t in ("thought", "stream") and msg.get("text"):
+                # Collapse consecutive assistant messages
+                if turns and turns[-1]["role"] == "assistant":
+                    turns[-1]["content"] += msg["text"]
+                else:
+                    turns.append({"role": "assistant", "content": msg["text"]})
+            elif t == "done":
+                # Mark end of a turn — next message is a new exchange
+                pass
+
+        # Return only the last N turns to keep context manageable
+        return turns[-max_turns:]
+
     def is_client_connected(self) -> bool:
         return self.redis.exists(client_connected_key(self.session_id)) > 0
+
+    def is_cancelled(self) -> bool:
+        return self.redis.exists(cancelled_key(self.session_id)) > 0
 
 
 class AsyncSessionStore:
@@ -187,11 +227,23 @@ class AsyncSessionStore:
     async def clear_pending(self) -> None:
         await self.set_pending()
 
+    async def append_event(self, msg: dict, publish_live: bool = True) -> None:
+        """Async mirror of SyncSessionStore.append_event."""
+        payload = json.dumps(msg)
+        pipe = self.redis.pipeline()
+        # rpush BEFORE publish — see SyncSessionStore.append_event for rationale
+        pipe.rpush(buffer_key(self.session_id), payload)
+        pipe.ltrim(buffer_key(self.session_id), -5000, -1)
+        pipe.expire(buffer_key(self.session_id), SESSION_TTL)
+        if publish_live:
+            pipe.publish(f"channel:session:{self.session_id}", payload)
+        await pipe.execute()
+
     async def append_user_message(self, text: str, source: str) -> None:
-        payload = json.dumps({"type": "user_message", "text": text, "source": source})
-        await self.redis.rpush(buffer_key(self.session_id), payload)
-        await self.redis.ltrim(buffer_key(self.session_id), -5000, -1)
-        await self.redis.expire(buffer_key(self.session_id), SESSION_TTL)
+        await self.append_event(
+            {"type": "user_message", "text": text, "source": source},
+            publish_live=False,
+        )
 
     async def has_buffered_history(self) -> bool:
         return await self.redis.exists(buffer_key(self.session_id)) > 0
@@ -248,6 +300,13 @@ class AsyncSessionStore:
 
     async def resolve_instance_session(self, user_id: str, instance_id: str) -> str | None:
         return await self.redis.get(instance_session_key(user_id, instance_id))
+
+    async def set_cancelled(self) -> None:
+        """Signal the running worker to stop."""
+        await self.redis.set(cancelled_key(self.session_id), "1", ex=300)
+
+    async def clear_cancelled(self) -> None:
+        await self.redis.delete(cancelled_key(self.session_id))
 
     async def push_observation(self, result: Any) -> None:
         if isinstance(result, dict):

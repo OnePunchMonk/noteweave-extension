@@ -126,11 +126,16 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     }
 
     private async _resetSession(): Promise<void> {
-        this.client?.disconnect();
-        this.client = undefined;
-      this._sessionId = `ext_${Date.now()}`;
+        // Don't destroy the client — just switch session ID and reconnect.
+        // Token is reused, no re-auth needed.
+        const newSessionId = `ext_${Date.now()}`;
+        this._sessionId = newSessionId;
         this._chatHistory = [];
-      await this._persistSessionId(this._sessionId);
+        await this._persistSessionId(newSessionId);
+
+        if (this.client) {
+            await this.client.switchSession(newSessionId);
+        }
     }
 
     resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -267,7 +272,13 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 case 'login': {
                     const token = await this._loginFlow();
                     if (token) {
-                    this._postAuthState(true);
+                        // Destroy old client — new login may be a different user/token.
+                        // _initClient will create a fresh client with the new token.
+                        this.client?.disconnect();
+                        this.client = undefined;
+                        this._sessionId = `ext_${Date.now()}`;
+                        await this._persistSessionId(this._sessionId);
+                        this._postAuthState(true);
                         this._postToWebview({ type: 'login_success' });
                         await this._initClient();
                     }
@@ -554,6 +565,13 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 this.client?.updateSessionId(this._sessionId);
               }
             }
+            // Token expired — clear stored token and show login
+            if ((msg as any).type === 'auth_expired') {
+              await this.context.secrets.delete(SECRET_TOKEN);
+              this._postToWebview({ type: 'needs_login' });
+              vscode.window.showWarningMessage('Session expired. Please generate a new token and log in again.');
+              return;
+            }
             this._postToWebview(msg);
           },
             workspacePath,
@@ -570,6 +588,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             this._postToWebview({ type: 'error', message: 'Server not reachable. Start the backend.' });
             return;
         }
+
+        // Connect WS eagerly — keep it alive for the entire chat thread.
+        // The ReconnectingWSClient handles all drops/reconnects automatically.
+        await this.client.connectWs();
         this._postToWebview({ type: 'ws_status', state: 'connected' });
     }
 

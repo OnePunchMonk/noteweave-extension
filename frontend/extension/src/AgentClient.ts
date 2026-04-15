@@ -4,9 +4,18 @@ import { FileSystemBridge } from './FileSystemBridge';
 import { BftsRunner } from './BftsRunner';
 
 /**
- * NoteWeave client — same as CLI:
- *   HTTP for: auth, health, chat (SSE streaming)
- *   WebSocket for: full ReACT agent pipeline
+ * NoteWeave AgentClient — ReconnectingWSClient.
+ *
+ * This is the ONLY component that knows about connectivity. It reconnects with
+ * exponential backoff. On every successful reconnect, the server sends a
+ * session_snapshot with any pending action. Client re-executes it, sends
+ * observation back. Worker unblocks. Nobody else in the stack ever knew the
+ * connection dropped.
+ *
+ * Three rules:
+ *   1. WS drops are transport blips, never state changes.
+ *   2. Outbound messages are queued, never dropped.
+ *   3. UI only hears about disconnects after 4+ failed attempts (~10s).
  */
 
 export type BackendMessage =
@@ -24,22 +33,44 @@ export type BackendMessage =
     | { type: 'done';          message: string }
     | { type: 'error';         message: string }
     | { type: 'ping' }
-    | { type: 'reconnected';  replayed: number };
+    | { type: 'idle_timeout' }
+    | { type: 'quota_exceeded'; message: string }
+    | { type: 'reconnected';   replayed: number };
 
-// Reconnect aggressively — pipelines can run 10-20h, WS may drop every ~15min
-const RECONNECT_DELAYS_MS = [500, 1000, 2000, 4000, 8000, 8000, 8000, 8000, 8000];
+// ── Reconnect timing ──
+// Active pipeline: fast (500ms → 8s). Idle: slow (2s → 60s). Never give up.
+const RECONNECT_ACTIVE_MS = [500, 1000, 2000, 4000, 8000, 8000, 8000];
+const RECONNECT_IDLE_MS   = [2000, 5000, 10000, 30000, 60000, 60000];
+
+// Only notify UI of disconnect after this many failed attempts.
+// 4 active attempts ≈ 7.5s, 4 idle attempts ≈ 17s — sub-10s drops invisible.
+const DISCONNECT_NOTIFY_THRESHOLD = 4;
+
+// Message types that are persisted in Redis msg_buffer (for _lastMsgIndex tracking).
+const BUFFERED_TYPES = new Set([
+    'agent_switch', 'thought', 'action', 'stream', 'done', 'error',
+    'user_message', 'draft_section', 'tool_call', 'tool_result', 'quota_exceeded',
+]);
 
 export class AgentClient {
     private ws: WebSocket | null = null;
     private sessionId: string;
     private instanceId: string;
     private fsBridge: FileSystemBridge;
+
+    // ── Connection state ──
     private _destroyed = false;
     private _reconnectAttempt = 0;
     private _reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    private _connecting = false;
+    private _connectingPromise: Promise<boolean> | null = null;
+
+    // ── Session state ──
     private _pipelineActive = false;
+    private _lastMsgIndex = 0;
+    private _pendingOutbound: object[] = [];  // queued while WS down
+
     private _bftsRunner: BftsRunner | null = null;
-    private _lastMsgIndex = 0;  // tracks messages received for reconnect replay
 
     constructor(
         private readonly onMessage: (msg: BackendMessage) => void,
@@ -50,132 +81,178 @@ export class AgentClient {
         existingSessionId?: string,
         existingInstanceId?: string,
     ) {
-        // Reuse existing session ID if provided (for reconnect across webview reloads)
         this.sessionId = existingSessionId || 'current';
         this.instanceId = existingInstanceId || `inst_${Date.now()}`;
         this.fsBridge = new FileSystemBridge(workspacePath);
+        console.log(`[NW] AgentClient created: session=${this.sessionId} instance=${this.instanceId} workspace=${workspacePath}`);
     }
 
-    /** Get the current session ID (for persistence) */
-    getSessionId(): string {
-        return this.sessionId;
-    }
+    // ── Accessors ──
 
-    updateSessionId(sessionId: string): void {
-        if (sessionId) {
-            this.sessionId = sessionId;
-        }
-    }
+    getSessionId(): string { return this.sessionId; }
+    getInstanceId(): string { return this.instanceId; }
+    get isPipelineActive(): boolean { return this._pipelineActive; }
+    get isConnected(): boolean { return this.ws?.readyState === WebSocket.OPEN; }
 
-    getInstanceId(): string {
-        return this.instanceId;
-    }
+    updateSessionId(id: string): void { if (id) this.sessionId = id; }
 
-    // ── HTTP endpoints (same as CLI) ─────────────────────────────────────────
+    // ── HTTP endpoints ──
 
-    /** GET /health */
     async health(): Promise<string> {
         try {
             const resp = await fetch(`${this.serverUrl}/health`);
             return await resp.text();
-        } catch {
-            return 'unreachable';
-        }
+        } catch { return 'unreachable'; }
     }
 
-    /** POST /chat — SSE streaming (same as CLI client.chat()) */
     async chat(message: string, history: { role: string; content: string }[] = []): Promise<string> {
         this.onMessage({ type: 'stream', agent: 'assistant', text: '' });
-
         const resp = await fetch(`${this.serverUrl}/chat`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${this.authToken}`,
-            },
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${this.authToken}` },
             body: JSON.stringify({ message, history }),
         });
-
-        if (!resp.ok) {
-            this.onMessage({ type: 'error', message: `Chat error: ${resp.status}` });
-            return '';
-        }
-
+        if (!resp.ok) { this.onMessage({ type: 'error', message: `Chat error: ${resp.status}` }); return ''; }
         const reader = resp.body?.getReader();
-        if (!reader) { return ''; }
-
+        if (!reader) return '';
         const decoder = new TextDecoder();
         let full = '';
-
         while (true) {
             const { done, value } = await reader.read();
-            if (done) { break; }
-
-            const text = decoder.decode(value, { stream: true });
-            for (const line of text.split('\n')) {
+            if (done) break;
+            for (const line of decoder.decode(value, { stream: true }).split('\n')) {
                 if (line.startsWith('data: ')) {
                     const chunk = line.slice(6);
-                    if (chunk === '[DONE]') { break; }
+                    if (chunk === '[DONE]') break;
                     full += chunk;
                     this.onMessage({ type: 'stream', agent: 'assistant', text: chunk });
                 }
             }
         }
-
         return full;
     }
 
-    // ── WebSocket (ReACT pipeline — same as CLI) ─────────────────────────────
+    // ═══════════════════════════════════════════════════════════════════════════
+    // ── WebSocket — ReconnectingWSClient ──
+    // ═══════════════════════════════════════════════════════════════════════════
 
+    /**
+     * Connect (or reconnect) the WebSocket. Deduplicates concurrent calls.
+     * Returns true if connection succeeded.
+     */
     async connectWs(): Promise<boolean> {
+        // Deduplicate: if already connecting, return the in-flight promise
+        if (this._connectingPromise) {
+            console.log('[NW][ws] connectWs: reusing in-flight promise');
+            return this._connectingPromise;
+        }
+        if (this.ws?.readyState === WebSocket.OPEN) return true;
+
+        if (this._reconnectTimer) { clearTimeout(this._reconnectTimer); this._reconnectTimer = null; }
+
+        this._connecting = true;
+        this._connectingPromise = this._doConnect();
+        try { return await this._connectingPromise; }
+        finally { this._connecting = false; this._connectingPromise = null; }
+    }
+
+    private _doConnect(): Promise<boolean> {
         const wsUrl = this.serverUrl.replace('http://', 'ws://').replace('https://', 'wss://');
         const url = `${wsUrl}/ws/${this.sessionId}?token=${this.authToken}&last_index=${this._lastMsgIndex}&instance_id=${encodeURIComponent(this.instanceId)}`;
+        console.log(`[NW][ws] Connecting: session=${this.sessionId} last_index=${this._lastMsgIndex} attempt=${this._reconnectAttempt}`);
 
         return new Promise((resolve) => {
+            // Close stale socket without triggering onclose reconnect
+            if (this.ws && this.ws.readyState !== WebSocket.CLOSED) {
+                console.log(`[NW][ws] Closing stale socket (readyState=${this.ws.readyState})`);
+                this.ws.onclose = null;
+                this.ws.close();
+            }
+
             this.ws = new WebSocket(url);
 
             this.ws.onopen = () => {
+                console.log(`[NW][ws] Connected! (was attempt #${this._reconnectAttempt}, pending=${this._pendingOutbound.length})`);
                 this._reconnectAttempt = 0;
-                this._pipelineActive = true;
-                this.sendWs({ type: 'workspace_path', path: this.workspacePath });
                 this.onMessage({ type: 'ws_status', state: 'connected' } as any);
+
+                // Flush queued outbound messages (observations, answers, etc.)
+                if (this._pendingOutbound.length > 0) {
+                    console.log(`[NW][ws] Flushing ${this._pendingOutbound.length} queued messages`);
+                }
+                while (this._pendingOutbound.length > 0) {
+                    this.ws!.send(JSON.stringify(this._pendingOutbound.shift()!));
+                }
                 resolve(true);
             };
 
             this.ws.onmessage = async (event) => {
                 const msg = JSON.parse(event.data as string);
-                await this._handleWsMessage(msg);
+                await this._handleMessage(msg);
             };
 
-            this.ws.onerror = () => {};
+            this.ws.onerror = (ev) => {
+                console.error(`[NW][ws] WebSocket error (readyState=${this.ws?.readyState})`);
+            };
 
-            this.ws.onclose = () => {
-                this._pipelineActive = false;  // Mark as inactive so runPipeline will reconnect
-                if (this._destroyed) { return; }
-                this.onMessage({ type: 'ws_status', state: 'disconnected' } as any);
+            this.ws.onclose = (ev) => {
+                console.warn(`[NW][ws] Closed: code=${ev.code} reason=${ev.reason || '(none)'} clean=${ev.wasClean} destroyed=${this._destroyed} pipeline=${this._pipelineActive}`);
+                if (this._destroyed) return;
 
-                // Keep reconnecting — pipeline runs in worker regardless of WS state
-                const idx = Math.min(this._reconnectAttempt, RECONNECT_DELAYS_MS.length - 1);
-                const delay = RECONNECT_DELAYS_MS[idx];
+                // Idle timeout from server — don't reconnect
+                if (ev.code === 4002) {
+                    console.log('[NW][ws] Idle timeout — not reconnecting');
+                    this.onMessage({ type: 'ws_status', state: 'disconnected' } as any);
+                    return;
+                }
+
+                // Auth failed — token expired or invalid. Don't reconnect, prompt re-login.
+                if (ev.code === 4001) {
+                    console.log('[NW][ws] Auth failed (4001) — token expired');
+                    this.onMessage({ type: 'auth_expired' } as any);
+                    return;
+                }
+
+                // Schedule reconnect — always. Active = fast, idle = slow.
+                const delays = this._pipelineActive ? RECONNECT_ACTIVE_MS : RECONNECT_IDLE_MS;
+                const idx = Math.min(this._reconnectAttempt, delays.length - 1);
+                const delay = delays[idx];
                 this._reconnectAttempt++;
+                console.log(`[NW][ws] Scheduling reconnect in ${delay}ms (attempt #${this._reconnectAttempt}, pipeline=${this._pipelineActive})`);
+
+                // Only tell UI about disconnect after several failures
+                if (this._reconnectAttempt >= DISCONNECT_NOTIFY_THRESHOLD) {
+                    console.log('[NW][ws] Notifying UI of disconnect');
+                    this.onMessage({ type: 'ws_status', state: 'reconnecting' } as any);
+                }
+
                 this._reconnectTimer = setTimeout(() => this.connectWs(), delay);
             };
 
+            // Timeout — resolve false if not connected in 5s
             setTimeout(() => {
-                if (this.ws?.readyState !== WebSocket.OPEN) {
-                    resolve(false);
-                }
+                if (this.ws?.readyState !== WebSocket.OPEN) resolve(false);
             }, 5000);
         });
     }
 
+    /**
+     * Send a message to the server. If WS is down, queue it for flush on reconnect.
+     * Messages are NEVER dropped.
+     */
     sendWs(msg: object): void {
+        const t = (msg as any).type;
         if (this.ws?.readyState === WebSocket.OPEN) {
             this.ws.send(JSON.stringify(msg));
+        } else {
+            this._pendingOutbound.push(msg);
+            console.log(`[NW][ws] Queued (${this._pendingOutbound.length} pending): type=${t}`);
         }
     }
 
+    /** Restore session on webview reload — reconnect with full replay. */
     async restoreSession(): Promise<void> {
+        console.log('[NW] restoreSession: resetting index to 0, reconnecting');
         this._lastMsgIndex = 0;
         if (this.ws?.readyState === WebSocket.OPEN) {
             this.sendWs({ type: 'reconnect', last_index: 0 });
@@ -184,23 +261,25 @@ export class AgentClient {
         await this.connectWs();
     }
 
-    /** Start a pipeline run (same as CLI @pipeline) */
+    /** Start a pipeline run. */
     async runPipeline(message: string): Promise<void> {
-        // Connect if WebSocket isn't open
-        if (this.ws?.readyState !== WebSocket.OPEN) {
-            await this.connectWs();
+        console.log(`[NW] runPipeline: ${message.slice(0, 80)}`);
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+            const ok = await this.connectWs();
+            if (!ok) {
+                this.onMessage({ type: 'error', message: 'Failed to connect to server. Is the backend running?' });
+                return;
+            }
         }
-        // Send workspace path + scan (same as CLI)
         const scan = await this._scanWorkspace();
         this.sendWs({ type: 'workspace_path', path: this.workspacePath, workspace_summary: scan });
         this.sendWs({ type: 'message', text: message });
+        this._pipelineActive = true;
     }
 
-    /** Scan workspace files and .noteweave context — runs on client side */
     private async _scanWorkspace(): Promise<string> {
         const lines: string[] = [`## Workspace: ${this.workspacePath}\n`];
         try {
-            // Check .noteweave context files
             const stages = ['plan', 'hypothesis', 'coding', 'draft', 'review'];
             const foundStages: string[] = [];
             for (const stage of stages) {
@@ -215,170 +294,235 @@ export class AgentClient {
             } else {
                 lines.splice(1, 0, '**Fresh workspace** — no prior NoteWeave context.\n');
             }
-
-            // List key files
-            const mdFiles = await this.fsBridge.readFile('.');  // This won't work for listing
-            // For file listing, we'd need a separate mechanism — skip for now
         } catch { /* non-critical */ }
-
         return lines.join('\n');
     }
 
-    /** Send user answer to an ask_user action (same as CLI) */
     sendUserAnswer(text: string): void {
+        console.log(`[NW] sendUserAnswer: ${text.slice(0, 80)}`);
         this.sendWs({ type: 'user_answer', text });
     }
-
     sendApproval(decision: 'approve' | 'cycle'): void {
+        console.log(`[NW] sendApproval: ${decision}`);
         this.sendWs({ type: 'approval', decision });
     }
-
-    /** Stop the running pipeline */
     sendStop(): void {
-        this.sendWs({ type: 'stop' });
+        console.log('[NW] sendStop');
+        this.sendWs({ type: 'stop' }); this._pipelineActive = false;
+    }
+
+    /**
+     * Switch to a new chat session. Closes the old WS cleanly and reconnects
+     * with the new session ID. Token and client are reused — no re-auth needed.
+     */
+    async switchSession(newSessionId: string): Promise<void> {
+        console.log(`[NW] switchSession: ${this.sessionId} → ${newSessionId}`);
+        this.sessionId = newSessionId;
+        this._lastMsgIndex = 0;
         this._pipelineActive = false;
-    }
+        this._pendingOutbound = [];
 
-    get isPipelineActive(): boolean {
-        return this._pipelineActive;
-    }
+        // Close old WS without triggering auto-reconnect
+        if (this._reconnectTimer) { clearTimeout(this._reconnectTimer); this._reconnectTimer = null; }
+        if (this.ws) {
+            this.ws.onclose = null;  // prevent reconnect to old session
+            this.ws.close();
+            this.ws = null;
+        }
 
-    /** Check if WebSocket is currently connected */
-    get isConnected(): boolean {
-        return this.ws?.readyState === WebSocket.OPEN;
+        // Connect fresh with new session ID
+        await this.connectWs();
     }
 
     disconnect(): void {
+        console.log('[NW] disconnect called');
         this._destroyed = true;
-        if (this._reconnectTimer) { clearTimeout(this._reconnectTimer); }
+        if (this._reconnectTimer) clearTimeout(this._reconnectTimer);
         this.ws?.close();
     }
 
-    // ── Handle WS messages (same logic as CLI client._handle) ────────────────
+    // ═══════════════════════════════════════════════════════════════════════════
+    // ── Message handler ──
+    // ═══════════════════════════════════════════════════════════════════════════
 
-    private async _handleWsMessage(msg: any): Promise<void> {
+    private async _handleMessage(msg: any): Promise<void> {
         const t = msg.type;
 
-        // Heartbeat — respond to server pings
-        if (t === 'ping') {
-            this.sendWs({ type: 'pong' });
-            return;
+        // ── Heartbeat ──
+        if (t === 'ping') { this.sendWs({ type: 'pong' }); return; }
+
+        // Log all non-ping messages
+        if (t !== 'stream') {  // stream is too noisy
+            console.log(`[NW][msg] type=${t}${msg._synthetic ? ' (synthetic)' : ''}`);
         }
 
-        // Reconnect confirmation — server replayed missed messages
+        // ── Control messages (not in Redis buffer — don't increment index) ──
         if (t === 'reconnected') {
+            console.log(`[NW][msg] Reconnected: replayed=${msg.replayed}`);
             return;
         }
 
-        // Track message index for reconnect replay
-        this._lastMsgIndex++;
-
-        if (t === 'action') {
-            const tool: string = msg.tool;
-            const args: Record<string, any> = msg.args || {};
-
-            // ask_user → forward to UI, user answers
-            if (tool === 'ask_user') {
-                this.onMessage(msg);
-                return;
-            }
-
-            // Client-side tools: write_file, run_code, read_file, run_bfts
-            // All emit tool_call/tool_result to webview for proper card rendering
-            if (tool === 'write_file') {
-                this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
-                await this.fsBridge.writeFile(args.path, args.content);
-                this.sendWs({ type: 'observation', tool: 'write_file', result: JSON.stringify({ success: true }) });
-                this.onMessage({ type: 'tool_result', tool, result: `✓ Wrote ${args.path}` });
-                return;
-            }
-
-            if (tool === 'run_code' || tool === 'bash') {
-                this.onMessage({ type: 'tool_call', agent: msg.agent, tool: 'bash', args: JSON.stringify(args) });
-                // Always use subprocess for bash — terminal gets stuck on queued commands
-                const result = await this.fsBridge.runCommand(args.command, args.cwd || this.workspacePath);
-                this.sendWs({ type: 'observation', tool, result: JSON.stringify(result) });
-                const output = result.stdout ? result.stdout.slice(0, 500) : (result.stderr ? result.stderr.slice(0, 300) : '(no output)');
-                this.onMessage({ type: 'tool_result', tool: 'bash', result: output });
-                return;
-            }
-
-            if (tool === 'list_files') {
-                this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
-                const dirPath = args.path || '.';
-                const result = await this.fsBridge.listFiles(dirPath);
-                this.sendWs({ type: 'observation', tool: 'list_files', result });
-                this.onMessage({ type: 'tool_result', tool, result: result.slice(0, 500) });
-                return;
-            }
-
-            if (tool === 'read_file') {
-                this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
-                const content = await this.fsBridge.readFile(args.path, args.offset, args.limit);
-                this.sendWs({ type: 'observation', tool: 'read_file', result: content || '(file empty or not found)' });
-                this.onMessage({ type: 'tool_result', tool, result: (content || '(empty)').slice(0, 500) });
-                return;
-            }
-
-            if (tool === 'grep_file') {
-                this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
-                const result = await this.fsBridge.grepFile(args.path, args.pattern);
-                this.sendWs({ type: 'observation', tool: 'grep_file', result });
-                this.onMessage({ type: 'tool_result', tool, result: result.slice(0, 500) });
-                return;
-            }
-
-            if (tool === 'run_bfts') {
-                this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
-                const expDir = args.experiment_dir || '.';
-                const configPath = args.config || 'bfts_config.yaml';
-                this._bftsRunner = new BftsRunner(
-                    this.serverUrl,
-                    this.authToken,
-                    this.workspacePath,
-                    (m) => this.sendWs(m),
-                    (log) => this.onMessage({ type: 'stream', agent: msg.agent, text: `  ${log}\n` }),
-                    args.python_path || 'python3',
-                );
-                const result = await this._bftsRunner.start(configPath, expDir);
-                this.sendWs({ type: 'observation', tool: 'run_bfts', result: JSON.stringify(result) });
-                this.onMessage({ type: 'tool_result', tool, result: JSON.stringify(result).slice(0, 500) });
-                return;
-            }
-
-            if (tool === 'bfts_stop') {
-                if (this._bftsRunner?.isRunning) {
-                    this._bftsRunner.sendStop();
-                    this.sendWs({ type: 'observation', tool: 'bfts_stop', result: JSON.stringify({ stopped: true }) });
-                } else {
-                    this.sendWs({ type: 'observation', tool: 'bfts_stop', result: JSON.stringify({ stopped: false, reason: 'BFTS not running' }) });
-                }
-                return;
-            }
-
-            if (tool === 'bfts_query') {
-                const target = args.target || 'journal';
-                if (this._bftsRunner?.isRunning) {
-                    const extra = { ...args };
-                    delete extra.target;
-                    this._bftsRunner.sendQuery(target, extra);
-                    // Response flows: BFTS stdout → BftsRunner → sendWs
-                } else {
-                    this.sendWs({ type: 'observation', tool: 'bfts_query', result: JSON.stringify({ error: 'BFTS not running' }) });
-                }
-                return;
-            }
-
-            // Server-side tool — just show it
+        // Restore control messages — not in buffer, don't increment index
+        if (t === 'restore_start' || t === 'restore_end') {
             this.onMessage(msg);
             return;
         }
 
+        if (t === 'idle_timeout') {
+            console.log('[NW][msg] Idle timeout from server');
+            this._pipelineActive = false;
+            this.onMessage(msg);
+            return;
+        }
+
+        if (t === 'session_snapshot') {
+            console.log(`[NW][msg] Snapshot: status=${msg.status} pipeline=${msg.pipeline_active} pending=${msg.pending_input?.kind || 'none'} history=${msg.history_count}`);
+            this._pipelineActive = !!msg.pipeline_active;
+
+            // If worker is blocked waiting for a client-side tool result that was
+            // lost when the WS dropped, re-execute it now.
+            const pending = msg.pending_input;
+            if (pending?.kind === 'client_tool' && pending.tool && pending.args) {
+                console.log(`[NW][msg] Re-executing pending client tool: ${pending.tool}`);
+                const synthetic = { type: 'action', agent: pending.agent || 'system', tool: pending.tool, args: pending.args, _synthetic: true };
+                await this._handleMessage(synthetic);
+            }
+
+            this.onMessage(msg);
+            return;
+        }
+
+        // ── Buffered message types — track index for replay ──
+        // Don't increment for synthetic actions (re-executed from session_snapshot)
+        if (BUFFERED_TYPES.has(t) && !msg._synthetic) {
+            this._lastMsgIndex++;
+        }
+
+        // ── Client-side tool execution ──
+        if (t === 'action') {
+            await this._handleAction(msg);
+            return;
+        }
+
+        // ── Pipeline lifecycle ──
         if (t === 'done' || t === 'error') {
+            console.log(`[NW][msg] Pipeline ${t}: ${msg.message || ''}`);
             this._pipelineActive = false;
         }
 
-        // Everything else → forward to UI
+        // ── Everything else → forward to UI ──
+        this.onMessage(msg);
+    }
+
+    private _reportToolFailure(tool: string, error: unknown): void {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`[NW][tool] ${tool} FAILED: ${message}`);
+        this.sendWs({ type: 'observation', tool, result: `Error: ${message}` });
+        this.onMessage({ type: 'tool_result', tool, result: `Error: ${message}` });
+    }
+
+    private async _handleAction(msg: any): Promise<void> {
+        const tool: string = msg.tool;
+        const args: Record<string, any> = msg.args || {};
+        console.log(`[NW][tool] Action: agent=${msg.agent} tool=${tool}${msg._synthetic ? ' (re-exec)' : ''}`);
+
+        // ask_user → forward to UI
+        if (tool === 'ask_user') {
+            console.log(`[NW][tool] ask_user: ${(args.question || '').slice(0, 80)}`);
+            this.onMessage(msg);
+            return;
+        }
+
+        // ── Client-side tools ──
+
+        if (tool === 'write_file') {
+            this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
+            try {
+                await this.fsBridge.writeFile(args.path, args.content);
+                this.sendWs({ type: 'observation', tool: 'write_file', result: JSON.stringify({ success: true }) });
+                this.onMessage({ type: 'tool_result', tool, result: `✓ Wrote ${args.path}` });
+            } catch (e) { this._reportToolFailure(tool, e); }
+            return;
+        }
+
+        if (tool === 'read_file') {
+            this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
+            try {
+                const content = await this.fsBridge.readFile(args.path, args.offset, args.limit);
+                this.sendWs({ type: 'observation', tool: 'read_file', result: content || '(file empty or not found)' });
+                this.onMessage({ type: 'tool_result', tool, result: (content || '(empty)').slice(0, 500) });
+            } catch (e) { this._reportToolFailure(tool, e); }
+            return;
+        }
+
+        if (tool === 'run_code' || tool === 'bash') {
+            this.onMessage({ type: 'tool_call', agent: msg.agent, tool: 'bash', args: JSON.stringify(args) });
+            try {
+                const result = await this.fsBridge.runCommand(args.command, args.cwd || this.workspacePath);
+                this.sendWs({ type: 'observation', tool, result: JSON.stringify(result) });
+                const output = result.stdout ? result.stdout.slice(0, 500) : (result.stderr ? result.stderr.slice(0, 300) : '(no output)');
+                this.onMessage({ type: 'tool_result', tool: 'bash', result: output });
+            } catch (e) { this._reportToolFailure(tool, e); }
+            return;
+        }
+
+        if (tool === 'list_files') {
+            this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
+            try {
+                const result = await this.fsBridge.listFiles(args.path || '.');
+                this.sendWs({ type: 'observation', tool: 'list_files', result });
+                this.onMessage({ type: 'tool_result', tool, result: result.slice(0, 500) });
+            } catch (e) { this._reportToolFailure(tool, e); }
+            return;
+        }
+
+        if (tool === 'grep_file') {
+            this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
+            try {
+                const result = await this.fsBridge.grepFile(args.path, args.pattern);
+                this.sendWs({ type: 'observation', tool: 'grep_file', result });
+                this.onMessage({ type: 'tool_result', tool, result: result.slice(0, 500) });
+            } catch (e) { this._reportToolFailure(tool, e); }
+            return;
+        }
+
+        if (tool === 'run_bfts') {
+            this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
+            try {
+                this._bftsRunner = new BftsRunner(
+                    this.serverUrl, this.authToken, this.workspacePath,
+                    (m) => this.sendWs(m),
+                    (log) => this.onMessage({ type: 'stream', agent: msg.agent, text: `  ${log}\n` }),
+                    args.python_path || 'python3',
+                );
+                const result = await this._bftsRunner.start(args.config || 'bfts_config.yaml', args.experiment_dir || '.');
+                this.sendWs({ type: 'observation', tool: 'run_bfts', result: JSON.stringify(result) });
+                this.onMessage({ type: 'tool_result', tool, result: JSON.stringify(result).slice(0, 500) });
+            } catch (e) { this._reportToolFailure(tool, e); }
+            return;
+        }
+
+        if (tool === 'bfts_stop') {
+            if (this._bftsRunner?.isRunning) {
+                this._bftsRunner.sendStop();
+                this.sendWs({ type: 'observation', tool: 'bfts_stop', result: JSON.stringify({ stopped: true }) });
+            } else {
+                this.sendWs({ type: 'observation', tool: 'bfts_stop', result: JSON.stringify({ stopped: false, reason: 'BFTS not running' }) });
+            }
+            return;
+        }
+
+        if (tool === 'bfts_query') {
+            if (this._bftsRunner?.isRunning) {
+                const extra = { ...args }; delete extra.target;
+                this._bftsRunner.sendQuery(args.target || 'journal', extra);
+            } else {
+                this.sendWs({ type: 'observation', tool: 'bfts_query', result: JSON.stringify({ error: 'BFTS not running' }) });
+            }
+            return;
+        }
+
+        // Server-side tool — just show it
         this.onMessage(msg);
     }
 }

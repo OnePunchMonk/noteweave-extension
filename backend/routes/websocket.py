@@ -1,31 +1,34 @@
 """
-routes/websocket.py — WebSocket endpoint backed by Redis + RQ.
+routes/websocket.py — Dumb WebSocket relay backed by Redis + RQ.
 
-Supports reconnection for long-running pipelines (10-20h):
-  - Worker runs independently, publishes to Redis
-  - All messages buffered in Redis list (msg_buffer)
-  - On reconnect, client sends last_index → server replays missed messages
-  - Heartbeat pings every 20s to keep connection alive through Railway's proxy
+This handler is a transport pipe. It does three things:
+  1. Relay: subscribes to Redis pubsub, forwards to WS.
+  2. Route: receives from WS, pushes to Redis queues.
+  3. Replay: on connect/reconnect, replays buffered messages the client missed.
+
+It NEVER propagates WS errors upward. If the socket dies, the relay exits
+silently. Messages are safe in Redis. The pipeline never sees a WS failure.
+
+Idle timeout: 2 hours of no client messages → close with code 4002.
 
 Protocol:
   Client → Server:
-    {type: "message", text: "..."}
-    {type: "reconnect", last_index: 42}       ← resume after disconnect
-    {type: "observation", tool: "...", result: {...}}
-    {type: "approval", decision: "approve"|"cycle"}
-    {type: "workspace_path", path: "..."}
-    {type: "stop"}
-    {type: "pong"}                             ← response to server ping
+    {type: "message", text: "..."}         new pipeline request
+    {type: "user_answer", text: "..."}     answer to ask_user
+    {type: "observation", result: "..."}   client-side tool result
+    {type: "approval", decision: "..."}    approve/cycle
+    {type: "workspace_path", path, workspace_summary}
+    {type: "stop"}                         cancel pipeline
+    {type: "pong"}                         heartbeat response
 
   Server → Client:
-    {type: "agent_switch", agent: "...", description: "..."}
-    {type: "thought", agent: "...", text: "..."}
-    {type: "action", agent: "...", tool: "...", args: {...}}
-    {type: "stream", agent: "...", text: "..."}
-    {type: "done", message: "..."}
-    {type: "error", message: "..."}
-    {type: "ping"}                             ← heartbeat every 20s
-    {type: "reconnected", replayed: N}         ← after reconnect replay
+    {type: "session_snapshot", ...}        session state on connect
+    {type: "restore_start"}                before replaying history
+    {type: "restore_end"}                  after replaying history
+    {type: "reconnected", replayed: N}     replay complete
+    {type: "ping"}                         heartbeat every 25s
+    {type: "idle_timeout"}                 before closing idle session
+    ... plus all pipeline events relayed from Redis
 """
 from __future__ import annotations
 
@@ -47,24 +50,12 @@ from core.session import WebSocketBridge
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
+IDLE_TIMEOUT_SECONDS = 7200  # 2 hours
+
 
 def _get_rq_queue() -> Queue:
     conn = Redis.from_url(get_settings().redis_url)
     return Queue("noteweave", connection=conn)
-
-
-async def _is_pipeline_active(bridge: WebSocketBridge) -> bool:
-    """Check if a worker is currently running a pipeline for this session."""
-    await bridge._get_redis()
-    assert bridge.store is not None
-    return await bridge.store.is_pipeline_active()
-
-
-async def _has_buffered_history(bridge: WebSocketBridge) -> bool:
-    """Check whether this session already has buffered history to replay."""
-    await bridge._get_redis()
-    assert bridge.store is not None
-    return await bridge.store.has_buffered_history()
 
 
 @router.websocket("/ws/{session_id}")
@@ -75,159 +66,193 @@ async def websocket_endpoint(
     last_index: int = Query(0),
     instance_id: str = Query(""),
 ) -> None:
-    requested_session_id = session_id
-
-    # Verify auth
+    # ── Auth ──
     try:
         user = await verify_token(token)
     except AuthError as e:
-        logger.warning("WebSocket auth failed for session %s: %s", session_id, e)
+        logger.warning("[ws] Auth failed for %s: %s", session_id, e)
         await websocket.close(code=4001, reason="Unauthorized")
         return
 
-    resolved_session_id = requested_session_id
+    # ── Resolve session ID (instance mapping) ──
+    resolved_id = session_id
     if instance_id:
-        probe_bridge = WebSocketBridge(ws=websocket, session_id=requested_session_id, user=user)
-        await probe_bridge._get_redis()
-        assert probe_bridge.store is not None
-        if requested_session_id == "current":
-            mapped_session_id = await probe_bridge.store.resolve_instance_session(user.get("user_id", ""), instance_id)
-            if mapped_session_id:
-                resolved_session_id = mapped_session_id
-            else:
-                resolved_session_id = f"ext_{int(time.time() * 1000)}"
+        logger.debug("[ws] Resolving instance mapping: session=%s instance=%s", session_id, instance_id)
+        probe = WebSocketBridge(ws=websocket, session_id=session_id, user=user)
+        await probe._get_redis()
+        assert probe.store is not None
+        if session_id == "current":
+            mapped = await probe.store.resolve_instance_session(
+                user.get("user_id", ""), instance_id)
+            resolved_id = mapped or f"ext_{int(time.time() * 1000)}"
+            logger.info("[ws] Instance %s resolved to session %s", instance_id, resolved_id)
 
+    # ── Accept ──
+    logger.info("[ws:%s] Accepting (instance=%s)", resolved_id, instance_id)
     await websocket.accept()
 
-    bridge = WebSocketBridge(ws=websocket, session_id=resolved_session_id, user=user)
+    bridge = WebSocketBridge(ws=websocket, session_id=resolved_id, user=user)
     await bridge.init_redis_state()
+
     if instance_id:
         await bridge._get_redis()
         assert bridge.store is not None
         await bridge.store.bind_instance(user.get("user_id", ""), instance_id)
 
-    # On reconnect, replay only the missed suffix. On a restored session with
-    # last_index=0, replay the full buffered history so a fresh webview can be rebuilt.
-    has_buffered_history = await _has_buffered_history(bridge)
-    replay_from = last_index if last_index > 0 else (0 if has_buffered_history else None)
+    # ── Subscribe to pubsub BEFORE replay to avoid missing live messages ──
+    # But don't start forwarding yet — replay first, then relay.
+    r = await bridge._get_redis()
+    pubsub = r.pubsub()
+    await pubsub.subscribe(f"channel:session:{bridge.session_id}")
+
+    # ── Replay buffered messages on connect/reconnect ──
+    has_history = await bridge.has_buffered_history()
+    replay_from = last_index if last_index > 0 else (0 if has_history else None)
+    replayed_up_to = last_index  # track where replay ends
+    logger.info("[ws:%s] Replay: has_history=%s, last_index=%d, replay_from=%s",
+                resolved_id, has_history, last_index, replay_from)
     if replay_from is not None:
         if replay_from == 0:
-            await bridge.send({"type": "restore_start"})
-        new_index = await bridge.replay_missed(replay_from)
-        replayed = new_index - replay_from
+            await bridge.send_json({"type": "restore_start"})
+        replayed_up_to = await bridge.replay_missed(replay_from)
         if replay_from == 0:
-            await bridge.send({"type": "restore_end"})
-        await bridge.send({"type": "reconnected", "replayed": replayed})
+            await bridge.send_json({"type": "restore_end"})
+        await bridge.send_json({"type": "reconnected", "replayed": replayed_up_to - replay_from})
 
+    # ── Send session snapshot (includes pending_input for tool re-execution) ──
     snapshot = await bridge.get_snapshot()
-    await bridge.send(snapshot)
+    await bridge.send_json(snapshot)
 
-    # Start background tasks: Redis relay + heartbeat
-    relay_task = asyncio.create_task(bridge.relay_from_redis())
-    heartbeat_task = asyncio.create_task(bridge.heartbeat(interval=20))
+    # ── Start relay from pubsub (already subscribed — won't miss messages) ──
+    # Pass the pre-subscribed pubsub and the replay cutoff to deduplicate.
+    relay_task = asyncio.create_task(
+        bridge.relay_from_pubsub(pubsub, skip_until_buffer_index=replayed_up_to))
+    heartbeat_task = asyncio.create_task(bridge.heartbeat(interval=25))
 
+    # ── Recover job ID if pipeline is already running (reconnect) ──
     current_job_id: str | None = None
-
-    # Check if there's already an active pipeline (reconnect scenario)
-    if await _is_pipeline_active(bridge):
-        # Pipeline is still running in a worker — just relay
+    if await bridge.is_pipeline_active():
         await bridge._get_redis()
         assert bridge.store is not None
-        active_job = await bridge.store.get_active_job_id()
-        if active_job:
-            current_job_id = active_job
+        current_job_id = await bridge.store.get_active_job_id()
+        logger.info("[ws:%s] Reconnected to active pipeline, job=%s", resolved_id, current_job_id)
 
+    # ── Idle watchdog (separate task — doesn't interfere with receive_text) ──
+    _last_activity = time.monotonic()
+    _idle_close = asyncio.Event()
+
+    async def _idle_watchdog():
+        while not _idle_close.is_set():
+            await asyncio.sleep(60)
+            if time.monotonic() - _last_activity > IDLE_TIMEOUT_SECONDS:
+                logger.info("[ws:%s] Idle timeout (%ds)", resolved_id, IDLE_TIMEOUT_SECONDS)
+                await bridge.send_json({"type": "idle_timeout"})
+                _idle_close.set()
+                # Close the WS to unblock receive_text
+                try:
+                    await websocket.close(code=4002, reason="Idle timeout")
+                except Exception:
+                    pass
+
+    idle_task = asyncio.create_task(_idle_watchdog())
+
+    # ── Main receive loop ──
     try:
         while True:
             raw = await websocket.receive_text()
+            _last_activity = time.monotonic()
             msg = json.loads(raw)
             t = msg.get("type")
 
             if t in ("pong", "ping"):
                 continue
 
-            elif t == "stop":
+            logger.debug("[ws:%s] Received: type=%s", resolved_id, t)
+
+            if t == "stop":
+                logger.info("[ws:%s] Stop requested (job=%s)", resolved_id, current_job_id)
+                # Set cancellation flag FIRST — worker checks this every iteration
+                assert bridge.store is not None
+                await bridge.store.set_cancelled()
                 if current_job_id:
                     try:
                         q = _get_rq_queue()
-                        job = Job.fetch(current_job_id, connection=q.connection)
-                        job.cancel()
+                        Job.fetch(current_job_id, connection=q.connection).cancel()
                     except Exception:
                         pass
                     current_job_id = None
-                await bridge.send_stream("system", "Pipeline stopped by user.")
-                await bridge.send_done("Stopped.")
-
-            elif t == "reconnect":
-                # Client explicitly requesting replay from a specific index
-                idx = msg.get("last_index", 0)
-                if idx == 0:
-                    await bridge.send({"type": "restore_start"})
-                new_idx = await bridge.replay_missed(idx)
-                if idx == 0:
-                    await bridge.send({"type": "restore_end"})
-                await bridge.send({"type": "reconnected", "replayed": new_idx - idx})
-                snapshot = await bridge.get_snapshot()
-                await bridge.send(snapshot)
+                # Buffer + publish stop messages so client sees them immediately
+                await bridge.store.append_event(
+                    {"type": "stream", "agent": "system", "text": "Pipeline stopped by user."},
+                    publish_live=True)
+                await bridge.store.append_event(
+                    {"type": "done", "message": "Stopped."},
+                    publish_live=True)
 
             elif t == "message":
                 text = msg.get("text", "")
-                await _is_pipeline_active(bridge)
+                logger.info("[ws:%s] New message: %.80s", resolved_id, text)
+
+                # Check quota before running pipeline
+                from core.database import check_quota
+                has_quota = await check_quota(user.get("user_id", ""))
+                if not has_quota:
+                    logger.warning("[ws:%s] Quota exceeded — rejecting message", resolved_id)
+                    assert bridge.store is not None
+                    await bridge.store.append_event(
+                        {"type": "quota_exceeded",
+                         "message": "You've used all your tokens. Upgrade your plan or contact support."},
+                        publish_live=True)
+                    continue
+
                 await bridge.record_user_message(text, source="message")
 
-                # Always start a new job for 'message' type (even if pipeline active)
-                # User answers to ask_user come via 'user_answer' type instead
-                q = _get_rq_queue()
+                # Clear any previous cancellation flag
+                assert bridge.store is not None
+                await bridge.store.clear_cancelled()
 
+                q = _get_rq_queue()
                 if current_job_id:
                     try:
-                        old_job = Job.fetch(current_job_id, connection=q.connection)
-                        old_job.cancel()
+                        Job.fetch(current_job_id, connection=q.connection).cancel()
                     except Exception:
                         pass
 
-                # Set active flag BEFORE enqueuing to avoid race condition
-                # where second message arrives before worker starts
+                # Set active BEFORE enqueue to avoid race
                 r = await bridge._get_redis()
-                await r.set(f"session:{resolved_session_id}:active", "1", ex=86400)
+                await r.set(f"session:{resolved_id}:active", "1", ex=86400)
 
                 job = q.enqueue(
                     "jobs.pipeline_job.run_pipeline_job",
-                    resolved_session_id,
-                    text,
-                    user,
+                    resolved_id, text, user,
                     job_timeout="24h",
                 )
                 current_job_id = job.id
-
-                # Store job ID in Redis so reconnects can find it
+                logger.info("[ws:%s] Enqueued job %s", resolved_id, job.id)
                 assert bridge.store is not None
                 await bridge.store.set_job_queued(job.id)
 
             elif t == "user_answer":
-                # Explicit answer to ask_user prompt - route to worker's queue
+                logger.info("[ws:%s] User answer: %.80s", resolved_id, msg.get("text", ""))
                 await bridge.record_user_message(msg.get("text", ""), source="user_answer")
-                await bridge.route_client_message({"type": "message", "text": msg.get("text", "")})
+                await bridge.route_client_message(msg)
 
             else:
                 await bridge.route_client_message(msg)
 
     except WebSocketDisconnect:
-        pass
+        logger.info("[ws:%s] Client disconnected", resolved_id)
     except Exception as e:
-        logger.exception("WebSocket error for session %s", resolved_session_id)
+        logger.exception("[ws:%s] Unexpected error: %s", resolved_id, e)
     finally:
-        relay_task.cancel()
-        heartbeat_task.cancel()
-        try:
-            await asyncio.gather(relay_task, heartbeat_task, return_exceptions=True)
-        except Exception:
-            pass
+        # Cancel all background tasks silently
+        for task in (relay_task, heartbeat_task, idle_task):
+            task.cancel()
+        await asyncio.gather(relay_task, heartbeat_task, idle_task, return_exceptions=True)
+
+        # Mark client disconnected but keep all state for reconnect
         try:
             await bridge.cleanup(full=False)
-        except Exception:
-            pass
-
-        # Don't do full cleanup — keep state for reconnect
-        # Worker keeps running, messages keep buffering
-        await bridge.cleanup(full=False)
+        except Exception as cleanup_exc:
+            logger.warning("[ws:%s] Cleanup failed: %s", resolved_id, cleanup_exc)
+        logger.info("[ws:%s] Handler exited — session state preserved in Redis", resolved_id)
