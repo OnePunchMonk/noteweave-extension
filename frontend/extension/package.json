@@ -2,7 +2,7 @@
   "name": "noteweave",
   "displayName": "NoteWeave",
   "description": "AI research agent: hypothesis → experiments → paper, inside VSCode.",
-  "version": "0.2.2",
+  "version": "0.2.4",
   "publisher": "noteweave",
   "icon": "media/icon.png",
   "repository": {
