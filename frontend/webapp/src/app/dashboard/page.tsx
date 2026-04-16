@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { Loader2, LogOut } from "lucide-react";
 
+import noteweaveLogo from "@/noteweave-logo.png";
 import { useAuth } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -97,10 +98,11 @@ export default function DashboardPage() {
       <div className="flex items-center justify-between mb-8">
         <div className="flex items-center gap-3">
           <Image
-            src="/noteweave-logo.png"
-            alt="NoteWeave"
-            width={140}
-            height={32}
+            src={noteweaveLogo}
+            alt="Noteweave"
+            width={72}
+            height={16}
+            className="h-4 w-auto"
             priority
           />
           <span className="text-xs font-medium text-neutral-400 bg-neutral-100 px-2 py-0.5 rounded-full">Dashboard</span>

@@ -3,7 +3,7 @@ import { AuthProvider } from "@/lib/auth-context";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "NoteWeave",
+  title: "Noteweave",
   description: "AI research agent — from hypothesis to paper, automated.",
 };
 

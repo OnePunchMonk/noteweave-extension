@@ -170,6 +170,10 @@
     let _lastAskUserQuestion = '';   // deduplicate consecutive ask_user questions
     let _lastThoughtDiv = null;      // track last thought div so we can remove it if ask_user follows
     let _forceOwnKeysMode = false;
+    let _lastNoteweaveEventKey = null;
+    let _lastNoteweaveEventEl = null;
+    let _lastNoteweaveEventSessionIndex = -1;
+    let _pendingNoteweaveEventKey = null;
 
     // ── Pipeline bar ──────────────────────────────────────────────────────────
     const AGENT_TO_STAGE = {
@@ -411,6 +415,7 @@
         viewingHistory = false;
         messagesEl.innerHTML = '';
         currentSessionMsgs = [];
+        resetNoteweaveEventDedup();
         sendBtn.disabled = false;
         inputEl.placeholder = 'Describe your research goal…';
         setStatus('ready', 'connected');
@@ -844,8 +849,8 @@
     // Send button doubles as stop button when pipeline is active
     sendBtn.addEventListener('click', () => {
         if (_pipelineActive) {
+            _pendingNoteweaveEventKey = 'pipeline-stopped';
             vscode.postMessage({ type: 'stop_pipeline' });
-            appendSystemMessage('Pipeline stopped.');
             _setPipelineActive(false);
             setStatus('stopped', 'error');
         } else {
@@ -1016,6 +1021,7 @@
                 _currentGroup = null;
                 _currentGroupContent = null;
                 currentStreamMsg = null;
+                resetNoteweaveEventDedup();
                 _waitingForAnswer = false;
                 _typingIndicatorEl = null;
                 _lastAskUserQuestion = '';
@@ -1445,6 +1451,58 @@
         }
     }
 
+    function resetNoteweaveEventDedup() {
+        _lastNoteweaveEventKey = null;
+        _lastNoteweaveEventEl = null;
+        _lastNoteweaveEventSessionIndex = -1;
+        _pendingNoteweaveEventKey = null;
+    }
+
+    function classifyNoteweaveEvent(text) {
+        const normalized = String(text || '').trim().toLowerCase();
+        if (!normalized) {
+            return null;
+        }
+        if (
+            normalized === 'stopped.' ||
+            normalized === 'stopped' ||
+            normalized.includes('pipeline stopped')
+        ) {
+            return 'pipeline-stopped';
+        }
+        if (normalized.includes('logged in successfully')) {
+            return 'auth-login-success';
+        }
+        if (normalized.includes('logged out successfully')) {
+            return 'auth-logout-success';
+        }
+        if (normalized.includes('daily token limit reached')) {
+            return 'token-limit';
+        }
+        return null;
+    }
+
+    function rememberNoteweaveEvent(eventKey, element, sessionIndex) {
+        _lastNoteweaveEventKey = eventKey;
+        _lastNoteweaveEventEl = element;
+        _lastNoteweaveEventSessionIndex = sessionIndex;
+        if (_pendingNoteweaveEventKey === eventKey) {
+            _pendingNoteweaveEventKey = null;
+        }
+    }
+
+    function shouldSuppressNoteweaveStatusText(text) {
+        const eventKey = classifyNoteweaveEvent(text);
+        if (!eventKey) {
+            return false;
+        }
+        return _pendingNoteweaveEventKey === eventKey || _lastNoteweaveEventKey === eventKey;
+    }
+
+    function isHiddenSystemAgent(agent) {
+        return String(agent || '').trim().toLowerCase() === 'system';
+    }
+
     function stripDirectPrefix(text) {
         if (typeof text !== 'string') {
             return text;
@@ -1456,14 +1514,29 @@
         hideWelcome();
         hideTypingIndicator();
         finalizeStream();
+        resetNoteweaveEventDedup();
         const displayText = stripDirectPrefix(text);
+        const div = document.createElement('div');
+        div.className = 'msg user';
+        div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}</div>`;
+        if (_currentGroupContent) {
+            _currentGroupContent.appendChild(div);
+        } else {
+            messagesEl.appendChild(div);
+        }
         if (options.store !== false) {
             currentSessionMsgs.push({ type: 'user', text: displayText });
         }
+        scrollBottom();
     }
 
     function _appendUserMsgEl(text) {
-        void text;
+        const displayText = stripDirectPrefix(text);
+        resetNoteweaveEventDedup();
+        const div = document.createElement('div');
+        div.className = 'msg user';
+        div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}</div>`;
+        messagesEl.appendChild(div);
     }
 
     let _currentGroup     = null;   // .agent-group wrapper for the active agent
@@ -1478,6 +1551,7 @@
     function appendAgentSwitch(agent, description) {
         hideTypingIndicator();
         finalizeStream();
+        resetNoteweaveEventDedup();
 
         // Mark previous group as done
         if (_currentGroup) { _currentGroup.classList.add('done'); }
@@ -1525,6 +1599,9 @@
     }
 
     function appendStream(agent, text) {
+        if (isHiddenSystemAgent(agent)) {
+            return;
+        }
         hideTypingIndicator();
         if (!currentStreamMsg || currentStreamMsg.dataset.agent !== agent) {
             finalizeStream();
@@ -1544,13 +1621,17 @@
             if (body) {
                 body.classList.remove('streaming');
                 const finalText = body.textContent || '';
-                body.innerHTML = renderFormattedMessage(finalText);
-                body.classList.add('formatted-answer');
-                currentSessionMsgs.push({
-                    type: 'agent',
-                    agent: currentStreamMsg.dataset.agent || 'agent',
-                    text: finalText,
-                });
+                if (shouldSuppressNoteweaveStatusText(finalText)) {
+                    currentStreamMsg.remove();
+                } else {
+                    body.innerHTML = renderFormattedMessage(finalText);
+                    body.classList.add('formatted-answer');
+                    currentSessionMsgs.push({
+                        type: 'agent',
+                        agent: currentStreamMsg.dataset.agent || 'agent',
+                        text: finalText,
+                    });
+                }
             }
             currentStreamMsg = null;
         }
@@ -1558,12 +1639,22 @@
     }
 
     function appendAgentMessage(agent, text) {
+        if (isHiddenSystemAgent(agent)) {
+            return;
+        }
+        if (shouldSuppressNoteweaveStatusText(text)) {
+            return;
+        }
         _appendAgentMsgEl(agent, text);
         currentSessionMsgs.push({ type: 'agent', agent, text });
         scrollBottom();
     }
 
     function _appendAgentMsgEl(agent, text) {
+        if (isHiddenSystemAgent(agent)) {
+            return;
+        }
+        resetNoteweaveEventDedup();
         const div = document.createElement('div');
         div.className = 'msg agent';
         div.innerHTML = `<div class="msg-role">${escapeHtml(agent)}</div><div class="msg-body formatted-answer">${renderFormattedMessage(text)}</div>`;
@@ -1612,6 +1703,7 @@
     function appendToolCall(_agent, tool, argsJson) {
         hideTypingIndicator();
         finalizeStream();
+        resetNoteweaveEventDedup();
         const info = TOOL_LABELS[tool] || { label: tool, desc: '' };
         const descText = info.desc || _toolInputDisplay(tool, argsJson).slice(0, 60);
 
@@ -1663,6 +1755,7 @@
     }
 
     function appendDraftSection(title, content) {
+        resetNoteweaveEventDedup();
         const div = document.createElement('div');
         div.className = 'msg agent';
         div.innerHTML = `
@@ -1678,20 +1771,38 @@
 
     function appendSystemMessage(text) {
         hideTypingIndicator();
-        _appendSystemMsgEl(text);
-        currentSessionMsgs.push({ type: 'system', text });
+        const { element, eventKey, reused } = _appendSystemMsgEl(text);
+        if (reused && _lastNoteweaveEventSessionIndex >= 0) {
+            currentSessionMsgs[_lastNoteweaveEventSessionIndex] = { type: 'system', text };
+            if (eventKey) {
+                rememberNoteweaveEvent(eventKey, element, _lastNoteweaveEventSessionIndex);
+            }
+        } else {
+            const sessionIndex = currentSessionMsgs.push({ type: 'system', text }) - 1;
+            if (eventKey) {
+                rememberNoteweaveEvent(eventKey, element, sessionIndex);
+            } else {
+                resetNoteweaveEventDedup();
+            }
+        }
         scrollBottom();
     }
 
     function _appendSystemMsgEl(text) {
-        const div = document.createElement('div');
+        const eventKey = classifyNoteweaveEvent(text);
+        const reused = !!eventKey && _lastNoteweaveEventEl && _lastNoteweaveEventKey === eventKey;
+        const div = reused ? _lastNoteweaveEventEl : document.createElement('div');
         div.className = 'msg system';
         const shouldFormat = shouldFormatRichText(text);
         div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body${shouldFormat ? ' formatted-answer' : ''}">${shouldFormat ? renderFormattedMessage(text) : escapeHtml(text)}</div>`;
-        messagesEl.appendChild(div);
+        if (!reused) {
+            messagesEl.appendChild(div);
+        }
+        return { element: div, eventKey, reused };
     }
 
     function appendLoginPromptMessage(text) {
+        resetNoteweaveEventDedup();
         const div = document.createElement('div');
         div.className = 'msg system login-prompt-msg';
         div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body"><div class="login-prompt-text">${escapeHtml(text)}</div><button class="login-inline-btn" type="button">Login</button></div>`;
@@ -1705,6 +1816,7 @@
 
     function appendErrorMessage(text) {
         hideTypingIndicator();
+        resetNoteweaveEventDedup();
         const div = document.createElement('div');
         div.className = 'msg error';
         div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
