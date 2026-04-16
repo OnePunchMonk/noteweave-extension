@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Loader2, Mail, Lock, User } from "lucide-react";
 
 import Image from "next/image";
+import noteweaveLogo from "@/noteweave-logo.png";
 import { useAuth } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -112,11 +113,11 @@ function SignupPageInner() {
         <Card className="w-full max-w-[400px] border-neutral-200 shadow-sm">
           <CardHeader className="space-y-3 pb-4">
             <Image
-              src="/noteweave-symbol.jpg"
-              alt="NoteWeave"
-              width={36}
-              height={36}
-              className="rounded-lg"
+              src={noteweaveLogo}
+              alt="Noteweave"
+              width={72}
+              height={16}
+              className="h-4 w-auto"
             />
             <div className="space-y-1">
               <CardTitle className="text-xl font-semibold text-neutral-900">
@@ -172,19 +173,22 @@ function SignupPageInner() {
     <div className="flex min-h-full items-center justify-center px-4 py-16">
       <Card className="w-full max-w-[400px]">
         <CardHeader className="space-y-3 pb-4">
-          <Image
-            src="/noteweave-logo.png"
-            alt="NoteWeave"
-            width={160}
-            height={36}
-            priority
-          />
+          <div>
+            <Image
+              src={noteweaveLogo}
+              alt="Noteweave"
+              width={72}
+              height={16}
+              className="h-4 w-auto"
+              priority
+            />
+          </div>
           <div className="space-y-1">
             <CardTitle className="text-xl font-semibold text-neutral-900">
               Create an account
             </CardTitle>
             <p className="text-sm text-neutral-500">
-              Sign up to start using NoteWeave
+              Sign up to start using Noteweave
             </p>
           </div>
         </CardHeader>

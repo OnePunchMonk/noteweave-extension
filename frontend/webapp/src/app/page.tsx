@@ -30,14 +30,19 @@ export default function Home() {
   return (
     <div className="flex min-h-full items-center justify-center px-4 py-16">
       <div className="text-center space-y-6">
-        <Image
-          src="/noteweave-logo.png"
-          alt="NoteWeave"
-          width={220}
-          height={48}
-          className="mx-auto"
-          priority
-        />
+        <div className="mx-auto flex items-center justify-center gap-3">
+          <Image
+            src="/noteweave-symbol.jpg"
+            alt="Noteweave"
+            width={40}
+            height={40}
+            className="rounded-lg"
+            priority
+          />
+          <span className="text-4xl font-semibold tracking-tight text-neutral-900">
+            Noteweave
+          </span>
+        </div>
         <p className="text-base text-neutral-500 max-w-md mx-auto">
           AI research agent — from hypothesis to paper, automated.
         </p>
