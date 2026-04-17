@@ -35,9 +35,9 @@ export default function OnboardingPage() {
           body: JSON.stringify({ organization }),
         });
       }
-      router.push("/dashboard");
+      router.push("/download");
     } catch {
-      router.push("/dashboard");
+      router.push("/download");
     } finally {
       setLoading(false);
     }

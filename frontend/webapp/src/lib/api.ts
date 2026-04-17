@@ -53,6 +53,18 @@ export async function getUsage(token: string) {
   }>("/users/me/usage", { token });
 }
 
+export async function updateProfile(token: string, fields: { name?: string; organization?: string }) {
+  return api<{ name: string; organization: string }>(
+    "/users/me", { method: "PUT", body: fields, token },
+  );
+}
+
+export async function getActivity(token: string) {
+  return api<{ activity: { date: string; count: number }[] }>(
+    "/users/me/activity", { token },
+  );
+}
+
 export async function changePlan(token: string, plan: string) {
   return api<{ plan: string; tokens_limit: number; message: string }>(
     "/users/me/plan", { method: "POST", body: { plan }, token },
@@ -68,14 +80,52 @@ export async function getPlanOptions(token: string) {
 // ── Extension Tokens ─────────────────────────────────────────────────────
 
 export async function generateToken(token: string, name: string) {
-  return api<{ token: string; name: string; message: string }>(
+  return api<{ token: string; name: string; expires_at: string; message: string }>(
     "/users/me/tokens", { method: "POST", body: { name }, token },
   );
 }
 
+export type ExtTokenListItem = {
+  id: string;
+  name: string;
+  created_at: string;
+  last_used_at: string | null;
+  expires_at: string | null;
+};
+
 export async function listTokens(token: string) {
-  return api<{ tokens: { id: string; name: string; created_at: string; last_used_at: string | null }[] }>(
+  return api<{ tokens: ExtTokenListItem[] }>(
     "/users/me/tokens", { token },
+  );
+}
+
+export type UsageEvent = {
+  id: string;
+  session_id: string;
+  agent: string;
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  created_at: string;
+};
+
+export async function getUsageEvents(token: string, limit = 50, offset = 0) {
+  return api<{ events: UsageEvent[]; total: number; limit: number; offset: number }>(
+    `/users/me/usage/events?limit=${limit}&offset=${offset}`, { token },
+  );
+}
+
+export type UsageSeriesPoint = {
+  date: string;
+  agent: string;
+  tokens: number;
+  calls: number;
+};
+
+export async function getUsageTimeseries(token: string, days = 30) {
+  return api<{ series: UsageSeriesPoint[]; days: number }>(
+    `/users/me/usage/timeseries?days=${days}`, { token },
   );
 }
 

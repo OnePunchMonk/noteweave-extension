@@ -1,0 +1,281 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import type { ReactNode } from "react";
+import { useRouter, usePathname } from "next/navigation";
+import Image from "next/image";
+import {
+  LayoutDashboard,
+  Settings,
+  Coins,
+  Activity,
+  DollarSign,
+  Wallet,
+  Download,
+  BookOpen,
+  Phone,
+  LogOut,
+  MoreHorizontal,
+  PanelLeft,
+  Loader2,
+} from "lucide-react";
+
+import { useAuth } from "@/lib/auth-context";
+import { verifyToken } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { UserAvatar } from "@/components/user-avatar";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+
+type Profile = {
+  user_id: string;
+  email: string;
+  name: string;
+  organization: string;
+  plan: string;
+  email_verified: boolean;
+  tokens_used: number;
+  tokens_limit: number;
+  avatar_url?: string;
+  created_at?: string;
+};
+
+type DashboardContextValue = {
+  profile: Profile;
+  setProfile: (p: Profile) => void;
+  token: string;
+};
+
+const DashboardContext = createContext<DashboardContextValue | null>(null);
+
+export function useDashboard() {
+  const ctx = useContext(DashboardContext);
+  if (!ctx) throw new Error("useDashboard must be used within DashboardLayout");
+  return ctx;
+}
+
+const NAV = [
+  { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
+  { href: "/dashboard/settings", label: "Settings", icon: Settings },
+  { href: "/dashboard/tokens", label: "Tokens", icon: Coins },
+  { href: "/dashboard/usage", label: "Usage", icon: Activity },
+  { href: "/dashboard/spending", label: "Spending", icon: DollarSign },
+  { href: "/dashboard/billing", label: "Billing & Invoices", icon: Wallet },
+];
+
+const VSCODE_EXTENSION_ID = "noteweave.noteweave";
+const SUPPORT_EMAILS = "support@noteweave.io,yashwardhan@resxiv.com";
+
+export default function DashboardLayout({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const { user, token, isLoaded, isSignedIn, logout } = useAuth();
+
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [collapsed, setCollapsed] = useState(false);
+
+  const loadProfile = useCallback(
+    async (jwt: string) => {
+      try {
+        const p = await verifyToken(jwt);
+        if (!p.organization) {
+          router.push("/onboarding");
+          return;
+        }
+        setProfile(p as unknown as Profile);
+      } catch {
+        logout();
+        router.push("/login");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [router, logout],
+  );
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (!isSignedIn || !token) {
+      router.push("/login");
+      return;
+    }
+    loadProfile(token);
+  }, [isLoaded, isSignedIn, token, router, loadProfile]);
+
+  if (!isLoaded || loading) {
+    return (
+      <div className="flex min-h-full items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  if (!user || !token || !profile) return null;
+
+  function handleDownload() {
+    window.location.href = `vscode:extension/${VSCODE_EXTENSION_ID}`;
+  }
+
+  function handleLogout() {
+    logout();
+    router.push("/");
+  }
+
+  return (
+    <DashboardContext.Provider value={{ profile, setProfile, token }}>
+      <div className="flex min-h-full w-full bg-[#F5F5F4]">
+        {/* Sidebar */}
+        <aside
+          className={`${
+            collapsed ? "w-16" : "w-[240px]"
+          } shrink-0 flex flex-col bg-background border-r border-neutral-200 transition-[width] duration-200 sticky top-0 h-screen self-start`}
+        >
+          {/* Top: logo + collapse */}
+          <div className="flex items-center justify-between px-3 pt-4 pb-3">
+            <div className="h-8 w-8 overflow-hidden rounded-md ring-1 ring-foreground/10">
+              <Image
+                src="/noteweave-symbol.jpg"
+                alt="Noteweave"
+                width={32}
+                height={32}
+                className="h-full w-full object-cover"
+              />
+            </div>
+            {!collapsed && (
+              <button
+                type="button"
+                onClick={() => setCollapsed(true)}
+                className="flex h-8 w-8 items-center justify-center rounded-md border border-neutral-200 text-neutral-500 hover:bg-neutral-100 transition-colors"
+                aria-label="Collapse sidebar"
+              >
+                <PanelLeft className="h-4 w-4" />
+              </button>
+            )}
+            {collapsed && (
+              <button
+                type="button"
+                onClick={() => setCollapsed(false)}
+                className="absolute left-[52px] top-5 flex h-8 w-8 items-center justify-center rounded-md border border-neutral-200 bg-background text-neutral-500 hover:bg-neutral-100 transition-colors"
+                aria-label="Expand sidebar"
+              >
+                <PanelLeft className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+
+          {/* User row */}
+          {!collapsed && (
+            <div className="px-3 pb-3">
+              <div className="flex items-center gap-2">
+                <UserAvatar
+                  name={profile.name || user.name}
+                  email={profile.email}
+                  avatarUrl={profile.avatar_url || user.avatar_url}
+                  size={32}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium text-neutral-900">
+                    {profile.name || user.name || "User"}
+                  </div>
+                  <div className="truncate text-xs text-neutral-500">
+                    {profile.email}
+                  </div>
+                </div>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={(props) => (
+                      <button
+                        {...props}
+                        type="button"
+                        className="flex h-7 w-7 items-center justify-center rounded-md border border-neutral-200 text-neutral-500 hover:bg-neutral-100 transition-colors"
+                        aria-label="Account menu"
+                      >
+                        <MoreHorizontal className="h-4 w-4" />
+                      </button>
+                    )}
+                  />
+                  <DropdownMenuContent align="start" sideOffset={6} className="w-56">
+                    <DropdownMenuItem onClick={handleDownload} className="text-primary data-[highlighted]:bg-[#FBF0EF] data-[highlighted]:text-primary">
+                      <Download className="mr-2 h-4 w-4" />
+                      Download Noteweave
+                    </DropdownMenuItem>
+                    <DropdownMenuItem disabled>
+                      <BookOpen className="mr-2 h-4 w-4" />
+                      Noteweave docs
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      render={(props) => (
+                        <a
+                          {...props}
+                          href={`mailto:${SUPPORT_EMAILS}?subject=Noteweave%20support`}
+                        />
+                      )}
+                    >
+                      <Phone className="mr-2 h-4 w-4" />
+                      Contact us
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onClick={handleLogout}>
+                      <LogOut className="mr-2 h-4 w-4" />
+                      Log out
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+              <div className="mt-3 border-b border-neutral-200" />
+            </div>
+          )}
+
+          {/* Nav */}
+          <nav className={`flex flex-col gap-0.5 px-3 ${collapsed ? "pt-2" : ""}`}>
+            {NAV.map((item) => {
+              const active =
+                item.href === "/dashboard"
+                  ? pathname === "/dashboard"
+                  : pathname?.startsWith(item.href);
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.href}
+                  type="button"
+                  onClick={() => router.push(item.href)}
+                  className={`flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm transition-colors ${
+                    active
+                      ? "bg-neutral-100 text-neutral-900 font-medium"
+                      : "text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
+                  } ${collapsed ? "justify-center" : ""}`}
+                  title={collapsed ? item.label : undefined}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex-1" />
+
+          {/* Upgrade button */}
+          {!collapsed && (
+            <div className="p-3">
+              <Button className="w-full h-10" size="lg">
+                Upgrade to Pro+
+              </Button>
+            </div>
+          )}
+        </aside>
+
+        {/* Main */}
+        <main className="flex-1 min-w-0 overflow-auto">
+          {children}
+        </main>
+      </div>
+    </DashboardContext.Provider>
+  );
+}

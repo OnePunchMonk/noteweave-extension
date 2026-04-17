@@ -1,156 +1,95 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { useRouter } from "next/navigation";
-import Image from "next/image";
-import { Loader2, LogOut } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Loader2, ArrowUp } from "lucide-react";
 
-import noteweaveLogo from "@/noteweave-logo.png";
-import { useAuth } from "@/lib/auth-context";
-import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
-import { ProfileCard } from "@/components/profile-card";
-import { UsageCard } from "@/components/usage-card";
-import { PlanCard } from "@/components/plan-card";
-import { TokensCard } from "@/components/tokens-card";
-import { verifyToken, getUsage, getPlanOptions, listTokens } from "@/lib/api";
+import { useDashboard } from "./layout";
+import { getActivity, getUsage } from "@/lib/api";
+import { PlanCards } from "@/components/plan-cards";
+import { ActivityHeatmap } from "@/components/activity-heatmap";
 
-type Usage = {
-  tokens_used: number; tokens_limit: number; remaining: number;
-  breakdown: { agent: string; model: string; input_tokens: number; output_tokens: number; calls: number }[];
-};
-type PlanOption = { name: string; tokens_limit: number; price: string };
-type TokenItem = { id: string; name: string; created_at: string; last_used_at: string | null };
-type Profile = {
-  user_id: string; email: string; name: string; organization: string;
-  plan: string; email_verified: boolean; tokens_used: number; tokens_limit: number;
-  avatar_url?: string; created_at?: string;
-};
+type ActivityPoint = { date: string; count: number };
 
-export default function DashboardPage() {
-  const router = useRouter();
-  const { user, token, isLoaded, isSignedIn, logout } = useAuth();
+const INSIGHTS = [
+  { label: "Queries resolved", valueKey: "queries" },
+  { label: "Papers analysed", valueKey: "papers" },
+  { label: "Hypothesis created", valueKey: "hypothesis" },
+  { label: "Experiments ran", valueKey: "experiments" },
+] as const;
 
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [usage, setUsage] = useState<Usage | null>(null);
-  const [plans, setPlans] = useState<PlanOption[]>([]);
-  const [tokens, setTokens] = useState<TokenItem[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const loadData = useCallback(async (jwt: string) => {
-    try {
-      const p = await verifyToken(jwt);
-      if (!p.organization) {
-        router.push("/onboarding");
-        return;
-      }
-      setProfile(p as unknown as Profile);
-
-      const [u, pl, tk] = await Promise.all([
-        getUsage(jwt),
-        getPlanOptions(jwt),
-        listTokens(jwt),
-      ]);
-      setUsage(u);
-      setPlans(pl.plans);
-      setTokens(tk.tokens);
-    } catch {
-      logout();
-      router.push("/login");
-    } finally {
-      setLoading(false);
-    }
-  }, [router, logout]);
+export default function OverviewPage() {
+  const { profile, token } = useDashboard();
+  const [activity, setActivity] = useState<ActivityPoint[] | null>(null);
+  const [insights, setInsights] = useState({
+    queries: 20841,
+    papers: 2841,
+    hypothesis: 2841,
+    experiments: 6200,
+  });
 
   useEffect(() => {
-    if (!isLoaded) return;
-    if (!isSignedIn || !token) {
-      router.push("/login");
-      return;
-    }
-    loadData(token);
-  }, [isLoaded, isSignedIn, token, router, loadData]);
-
-  function handlePlanChanged(newPlan: string, limit: number) {
-    if (profile) setProfile({ ...profile, plan: newPlan, tokens_limit: limit });
-    if (usage) setUsage({ ...usage, tokens_limit: limit, remaining: Math.max(0, limit - usage.tokens_used) });
-  }
-
-  function handleTokenRefresh() {
-    if (token) {
-      listTokens(token).then((res) => setTokens(res.tokens)).catch(() => {});
-    }
-  }
-
-  if (!isLoaded || loading) {
-    return (
-      <div className="flex min-h-full items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
-
-  if (!user || !token || !profile) return null;
+    let cancelled = false;
+    Promise.all([getActivity(token), getUsage(token)])
+      .then(([a, u]) => {
+        if (cancelled) return;
+        setActivity(a.activity);
+        setInsights((prev) => ({ ...prev, queries: u.tokens_used || prev.queries }));
+      })
+      .catch(() => setActivity([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   return (
-    <div className="mx-auto w-full max-w-[960px] px-4 py-8">
+    <div className="px-8 py-6">
       {/* Header */}
-      <div className="flex items-center justify-between mb-8">
-        <div className="flex items-center gap-3">
-          <Image
-            src={noteweaveLogo}
-            alt="Noteweave"
-            width={72}
-            height={16}
-            className="h-4 w-auto"
-            priority
-          />
-          <span className="text-xs font-medium text-neutral-400 bg-neutral-100 px-2 py-0.5 rounded-full">Dashboard</span>
-        </div>
-        <div className="flex items-center gap-3">
-          {user.avatar_url && (
-            <img src={user.avatar_url} alt="" className="h-8 w-8 rounded-full" referrerPolicy="no-referrer" />
-          )}
-          <span className="text-sm text-neutral-500">{user.email}</span>
-          <Button variant="ghost" size="sm" className="text-neutral-500 hover:text-neutral-700" onClick={() => { logout(); router.push("/"); }}>
-            <LogOut className="h-4 w-4 mr-1" /> Sign out
-          </Button>
+      <div className="flex items-center justify-between mb-6">
+        <h1 className="text-xl font-semibold text-neutral-900">Overview</h1>
+        <div className="flex items-center gap-2 text-sm text-primary">
+          <span className="h-2 w-2 rounded-full bg-primary" />
+          Plugin active on VS Code
         </div>
       </div>
 
-      <Separator className="mb-8" />
+      {/* Plan cards */}
+      <div className="mb-6">
+        <PlanCards currentPlan={profile.plan} />
+      </div>
 
-      {/* Grid */}
-      <div className="grid gap-8 md:grid-cols-2">
-        <ProfileCard
-          name={profile.name || user.name || ""}
-          email={profile.email}
-          organization={profile.organization}
-          plan={profile.plan}
-          createdAt={profile.created_at || ""}
-          avatarUrl={profile.avatar_url || user.avatar_url}
-        />
-
-        {usage && (
-          <UsageCard
-            tokensUsed={usage.tokens_used}
-            tokensLimit={usage.tokens_limit}
-            breakdown={usage.breakdown}
-          />
+      {/* Heatmap */}
+      <div className="mb-6">
+        {activity === null ? (
+          <div className="flex h-64 items-center justify-center rounded-xl bg-card ring-1 ring-foreground/10">
+            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+          </div>
+        ) : (
+          <ActivityHeatmap activity={activity} />
         )}
+      </div>
 
-        <PlanCard
-          currentPlan={profile.plan}
-          token={token}
-          plans={plans}
-          onPlanChanged={handlePlanChanged}
-        />
-
-        <TokensCard
-          tokens={tokens}
-          sessionToken={token}
-          onRefresh={handleTokenRefresh}
-        />
+      {/* Insights */}
+      <div>
+        <div className="mb-2 text-sm text-neutral-500">Insights</div>
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {INSIGHTS.map((card) => (
+            <div
+              key={card.label}
+              className="rounded-xl bg-card ring-1 ring-foreground/10 p-4"
+            >
+              <div className="text-[11px] font-medium tracking-wider text-neutral-500 uppercase">
+                {card.label}
+              </div>
+              <div className="mt-2 text-2xl font-semibold text-neutral-900">
+                {insights[card.valueKey].toLocaleString()}
+              </div>
+              <div className="mt-3 flex items-center gap-1 text-xs text-[#818251]">
+                <ArrowUp className="h-3 w-3" />
+                18% vs last month
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

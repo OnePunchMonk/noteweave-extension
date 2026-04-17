@@ -1,30 +1,32 @@
 "use client";
 
 import { useState } from "react";
-import { Key, Plus, Copy, Trash2, Loader2, Check } from "lucide-react";
+import { Key, Plus, Copy, Trash2, Loader2, Check, AlertTriangle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { generateToken, revokeToken } from "@/lib/api";
-
-type TokenItem = {
-  id: string;
-  name: string;
-  created_at: string;
-  last_used_at: string | null;
-};
+import { generateToken, revokeToken, type ExtTokenListItem } from "@/lib/api";
 
 type Props = {
-  tokens: TokenItem[];
+  tokens: ExtTokenListItem[];
   sessionToken: string;
   onRefresh: () => void;
 };
+
+const WARN_DAYS = 7;
+
+function daysUntil(iso: string | null): number | null {
+  if (!iso) return null;
+  const ms = new Date(iso).getTime() - Date.now();
+  return Math.ceil(ms / (1000 * 60 * 60 * 24));
+}
 
 export function TokensCard({ tokens, sessionToken, onRefresh }: Props) {
   const [showNew, setShowNew] = useState(false);
   const [newName, setNewName] = useState("default");
   const [newToken, setNewToken] = useState("");
+  const [newExpiresAt, setNewExpiresAt] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -33,6 +35,7 @@ export function TokensCard({ tokens, sessionToken, onRefresh }: Props) {
     try {
       const res = await generateToken(sessionToken, newName);
       setNewToken(res.token);
+      setNewExpiresAt(res.expires_at);
       onRefresh();
     } catch {
       // ignore
@@ -108,12 +111,17 @@ export function TokensCard({ tokens, sessionToken, onRefresh }: Props) {
                 {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
               </Button>
             </div>
+            {newExpiresAt && (
+              <p className="text-xs text-muted-foreground">
+                Expires {new Date(newExpiresAt).toLocaleDateString()} · 90 days from now
+              </p>
+            )}
             <p className="text-xs text-muted-foreground">
               Paste in VS Code: Settings → NoteWeave → Extension Token
               <br />
               Or CLI: <code className="text-xs">noteweave login</code> → choose &quot;token&quot;
             </p>
-            <Button variant="ghost" size="sm" onClick={() => { setShowNew(false); setNewToken(""); }}>
+            <Button variant="ghost" size="sm" onClick={() => { setShowNew(false); setNewToken(""); setNewExpiresAt(null); }}>
               Done
             </Button>
           </div>
@@ -126,25 +134,50 @@ export function TokensCard({ tokens, sessionToken, onRefresh }: Props) {
           </p>
         )}
 
-        {tokens.map((t) => (
-          <div key={t.id} className="flex items-center justify-between rounded-lg border border-neutral-200 px-4 py-3">
-            <div>
-              <p className="text-sm font-medium">{t.name}</p>
-              <p className="text-xs text-muted-foreground">
-                Created {new Date(t.created_at).toLocaleDateString()}
-                {t.last_used_at && ` · Last used ${new Date(t.last_used_at).toLocaleDateString()}`}
-              </p>
-            </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => handleRevoke(t.id)}
-              className="text-destructive hover:text-destructive"
+        {tokens.map((t) => {
+          const remaining = daysUntil(t.expires_at);
+          const expiringSoon = remaining !== null && remaining <= WARN_DAYS;
+          return (
+            <div
+              key={t.id}
+              className={`flex items-center justify-between rounded-lg border px-4 py-3 ${
+                expiringSoon
+                  ? "border-amber-300 bg-amber-50"
+                  : "border-neutral-200"
+              }`}
             >
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          </div>
-        ))}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <p className="text-sm font-medium">{t.name}</p>
+                  {expiringSoon && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">
+                      <AlertTriangle className="h-3 w-3" />
+                      {remaining === 0
+                        ? "Expires today"
+                        : remaining === 1
+                          ? "Expires tomorrow"
+                          : `Expires in ${remaining} days`}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Created {new Date(t.created_at).toLocaleDateString()}
+                  {t.last_used_at && ` · Last used ${new Date(t.last_used_at).toLocaleDateString()}`}
+                  {t.expires_at && ` · Expires ${new Date(t.expires_at).toLocaleDateString()}`}
+                  {!t.expires_at && ` · Never expires`}
+                </p>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => handleRevoke(t.id)}
+                className="text-destructive hover:text-destructive"
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            </div>
+          );
+        })}
       </CardContent>
     </Card>
   );
