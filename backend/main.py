@@ -161,8 +161,9 @@ if __name__ == "__main__":
     # ── Workers — same count for both modes ──
     # Only one instance runs at a time on this machine (32GB, 16 cores).
     # Same workers = same behavior. What breaks locally breaks in prod.
-    UVICORN_WORKERS = 4   # async, hold WS connections
-    RQ_WORKER_COUNT = 8   # sync, run pipelines (CPU/IO bound)
+    import os
+    UVICORN_WORKERS = int(os.getenv("NW_UVICORN_WORKERS", "4"))   # async, hold WS connections
+    RQ_WORKER_COUNT = int(os.getenv("NW_RQ_WORKERS", "8"))        # sync, run pipelines (CPU/IO bound)
 
     # Local mode: hot-reload requires single-process uvicorn (can't use --workers).
     # We still spawn 8 RQ workers so pipeline concurrency matches prod.

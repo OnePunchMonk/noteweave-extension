@@ -137,6 +137,49 @@ async def delete_user(user_id: str) -> None:
         await conn.execute("DELETE FROM users WHERE id = $1", uuid.UUID(user_id))
 
 
+async def purge_user_redis_data(user_id: str) -> dict:
+    """Delete all Redis keys tied to a user: instance bindings + session blobs.
+
+    Keys cleaned:
+      - user:{user_id}:instance:*:session      (instance → session_id pointers)
+      - session:{sid}:*                        (runtime, events, pipeline state, etc.)
+    Returns counts for telemetry.
+    """
+    from core.redis_client import get_redis
+
+    r = await get_redis()
+
+    instance_keys: list[str] = []
+    async for key in r.scan_iter(match=f"user:{user_id}:instance:*:session", count=100):
+        instance_keys.append(key)
+
+    session_ids: list[str] = []
+    if instance_keys:
+        vals = await r.mget(*instance_keys)
+        session_ids = [v for v in vals if v]
+
+    session_keys_deleted = 0
+    for sid in session_ids:
+        batch: list[str] = []
+        async for k in r.scan_iter(match=f"session:{sid}:*", count=100):
+            batch.append(k)
+            if len(batch) >= 500:
+                session_keys_deleted += await r.delete(*batch)
+                batch = []
+        if batch:
+            session_keys_deleted += await r.delete(*batch)
+
+    instance_keys_deleted = 0
+    if instance_keys:
+        instance_keys_deleted = await r.delete(*instance_keys)
+
+    return {
+        "instance_bindings": instance_keys_deleted,
+        "sessions": len(session_ids),
+        "session_keys": session_keys_deleted,
+    }
+
+
 async def update_user_plan(user_id: str, plan: str) -> dict | None:
     if plan not in PLAN_LIMITS:
         raise ValueError(f"Invalid plan: {plan}. Must be one of {list(PLAN_LIMITS.keys())}")
@@ -149,29 +192,43 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-async def create_ext_token(user_id: str, name: str = "default") -> str:
-    """Generate a new extension token. Returns the plaintext token (shown once)."""
+EXT_TOKEN_TTL_DAYS = 90
+
+
+async def create_ext_token(user_id: str, name: str = "default") -> dict:
+    """Generate a new extension token. Returns plaintext token + expires_at (shown once)."""
     token = f"nw_ext_{secrets.token_urlsafe(32)}"
     pool = await get_pool()
     async with pool.acquire() as conn:
-        await conn.execute(
-            "INSERT INTO ext_tokens (user_id, token_hash, name) VALUES ($1, $2, $3)",
-            uuid.UUID(user_id), _hash_token(token), name,
+        row = await conn.fetchrow(
+            """INSERT INTO ext_tokens (user_id, token_hash, name, expires_at)
+               VALUES ($1, $2, $3, NOW() + ($4 || ' days')::interval)
+               RETURNING expires_at""",
+            uuid.UUID(user_id), _hash_token(token), name, str(EXT_TOKEN_TTL_DAYS),
         )
-    return token
+    return {"token": token, "expires_at": row["expires_at"].isoformat()}
 
 
 async def verify_ext_token(token: str) -> dict | None:
-    """Verify an extension token. Returns user dict or None."""
+    """Verify an extension token. Returns user dict or None.
+
+    Rejects tokens that are revoked OR past their expires_at.
+    """
     token_hash = _hash_token(token)
     pool = await get_pool()
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT id, user_id, revoked FROM ext_tokens WHERE token_hash = $1",
+            """SELECT id, user_id, revoked, expires_at
+               FROM ext_tokens
+               WHERE token_hash = $1""",
             token_hash,
         )
         if not row or row["revoked"]:
             return None
+        if row["expires_at"] is not None:
+            import datetime as _dt
+            if row["expires_at"] < _dt.datetime.now(_dt.timezone.utc):
+                return None
 
         # Update last_used_at
         await conn.execute(
@@ -183,16 +240,33 @@ async def verify_ext_token(token: str) -> dict | None:
 
 
 async def list_ext_tokens(user_id: str) -> list[dict]:
+    """Non-revoked, non-expired tokens for the dashboard."""
     pool = await get_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch(
-            """SELECT id, name, created_at, last_used_at, revoked
+            """SELECT id, name, created_at, last_used_at, expires_at, revoked
                FROM ext_tokens
-               WHERE user_id = $1 AND revoked = false
+               WHERE user_id = $1
+                 AND revoked = false
+                 AND (expires_at IS NULL OR expires_at > NOW())
                ORDER BY created_at DESC""",
             uuid.UUID(user_id),
         )
     return [_row_to_dict(r) for r in rows]
+
+
+async def purge_expired_ext_tokens() -> int:
+    """Hard-delete tokens past their expires_at. Safe to run on a schedule."""
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        result = await conn.execute(
+            "DELETE FROM ext_tokens WHERE expires_at IS NOT NULL AND expires_at < NOW()",
+        )
+    # Result is like "DELETE <count>"
+    try:
+        return int(result.split()[-1])
+    except (ValueError, IndexError):
+        return 0
 
 
 async def revoke_ext_token(token_id: str, user_id: str) -> bool:
@@ -243,6 +317,72 @@ async def get_user_usage(user_id: str) -> dict:
     }
 
 
+async def get_usage_events(user_id: str, limit: int = 50, offset: int = 0) -> dict:
+    """Paginated raw token_usage rows for the Usage page table."""
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT id, session_id, agent, model,
+                      input_tokens, output_tokens,
+                      (input_tokens + output_tokens) AS total_tokens,
+                      created_at
+               FROM token_usage
+               WHERE user_id = $1
+               ORDER BY created_at DESC
+               LIMIT $2 OFFSET $3""",
+            uuid.UUID(user_id), limit, offset,
+        )
+        total = await conn.fetchval(
+            "SELECT COUNT(*) FROM token_usage WHERE user_id = $1",
+            uuid.UUID(user_id),
+        )
+    return {
+        "events": [
+            {
+                "id": str(r["id"]),
+                "session_id": r["session_id"],
+                "agent": r["agent"],
+                "model": r["model"],
+                "input_tokens": r["input_tokens"],
+                "output_tokens": r["output_tokens"],
+                "total_tokens": r["total_tokens"],
+                "created_at": r["created_at"].isoformat(),
+            }
+            for r in rows
+        ],
+        "total": total or 0,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+async def get_usage_timeseries(user_id: str, days: int = 30) -> list[dict]:
+    """Daily usage grouped by agent for the stacked chart on the Usage page."""
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT DATE_TRUNC('day', created_at)::date AS day,
+                      agent,
+                      SUM(input_tokens + output_tokens)::int AS tokens,
+                      COUNT(*)::int AS calls
+               FROM token_usage
+               WHERE user_id = $1
+                 AND created_at >= NOW() - ($2::int || ' days')::interval
+               GROUP BY day, agent
+               ORDER BY day""",
+            uuid.UUID(user_id), days,
+        )
+    return [
+        {
+            "date": r["day"].isoformat(),
+            "agent": r["agent"],
+            "tokens": r["tokens"],
+            "calls": r["calls"],
+        }
+        for r in rows
+    ]
+
+
 async def get_usage_breakdown(user_id: str) -> list[dict]:
     """Get token usage grouped by agent and model."""
     pool = await get_pool()
@@ -263,3 +403,24 @@ async def get_usage_breakdown(user_id: str) -> list[dict]:
 async def check_quota(user_id: str) -> bool:
     usage = await get_user_usage(user_id)
     return usage["remaining"] > 0
+
+
+async def get_user_activity(user_id: str, days: int = 371) -> list[dict]:
+    """Per-day activity counts for the past `days` days (default ~53 weeks).
+
+    Returns rows of {date: 'YYYY-MM-DD', count: int} for days with activity.
+    Frontend fills in zero-days for the full calendar grid.
+    """
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT DATE_TRUNC('day', created_at)::date AS day,
+                      COUNT(*)::int AS count
+               FROM token_usage
+               WHERE user_id = $1
+                 AND created_at >= NOW() - ($2::int || ' days')::interval
+               GROUP BY day
+               ORDER BY day""",
+            uuid.UUID(user_id), days,
+        )
+    return [{"date": r["day"].isoformat(), "count": r["count"]} for r in rows]

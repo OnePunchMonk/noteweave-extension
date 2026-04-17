@@ -3,7 +3,7 @@ routes/users.py — User profile, usage stats, plan management, extension tokens
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from routes._deps import require_auth
@@ -11,6 +11,9 @@ from core.database import (
     get_user_by_id,
     get_user_usage,
     get_usage_breakdown,
+    get_usage_events,
+    get_usage_timeseries,
+    get_user_activity,
     update_user_plan,
     create_ext_token,
     list_ext_tokens,
@@ -56,6 +59,37 @@ async def get_my_usage(user: dict = Depends(require_auth)):
         **usage,
         "breakdown": breakdown,
     }
+
+
+# ── Usage (events + timeseries for Usage page) ───────────────────────────────
+
+@router.get("/me/usage/events")
+async def get_my_usage_events(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    user: dict = Depends(require_auth),
+):
+    """Paginated raw token_usage rows — each row is one API call."""
+    return await get_usage_events(user["user_id"], limit=limit, offset=offset)
+
+
+@router.get("/me/usage/timeseries")
+async def get_my_usage_timeseries(
+    days: int = Query(30, ge=1, le=365),
+    user: dict = Depends(require_auth),
+):
+    """Daily token usage grouped by agent for the stacked chart."""
+    series = await get_usage_timeseries(user["user_id"], days=days)
+    return {"series": series, "days": days}
+
+
+# ── Activity (heatmap) ────────────────────────────────────────────────────────
+
+@router.get("/me/activity")
+async def get_my_activity(user: dict = Depends(require_auth)):
+    """Daily activity counts over the past ~53 weeks for the heatmap."""
+    activity = await get_user_activity(user["user_id"])
+    return {"activity": activity}
 
 
 # ── Update Profile ────────────────────────────────────────────────────────────
@@ -123,10 +157,11 @@ class TokenRequest(BaseModel):
 @router.post("/me/tokens")
 async def generate_ext_token(req: TokenRequest, user: dict = Depends(require_auth)):
     """Generate a new extension token. The plaintext token is returned ONCE."""
-    token = await create_ext_token(user["user_id"], req.name)
+    result = await create_ext_token(user["user_id"], req.name)
     return {
-        "token": token,
+        "token": result["token"],
         "name": req.name,
+        "expires_at": result["expires_at"],
         "message": "Save this token — it won't be shown again.",
     }
 
@@ -151,16 +186,17 @@ async def revoke_my_token(token_id: str, user: dict = Depends(require_auth)):
 
 @router.delete("/me")
 async def delete_my_account(user: dict = Depends(require_auth)):
-    """Permanently delete user account, all tokens, and usage data."""
-    from core.database import delete_user
+    """Permanently delete user account, all tokens, usage, and session state."""
+    from core.database import delete_user, purge_user_redis_data
 
     user_full = await get_user_by_id(user["user_id"])
     if not user_full:
         raise HTTPException(status_code=404, detail="User not found")
 
+    redis_purge = await purge_user_redis_data(user["user_id"])
     # CASCADE deletes ext_tokens + token_usage via FK
     await delete_user(user["user_id"])
-    return {"message": "Account deleted."}
+    return {"message": "Account deleted.", "redis_purge": redis_purge}
 
 
 # ── Quota Check (for extension/CLI to verify before pipeline) ─────────────────
