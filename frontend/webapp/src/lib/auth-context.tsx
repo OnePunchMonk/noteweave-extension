@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from "react";
+import { identify, resetIdentity } from "@/lib/analytics";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:7432";
 const TOKEN_KEY = "nw_token";
@@ -48,19 +49,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         })
         .then((data) => {
           setToken(stored);
-          setUser({
+          const restored: User = {
             user_id: data.user_id,
             email: data.email,
             name: data.name || "",
             plan: data.plan,
             avatar_url: data.avatar_url || "",
-          });
+          };
+          setUser(restored);
+          identify(restored);
         })
         .catch(() => {
           localStorage.removeItem(TOKEN_KEY);
         })
         .finally(() => setIsLoaded(true));
     } else {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setIsLoaded(true);
     }
   }, []);
@@ -69,6 +73,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(TOKEN_KEY, jwt);
     setToken(jwt);
     setUser(userData);
+    identify({
+      user_id: userData.user_id,
+      email: userData.email,
+      plan: userData.plan,
+      name: userData.name,
+    });
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {
@@ -157,6 +167,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem(TOKEN_KEY);
     setToken(null);
     setUser(null);
+    resetIdentity();
   }, []);
 
   const getGoogleClientId = useCallback(async () => {

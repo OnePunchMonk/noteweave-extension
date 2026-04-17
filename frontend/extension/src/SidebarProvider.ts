@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { AgentClient } from './AgentClient';
+import { track, identify, clearIdentity } from './analytics';
 
 const SECRET_TOKEN = 'noteweave.authToken';
 const API_KEYS_SECRET = 'noteweave.apiKeys';
@@ -223,6 +224,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
                     const agent = msg.target_agent ?? 'auto';
 
+                    track(this.context, 'pipeline_started', { agent });
+
                     // Always send via runPipeline — server checks Redis for pipeline state
                     // and routes correctly (new job vs user answer to running agent)
                     if (agent !== 'auto') {
@@ -286,6 +289,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 }
 
                 case 'logout': {
+                  track(this.context, 'logout');
+                  clearIdentity();
                   await this._logout();
                   this._postAuthState(false);
                   this._postToWebview({ type: 'logout_success' });
@@ -502,6 +507,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         if (info?.valid) {
             await this.context.secrets.store(SECRET_TOKEN, token);
             vscode.window.showInformationMessage(`Connected as ${info.email} (${info.plan} plan)`);
+            identify({ id: info.user_id, email: info.email, plan: info.plan });
+            track(this.context, 'login_success', { plan: info.plan });
             return token;
         } else {
             vscode.window.showErrorMessage('Token is invalid or expired. Generate a new one from the dashboard.');
@@ -533,11 +540,13 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         const info = await this._verifyToken(httpCheck, token);
         if (!info?.valid) {
             await this.context.secrets.delete(SECRET_TOKEN);
+            clearIdentity();
           this._postAuthState(false);
             this._postToWebview({ type: 'needs_login' });
             vscode.window.showWarningMessage('Session expired. Please log in again.');
             return;
         }
+        identify({ id: info.user_id, email: info.email, plan: info.plan });
         this._postAuthState(true);
         // Convert to HTTP for REST calls
         const httpUrl = serverUrl.replace('ws://', 'http://').replace('wss://', 'https://');
@@ -571,6 +580,12 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
               this._postToWebview({ type: 'needs_login' });
               vscode.window.showWarningMessage('Session expired. Please generate a new token and log in again.');
               return;
+            }
+            // Pipeline telemetry
+            if ((msg as any).type === 'done') {
+              track(this.context, 'pipeline_completed');
+            } else if ((msg as any).type === 'error') {
+              track(this.context, 'pipeline_errored', { message: String((msg as any).message || '').slice(0, 200) });
             }
             this._postToWebview(msg);
           },
