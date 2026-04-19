@@ -1,8 +1,6 @@
 # Paper
 
-> God node · 64 connections · `backend/services/search/models.py`
-
-**Community:** [[Community 0]]
+> God node · 70 connections · `backend/services/search/models.py`
 
 ## Connections by Relation
 
@@ -19,23 +17,23 @@
 - [[DownloadManager]] `INFERRED`
 - [[Orchestrator]] `INFERRED`
 - [[deep_analysis/__init__.py ========================== Public API surface for the]] `INFERRED`
-- [[search/pipeline.py ================== Orchestrates the full search pipeline:]] `INFERRED`
 - [[search/orchestrator.py ======================= End-to-end pipeline orchestrator.]] `INFERRED`
+- [[services/tools/exploration_tools.py — Granular tools for the Exploration agent.]] `INFERRED`
+- [[Search Semantic Scholar and/or arXiv with a single query.]] `INFERRED`
+- [[Download a paper's PDF and extract text with PyMuPDF.]] `INFERRED`
+- [[Run E3 enhanced two-pass critic on paper text.]] `INFERRED`
+- [[Generate an experimental plan (instructions.md) from analyzed papers.]] `INFERRED`
+- [[Fallback: generate instructions via direct LLM call if recommender fails.]] `INFERRED`
 - [[Remove duplicate papers by dedup_key. Prefer richer records.]] `INFERRED`
 - [[Stateless pipeline orchestrator.      Each call to ``run()`` creates a new UUID-]] `INFERRED`
 - [[Execute the full pipeline for a research brief.          Args:             brief]] `INFERRED`
 - [[Search all enabled sources for all queries.]] `INFERRED`
 - [[Save a comprehensive session manifest JSON.          This manifest tracks:]] `INFERRED`
+- [[search/pipeline.py ================== Orchestrates the full search pipeline:]] `INFERRED`
 - [[EmbeddingRerankerStage]] `INFERRED`
 - [[LLMRerankerStage]] `INFERRED`
 - [[RerankerStage]] `INFERRED`
 - [[search/paper_selector.py ========================= LLM-powered paper selection:]] `INFERRED`
-- [[Use an LLM to select the minimum sufficient set of papers.      Args:         pa]] `INFERRED`
-- [[Format papers for the selection prompt.]] `INFERRED`
-- [[Parse LLM response into a list of valid paper indices.]] `INFERRED`
-- [[search/reranker.py ================== LLM-based paper reranker.  Takes the pool]] `INFERRED`
-- [[Score and rank papers by relevance to the research brief.      Args:         pap]] `INFERRED`
-- [[Format papers as a numbered list for the prompt.]] `INFERRED`
 
 ---
 

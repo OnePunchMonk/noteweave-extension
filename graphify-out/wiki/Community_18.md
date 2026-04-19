@@ -1,25 +1,25 @@
 # Community 18
 
-> 16 nodes
+> 16 nodes · cohesion 0.16
 
 ## Key Concepts
 
-- **dataset_utils.py** (9 connections) — `backend/services/tools/dataset_utils.py`
-- **pick_dataset()** (7 connections) — `backend/services/tools/dataset_utils.py`
-- **_search_datasets()** (4 connections) — `backend/services/tools/dataset_utils.py`
-- **_parse_dataset_results()** (3 connections) — `backend/services/tools/dataset_utils.py`
-- **_build_idea_query()** (3 connections) — `backend/services/tools/dataset_utils.py`
-- **extract_dataset_from_instructions()** (3 connections) — `backend/services/tools/dataset_utils.py`
-- **_tavily_search()** (2 connections) — `backend/services/tools/dataset_utils.py`
-- **_download_huggingface()** (2 connections) — `backend/services/tools/dataset_utils.py`
-- **_download_kaggle()** (2 connections) — `backend/services/tools/dataset_utils.py`
-- **utils/dataset_utils.py — Async WebSocket-aware dataset picker.  All dataset sear** (1 connections) — `backend/services/tools/dataset_utils.py`
-- **Call Tavily search API. Returns list of {title, url, content} dicts.** (1 connections) — `backend/services/tools/dataset_utils.py`
-- **Extract HuggingFace and Kaggle dataset hits from Tavily results.** (1 connections) — `backend/services/tools/dataset_utils.py`
-- **Build a rich search query from the idea dict.** (1 connections) — `backend/services/tools/dataset_utils.py`
-- **Scan instructions.md for explicit dataset mentions.     Returns {source, id} if** (1 connections) — `backend/services/tools/dataset_utils.py`
-- **Run Tavily search in thread pool (blocking HTTP call).** (1 connections) — `backend/services/tools/dataset_utils.py`
-- **Interactive dataset selection over WebSocket.      Flow:       1. Check instruct** (1 connections) — `backend/services/tools/dataset_utils.py`
+- **engine.py** (10 connections) — `backend/services/recommender/engine.py`
+- **._rank_by_trust()** (6 connections) — `backend/services/recommender/engine.py`
+- **.recommend()** (5 connections) — `backend/services/recommender/engine.py`
+- **._generate_plan()** (4 connections) — `backend/services/recommender/engine.py`
+- **RankedPaper** (3 connections) — `backend/services/recommender/engine.py`
+- **_build_header()** (2 connections) — `backend/services/recommender/engine.py`
+- **_build_plan_block()** (2 connections) — `backend/services/recommender/engine.py`
+- **_build_rank_block()** (2 connections) — `backend/services/recommender/engine.py`
+- **_parse_rankings()** (2 connections) — `backend/services/recommender/engine.py`
+- **_build_papers_summary()** (1 connections) — `backend/services/recommender/engine.py`
+- **recommender/engine.py ====================== Refactored recommendation engine —** (1 connections) — `backend/services/recommender/engine.py`
+- **# NOTE: The full _PLAN_SYSTEM_PROMPT and _PLAN_USER_TEMPLATE from** (1 connections) — `backend/services/recommender/engine.py`
+- **A paper with its trustworthiness ranking from Phase 1.** (1 connections) — `backend/services/recommender/engine.py`
+- **Run the full recommendation pipeline.          Args:             brief_text: The** (1 connections) — `backend/services/recommender/engine.py`
+- **Rank papers by trustworthiness using LLM.** (1 connections) — `backend/services/recommender/engine.py`
+- **Generate the experimental plan markdown.** (1 connections) — `backend/services/recommender/engine.py`
 
 ## Relationships
 
@@ -27,11 +27,11 @@
 
 ## Source Files
 
-- `backend/services/tools/dataset_utils.py`
+- `backend/services/recommender/engine.py`
 
 ## Audit Trail
 
-- EXTRACTED: 42 (100%)
+- EXTRACTED: 43 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

@@ -1,10 +1,11 @@
 # Community 36
 
-> 1 nodes
+> 2 nodes · cohesion 1.00
 
 ## Key Concepts
 
-- **Parse LLM ranking JSON response.** (0 connections) — `backend/services/recommender/engine.py`
+- **prompts.py** (1 connections) — `backend/services/ideation/prompts.py`
+- **Prompts for the hypothesis / ideation agent.  Source: perform_ideation_temp_free** (1 connections) — `backend/services/ideation/prompts.py`
 
 ## Relationships
 
@@ -12,11 +13,11 @@
 
 ## Source Files
 
-- `backend/services/recommender/engine.py`
+- `backend/services/ideation/prompts.py`
 
 ## Audit Trail
 
-- EXTRACTED: 0 (0%)
+- EXTRACTED: 2 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

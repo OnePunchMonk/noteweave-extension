@@ -28,12 +28,31 @@ async def log_token_usage(
     input_tokens: int = 0,
     output_tokens: int = 0,
 ) -> None:
-    """Log LLM token consumption to Supabase. Fire-and-forget — never raises."""
+    """Log LLM token consumption. Fire-and-forget — never raises."""
     if not user_id or (input_tokens == 0 and output_tokens == 0):
         return
     try:
         from core.database import log_token_usage as _db_log
         await _db_log(user_id, session_id, agent, model, input_tokens, output_tokens)
+    except Exception:
+        pass  # non-critical
+
+
+async def log_tool_call(
+    user_id: str,
+    session_id: str,
+    agent: str,
+    tool_name: str,
+    duration_ms: int = 0,
+    status: str = "ok",
+    error: str | None = None,
+) -> None:
+    """Log a tool invocation. Fire-and-forget — never raises."""
+    if not user_id:
+        return
+    try:
+        from core.database import log_tool_call as _db_log
+        await _db_log(user_id, session_id, agent, tool_name, duration_ms, status, error)
     except Exception:
         pass  # non-critical
 

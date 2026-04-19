@@ -1,25 +1,25 @@
 # Community 17
 
-> 16 nodes
+> 16 nodes · cohesion 0.17
 
 ## Key Concepts
 
-- **openai_backend.py** (9 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **_get_sync_client()** (5 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **call_openai_vision()** (4 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **call_openai_chat()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **call_openai_chat_async()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **get_openai_structured()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **_encode_image()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **stream_openai_chat()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **_get_async_client()** (2 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **noteweave/backends/openai_backend.py ──────────────────────────────────── OpenAI** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **Sync OpenAI chat call. Returns full content string.     If stream=True, prints t** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **Async OpenAI chat call (used by extractor for concurrent paragraph condensation)** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **Call OpenAI with JSON schema enforcement via response_format.     Returns (valid** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **Convert image file to base64 JPEG string.** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **Vision call via OpenAI. Images are embedded as base64 data URIs.     Returns (co** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **Stream OpenAI chat response token-by-token.     Writes tokens to stderr (same pa** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **dataset_utils.py** (9 connections) — `backend/services/tools/dataset_utils.py`
+- **pick_dataset()** (7 connections) — `backend/services/tools/dataset_utils.py`
+- **_search_datasets()** (4 connections) — `backend/services/tools/dataset_utils.py`
+- **_build_idea_query()** (3 connections) — `backend/services/tools/dataset_utils.py`
+- **extract_dataset_from_instructions()** (3 connections) — `backend/services/tools/dataset_utils.py`
+- **_parse_dataset_results()** (3 connections) — `backend/services/tools/dataset_utils.py`
+- **_download_huggingface()** (2 connections) — `backend/services/tools/dataset_utils.py`
+- **_download_kaggle()** (2 connections) — `backend/services/tools/dataset_utils.py`
+- **_tavily_search()** (2 connections) — `backend/services/tools/dataset_utils.py`
+- **utils/dataset_utils.py — Async WebSocket-aware dataset picker.  All dataset sear** (1 connections) — `backend/services/tools/dataset_utils.py`
+- **Scan instructions.md for explicit dataset mentions.     Returns {source, id} if** (1 connections) — `backend/services/tools/dataset_utils.py`
+- **Run Tavily search in thread pool (blocking HTTP call).** (1 connections) — `backend/services/tools/dataset_utils.py`
+- **Interactive dataset selection over WebSocket.      Flow:       1. Check instruct** (1 connections) — `backend/services/tools/dataset_utils.py`
+- **Call Tavily search API. Returns list of {title, url, content} dicts.** (1 connections) — `backend/services/tools/dataset_utils.py`
+- **Extract HuggingFace and Kaggle dataset hits from Tavily results.** (1 connections) — `backend/services/tools/dataset_utils.py`
+- **Build a rich search query from the idea dict.** (1 connections) — `backend/services/tools/dataset_utils.py`
 
 ## Relationships
 
@@ -27,7 +27,7 @@
 
 ## Source Files
 
-- `backend/services/ideation/backends/openai_backend.py`
+- `backend/services/tools/dataset_utils.py`
 
 ## Audit Trail
 

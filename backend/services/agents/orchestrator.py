@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import json
 
+from core.logger import get_logger
 from services.agents.base import ReACTAgent, AgentResult
 from services.agents.prompts.base import ORCHESTRATOR_STATIC
 from services.tools.common import ask_user_tool, chat_tool
 from services.tools.routing import route_to_agent_tool, run_continuation_tool
+
+log = get_logger(__name__)
 
 
 class OrchestratorAgent(ReACTAgent):
@@ -39,8 +42,20 @@ class OrchestratorAgent(ReACTAgent):
         self._agent_registry = agents
 
     async def _route_to_agent(self, session, agent: str, task: str = "") -> str:
+        # Defensive fallback: if the LLM asks for an agent that doesn't exist
+        # (happens when old prompts / stale tool schemas leak through),
+        # route to exploration rather than returning an error string that
+        # traps the LLM in a retry loop and leaves the client spinning.
         if agent not in self._agent_registry:
-            return f"Unknown agent: {agent}. Available: {list(self._agent_registry.keys())}"
+            fallback = "exploration"
+            if fallback not in self._agent_registry:
+                return f"Unknown agent: {agent}. Available: {list(self._agent_registry.keys())}"
+            log.warning(
+                "orchestrator.route.fallback",
+                requested=agent,
+                fallback=fallback,
+            )
+            agent = fallback
 
         specialist = self._agent_registry[agent]
         result = await specialist.run(task, context=session.state)

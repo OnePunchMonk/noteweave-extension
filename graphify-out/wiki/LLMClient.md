@@ -2,8 +2,6 @@
 
 > God node · 39 connections · `backend/services/search/llm_client.py`
 
-**Community:** [[Community 0]]
-
 ## Connections by Relation
 
 ### contains

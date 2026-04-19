@@ -400,7 +400,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         // Send to backend /transcribe
         try {
             const config = vscode.workspace.getConfiguration('noteweave');
-            const serverUrl = (config.get<string>('serverUrl', 'http://localhost:7432') || 'http://localhost:7432')
+            const serverUrl = (config.get<string>('serverUrl', 'https://api.noteweave.io') || 'https://api.noteweave.io')
                 .replace('ws://', 'http://').replace('wss://', 'https://');
             const token = await this._getToken();
 
@@ -462,9 +462,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
     private async _loginFlow(): Promise<string | null> {
         const config = vscode.workspace.getConfiguration('noteweave');
-        const serverUrl: string = config.get('serverUrl', 'http://localhost:7432')
+        const serverUrl: string = config.get('serverUrl', 'https://api.noteweave.io')
             .replace('ws://', 'http://').replace('wss://', 'https://');
-        const dashboardUrl: string = config.get('dashboardUrl', 'http://localhost:3000');
+        const dashboardUrl: string = config.get('dashboardUrl', 'https://apps.noteweave.io');
 
         // Show options: open dashboard or paste token
         const choice = await vscode.window.showQuickPick(
@@ -533,7 +533,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         }
 
         const config = vscode.workspace.getConfiguration('noteweave');
-        const serverUrl: string = config.get('serverUrl', 'ws://localhost:7432');
+        const serverUrl: string = config.get('serverUrl', 'https://api.noteweave.io');
 
         // Verify token is still valid
         const httpCheck = serverUrl.replace('ws://', 'http://').replace('wss://', 'https://');

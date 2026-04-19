@@ -1,44 +1,37 @@
 # Community 15
 
-> 18 nodes
+> 16 nodes · cohesion 0.20
 
 ## Key Concepts
 
-- **paper_selector.py** (10 connections) — `backend/services/search/paper_selector.py`
-- **reranker.py** (10 connections) — `backend/services/search/reranker.py`
-- **query_generator.py** (8 connections) — `backend/services/search/query_generator.py`
-- **rerank()** (6 connections) — `backend/services/search/reranker.py`
-- **llm_client.py** (6 connections) — `backend/services/search/llm_client.py`
-- **select_papers()** (5 connections) — `backend/services/search/paper_selector.py`
-- **generate_queries()** (5 connections) — `backend/services/search/query_generator.py`
-- **_build_paper_block()** (3 connections) — `backend/services/search/paper_selector.py`
-- **_parse_selection()** (3 connections) — `backend/services/search/paper_selector.py`
-- **_build_paper_block()** (3 connections) — `backend/services/search/reranker.py`
-- **_parse_rankings()** (3 connections) — `backend/services/search/reranker.py`
-- **_apply_scores()** (3 connections) — `backend/services/search/reranker.py`
-- **_parse_response()** (3 connections) — `backend/services/search/query_generator.py`
-- **_validate_queries()** (3 connections) — `backend/services/search/query_generator.py`
-- **_pick_key()** (2 connections) — `backend/services/search/paper_selector.py`
-- **_pick_key()** (2 connections) — `backend/services/search/reranker.py`
-- **_pick_key()** (2 connections) — `backend/services/search/query_generator.py`
-- **search/llm_client.py ==================== Thin, provider-agnostic LLM wrapper fo** (1 connections) — `backend/services/search/llm_client.py`
+- **llm.py** (10 connections) — `backend/services/ideation/llm.py`
+- **_current_backend()** (5 connections) — `backend/services/ideation/llm.py`
+- **get_batch_responses_from_llm()** (5 connections) — `backend/services/ideation/llm.py`
+- **get_structured_response_from_llm()** (5 connections) — `backend/services/ideation/llm.py`
+- **_ollama_chat()** (5 connections) — `backend/services/ideation/llm.py`
+- **_openai_chat()** (4 connections) — `backend/services/ideation/llm.py`
+- **create_client()** (3 connections) — `backend/services/ideation/llm.py`
+- **get_response_from_llm()** (2 connections) — `backend/services/ideation/llm.py`
+- **_gpu_env_for_model()** (2 connections) — `backend/services/ideation/llm.py`
+- **extract_json_between_markers()** (1 connections) — `backend/services/ideation/llm.py`
+- **noteweave/llm.py ──────────────── Unified LLM helpers for NoteWeave.  Backend is** (1 connections) — `backend/services/ideation/llm.py`
+- **Call Ollama /api/chat via streaming curl. Returns full response string.** (1 connections) — `backend/services/ideation/llm.py`
+- **Call OpenAI gpt-5.4-nano with streaming. Tokens printed to stderr as they arrive** (1 connections) — `backend/services/ideation/llm.py`
+- **Read the backend from env (can be changed at startup by CLI).** (1 connections) — `backend/services/ideation/llm.py`
+- **Call LLM with a Pydantic schema for structured output.     - Ollama: uses `forma** (1 connections) — `backend/services/ideation/llm.py`
+- **Create a placeholder client for the given model name.     For close-source mode,** (1 connections) — `backend/services/ideation/llm.py`
 
 ## Relationships
 
-- [[Community 0]] (20 shared connections)
-- [[Community 4]] (3 shared connections)
-- [[Community 7]] (1 shared connections)
+- No strong cross-community connections detected
 
 ## Source Files
 
-- `backend/services/search/llm_client.py`
-- `backend/services/search/paper_selector.py`
-- `backend/services/search/query_generator.py`
-- `backend/services/search/reranker.py`
+- `backend/services/ideation/llm.py`
 
 ## Audit Trail
 
-- EXTRACTED: 78 (100%)
+- EXTRACTED: 48 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

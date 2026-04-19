@@ -1,31 +1,32 @@
 # Community 26
 
-> 9 nodes
+> 10 nodes · cohesion 0.29
 
 ## Key Concepts
 
-- **enhanced_two_pass.py** (8 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
-- **run_enhanced_two_pass()** (7 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
-- **_flatten_paper_json()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
-- **_extract_title()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
-- **_load_api_key()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
-- **_parse_synthesis()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
-- **_save_json()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
-- **main()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
-- **experiments/single_shot_critic/enhanced_two_pass.py ============================** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **analyzer.py** (8 connections) — `backend/services/deep_analysis/analyzer.py`
+- **analyze_paper()** (6 connections) — `backend/services/deep_analysis/analyzer.py`
+- **load_config()** (3 connections) — `backend/services/deep_analysis/analyzer.py`
+- **_resolve_provider_and_model()** (3 connections) — `backend/services/deep_analysis/analyzer.py`
+- **_hash_paper()** (2 connections) — `backend/services/deep_analysis/analyzer.py`
+- **_save_intermediate()** (2 connections) — `backend/services/deep_analysis/analyzer.py`
+- **deep_analysis/analyzer.py ========================== Core analysis orchestration** (1 connections) — `backend/services/deep_analysis/analyzer.py`
+- **Run the E3 enhanced two-pass critique on a paper.      Drop-in replacement for t** (1 connections) — `backend/services/deep_analysis/analyzer.py`
+- **Load config. Tries unified core.config first, then deep_analysis/config.yaml.** (1 connections) — `backend/services/deep_analysis/analyzer.py`
+- **Determine provider and model from config.     Falls back to ("openai", "gpt-5.4"** (1 connections) — `backend/services/deep_analysis/analyzer.py`
 
 ## Relationships
 
-- [[Community 0]] (1 shared connections)
+- No strong cross-community connections detected
 
 ## Source Files
 
-- `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- `backend/services/deep_analysis/analyzer.py`
 
 ## Audit Trail
 
-- EXTRACTED: 28 (97%)
-- INFERRED: 1 (3%)
+- EXTRACTED: 28 (100%)
+- INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 
 ---

@@ -1,8 +1,6 @@
 # ReACTAgent
 
-> God node · 34 connections · `backend/services/agents/base.py`
-
-**Community:** [[Community 1]]
+> God node · 31 connections · `backend/services/agents/base.py`
 
 ## Connections by Relation
 
@@ -29,24 +27,21 @@
 ### uses
 - [[Tool]] `INFERRED`
 - [[search/orchestrator.py ======================= End-to-end pipeline orchestrator.]] `INFERRED`
-- [[DraftAgent]] `INFERRED`
 - [[OrchestratorAgent]] `INFERRED`
-- [[HypothesisAgent]] `INFERRED`
-- [[CodingAgent]] `INFERRED`
-- [[PlannerAgent]] `INFERRED`
+- [[ExplorationAgent]] `INFERRED`
+- [[DraftAgent]] `INFERRED`
 - [[AgentResult]] `INFERRED`
-- [[ReviewerAgent]] `INFERRED`
-- [[agents/hypothesis.py — Hypothesis ReACT agent.  Uses the full search pipeline: s]] `INFERRED`
+- [[CodingAgent]] `INFERRED`
 - [[prompts/draft.py Content sourced from noteweave/perform_sectional_writeup.py — t]] `INFERRED`
 - [[Block writing main.tex directly — must use write_section + assemble_and_compile.]] `INFERRED`
 - [[Reject finish if no sections were written or PDF wasn't compiled.]] `INFERRED`
 - [[Save meaningful draft context — sections written, PDF path, conference.]] `INFERRED`
-- [[agents/planner.py — Planner ReACT agent.  Gathers info from user, searches for d]] `INFERRED`
-- [[Save a clean, readable ResearchBrief — not raw JSON dump.]] `INFERRED`
 - [[agents/coding.py — Coding ReACT agent.  Implements experiments directly by writi]] `INFERRED`
 - [[Save coding context with env info so next run skips setup.]] `INFERRED`
 - [[Load env info from client's context_coding.md file.]] `INFERRED`
-- [[prompts/reviewer.py Content sourced from noteweave/prompts/review.py — the same]] `INFERRED`
+- [[agents/exploration.py — Exploration ReACT agent.  Merges the old planner + hypot]] `INFERRED`
+- [[Try to recover a brief from .noteweave/context_planner.md on the client.]] `INFERRED`
+- [[Write context files (also writes planner/hypothesis context for future execution]] `INFERRED`
 
 ---
 

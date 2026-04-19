@@ -1,35 +1,34 @@
 # Community 20
 
-> 14 nodes
+> 13 nodes · cohesion 0.22
 
 ## Key Concepts
 
-- **AgentClient** (14 connections) — `frontend/extension/src/AgentClient.ts`
-- **.sendWs()** (6 connections) — `frontend/extension/src/AgentClient.ts`
-- **.runPipeline()** (4 connections) — `frontend/extension/src/AgentClient.ts`
-- **.sendStop()** (3 connections) — `frontend/extension/src/AgentClient.ts`
-- **._handleWsMessage()** (3 connections) — `frontend/extension/src/AgentClient.ts`
-- **.connectWs()** (2 connections) — `frontend/extension/src/AgentClient.ts`
-- **._scanWorkspace()** (2 connections) — `frontend/extension/src/AgentClient.ts`
-- **.sendUserAnswer()** (2 connections) — `frontend/extension/src/AgentClient.ts`
-- **.sendApproval()** (2 connections) — `frontend/extension/src/AgentClient.ts`
-- **.constructor()** (1 connections) — `frontend/extension/src/AgentClient.ts`
-- **.health()** (1 connections) — `frontend/extension/src/AgentClient.ts`
-- **.chat()** (1 connections) — `frontend/extension/src/AgentClient.ts`
-- **.isPipelineActive()** (1 connections) — `frontend/extension/src/AgentClient.ts`
-- **.disconnect()** (1 connections) — `frontend/extension/src/AgentClient.ts`
+- **voice.py** (7 connections) — `frontend/cli/noteweave_cli/voice.py`
+- **record_and_transcribe()** (7 connections) — `frontend/cli/noteweave_cli/voice.py`
+- **_find_recorder()** (3 connections) — `frontend/cli/noteweave_cli/voice.py`
+- **_start_recording()** (3 connections) — `frontend/cli/noteweave_cli/voice.py`
+- **_stop_recording()** (3 connections) — `frontend/cli/noteweave_cli/voice.py`
+- **_transcribe()** (3 connections) — `frontend/cli/noteweave_cli/voice.py`
+- **_cleanup()** (2 connections) — `frontend/cli/noteweave_cli/voice.py`
+- **voice.py — Voice recording and transcription for the CLI.  Mirrors the VS Code e** (1 connections) — `frontend/cli/noteweave_cli/voice.py`
+- **Detect available audio recorder: arecord or ffmpeg.** (1 connections) — `frontend/cli/noteweave_cli/voice.py`
+- **Start recording audio to a WAV file.** (1 connections) — `frontend/cli/noteweave_cli/voice.py`
+- **Gracefully stop the recording process.** (1 connections) — `frontend/cli/noteweave_cli/voice.py`
+- **Send WAV file to backend /transcribe and return text.** (1 connections) — `frontend/cli/noteweave_cli/voice.py`
+- **Interactive voice recording flow:     1. Check for recorder availability     2.** (1 connections) — `frontend/cli/noteweave_cli/voice.py`
 
 ## Relationships
 
-- [[Community 9]] (1 shared connections)
+- No strong cross-community connections detected
 
 ## Source Files
 
-- `frontend/extension/src/AgentClient.ts`
+- `frontend/cli/noteweave_cli/voice.py`
 
 ## Audit Trail
 
-- EXTRACTED: 43 (100%)
+- EXTRACTED: 34 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

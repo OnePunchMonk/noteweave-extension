@@ -1,10 +1,10 @@
 # Community 37
 
-> 1 nodes
+> 1 nodes · cohesion 1.00
 
 ## Key Concepts
 
-- **Generate a filesystem-safe slug from a paper title.** (0 connections) — `backend/services/search/models.py`
+- **next-env.d.ts** (0 connections) — `frontend/webapp/next-env.d.ts`
 
 ## Relationships
 
@@ -12,7 +12,7 @@
 
 ## Source Files
 
-- `backend/services/search/models.py`
+- `frontend/webapp/next-env.d.ts`
 
 ## Audit Trail
 

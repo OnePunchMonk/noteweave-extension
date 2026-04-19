@@ -1,68 +1,56 @@
 # Community 3
 
-> 85 nodes
+> 107 nodes · cohesion 0.04
 
 ## Key Concepts
 
-- **page.tsx** (22 connections) — `frontend/webapp/src/app/onboarding/page.tsx`
-- **utils.ts** (12 connections) — `frontend/webapp/src/lib/utils.ts`
-- **api.ts** (12 connections) — `frontend/webapp/src/lib/api.ts`
-- **progress.py** (10 connections) — `backend/services/recommender/progress.py`
-- **api()** (10 connections) — `frontend/webapp/src/lib/api.ts`
-- **dialog.tsx** (9 connections) — `frontend/webapp/src/components/ui/dialog.tsx`
-- **button.tsx** (7 connections) — `frontend/webapp/src/components/ui/button.tsx`
-- **card.tsx** (7 connections) — `frontend/webapp/src/components/ui/card.tsx`
-- **ProgressGenerator** (7 connections) — `backend/services/recommender/progress.py`
-- **plan-card.tsx** (6 connections) — `frontend/webapp/src/components/plan-card.tsx`
-- **table.tsx** (6 connections) — `frontend/webapp/src/components/ui/table.tsx`
-- **dropdown-menu.tsx** (6 connections) — `frontend/webapp/src/components/ui/dropdown-menu.tsx`
-- **usage-card.tsx** (5 connections) — `frontend/webapp/src/components/usage-card.tsx`
-- **separator.tsx** (5 connections) — `frontend/webapp/src/components/ui/separator.tsx`
-- **input.tsx** (5 connections) — `frontend/webapp/src/components/ui/input.tsx`
-- **avatar.tsx** (5 connections) — `frontend/webapp/src/components/ui/avatar.tsx`
-- **._generate_with_llm()** (5 connections) — `backend/services/recommender/progress.py`
-- **auth-context.tsx** (4 connections) — `frontend/webapp/src/lib/auth-context.tsx`
-- **.generate()** (4 connections) — `backend/services/recommender/progress.py`
-- **._generate_template()** (4 connections) — `backend/services/recommender/progress.py`
-- **profile-card.tsx** (3 connections) — `frontend/webapp/src/components/profile-card.tsx`
-- **label.tsx** (3 connections) — `frontend/webapp/src/components/ui/label.tsx`
-- **badge.tsx** (3 connections) — `frontend/webapp/src/components/ui/badge.tsx`
-- **layout.tsx** (2 connections) — `frontend/webapp/src/app/layout.tsx`
-- **verifyToken()** (2 connections) — `frontend/webapp/src/lib/api.ts`
-- *... and 60 more nodes in this community*
+- **config.py** (43 connections) — `backend/core/config.py`
+- **FilterConfig** (25 connections) — `backend/services/search/config.py`
+- **_load_legacy()** (16 connections) — `backend/services/search/config.py`
+- **AppConfig** (15 connections) — `backend/services/llm/config.py`
+- **_from_app_config()** (15 connections) — `backend/services/search/config.py`
+- **RerankerConfig** (13 connections) — `backend/services/search/config.py`
+- **routes/agents.py — REST endpoints for individual agents.  These are for simple r** (12 connections) — `backend/routes/agents.py`
+- **Generate paper draft from idea + results.** (12 connections) — `backend/routes/agents.py`
+- **Review a draft paper.** (12 connections) — `backend/routes/agents.py`
+- **Run hypothesis agent synchronously — returns idea JSON.** (12 connections) — `backend/routes/agents.py`
+- **Generate experiment code from instructions.** (12 connections) — `backend/routes/agents.py`
+- **LLMModelConfig** (12 connections) — `backend/services/llm/config.py`
+- **QueryGeneratorConfig** (12 connections) — `backend/services/search/config.py`
+- **RetrievalConfig** (12 connections) — `backend/services/search/config.py`
+- **SourcesConfig** (12 connections) — `backend/services/search/config.py`
+- **agents.py** (9 connections) — `backend/routes/agents.py`
+- **arxiv_client.py** (8 connections) — `backend/services/search/arxiv_client.py`
+- **load_config()** (8 connections) — `backend/services/search/config.py`
+- **llm_provider.py** (8 connections) — `backend/services/llm/llm_provider.py`
+- **s2_client.py** (8 connections) — `backend/services/search/s2_client.py`
+- **CodingRequest** (7 connections) — `backend/schemas/agents.py`
+- **DraftRequest** (7 connections) — `backend/schemas/agents.py`
+- **HypothesisRequest** (7 connections) — `backend/schemas/agents.py`
+- **ReviewRequest** (7 connections) — `backend/schemas/agents.py`
+- **PaperSelectorConfig** (7 connections) — `backend/services/search/config.py`
+- *... and 82 more nodes in this community*
 
 ## Relationships
 
-- [[Community 7]] (1 shared connections)
-- [[Community 0]] (1 shared connections)
+- No strong cross-community connections detected
 
 ## Source Files
 
-- `backend/services/recommender/progress.py`
-- `frontend/webapp/src/app/auth/google/callback/page.tsx`
-- `frontend/webapp/src/app/dashboard/page.tsx`
-- `frontend/webapp/src/app/layout.tsx`
-- `frontend/webapp/src/app/login/page.tsx`
-- `frontend/webapp/src/app/onboarding/page.tsx`
-- `frontend/webapp/src/app/page.tsx`
-- `frontend/webapp/src/app/signup/page.tsx`
-- `frontend/webapp/src/components/plan-card.tsx`
-- `frontend/webapp/src/components/profile-card.tsx`
-- `frontend/webapp/src/components/ui/avatar.tsx`
-- `frontend/webapp/src/components/ui/badge.tsx`
-- `frontend/webapp/src/components/ui/button.tsx`
-- `frontend/webapp/src/components/ui/card.tsx`
-- `frontend/webapp/src/components/ui/dialog.tsx`
-- `frontend/webapp/src/components/ui/dropdown-menu.tsx`
-- `frontend/webapp/src/components/ui/input.tsx`
-- `frontend/webapp/src/components/ui/label.tsx`
-- `frontend/webapp/src/components/ui/progress.tsx`
-- `frontend/webapp/src/components/ui/separator.tsx`
+- `backend/core/config.py`
+- `backend/routes/agents.py`
+- `backend/schemas/agents.py`
+- `backend/services/llm/config.py`
+- `backend/services/llm/llm_provider.py`
+- `backend/services/search/arxiv_client.py`
+- `backend/services/search/config.py`
+- `backend/services/search/s2_client.py`
+- `backend/services/tools/search.py`
 
 ## Audit Trail
 
-- EXTRACTED: 227 (100%)
-- INFERRED: 1 (0%)
+- EXTRACTED: 303 (58%)
+- INFERRED: 223 (42%)
 - AMBIGUOUS: 0 (0%)
 
 ---

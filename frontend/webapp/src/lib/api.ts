@@ -46,10 +46,27 @@ export async function getProfile(token: string) {
   }>("/users/me", { token });
 }
 
+export type UsageBreakdownRow = {
+  agent: string;
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  calls: number;
+};
+
+export type ToolUsageRow = {
+  agent: string;
+  tool_name: string;
+  calls: number;
+  total_duration_ms: number;
+  errors: number;
+};
+
 export async function getUsage(token: string) {
   return api<{
     tokens_used: number; tokens_limit: number; remaining: number;
-    breakdown: { agent: string; model: string; input_tokens: number; output_tokens: number; calls: number }[];
+    breakdown: UsageBreakdownRow[];
+    tool_usage: ToolUsageRow[];
   }>("/users/me/usage", { token });
 }
 

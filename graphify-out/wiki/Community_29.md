@@ -1,15 +1,16 @@
 # Community 29
 
-> 6 nodes
+> 7 nodes · cohesion 0.38
 
 ## Key Concepts
 
-- **redis_client.py** (3 connections) — `backend/core/redis_client.py`
-- **get_redis()** (2 connections) — `backend/core/redis_client.py`
-- **get_redis_sync()** (2 connections) — `backend/core/redis_client.py`
-- **core/redis_client.py — Async + sync Redis connection pools.  - Async pool: used** (1 connections) — `backend/core/redis_client.py`
-- **Async Redis client for the web process.** (1 connections) — `backend/core/redis_client.py`
-- **Sync Redis client for RQ workers.** (1 connections) — `backend/core/redis_client.py`
+- **anthropic_backend.py** (4 connections) — `backend/services/ideation/backends/anthropic_backend.py`
+- **call_anthropic_chat()** (4 connections) — `backend/services/ideation/backends/anthropic_backend.py`
+- **call_anthropic_chat_with_retry()** (3 connections) — `backend/services/ideation/backends/anthropic_backend.py`
+- **_get_client()** (2 connections) — `backend/services/ideation/backends/anthropic_backend.py`
+- **noteweave/backends/anthropic_backend.py ────────────────────────────────────────** (1 connections) — `backend/services/ideation/backends/anthropic_backend.py`
+- **Sync Anthropic chat call. Returns full content string.      Note: Anthropic's te** (1 connections) — `backend/services/ideation/backends/anthropic_backend.py`
+- **Anthropic chat with exponential backoff retry on rate limit / API errors.** (1 connections) — `backend/services/ideation/backends/anthropic_backend.py`
 
 ## Relationships
 
@@ -17,11 +18,11 @@
 
 ## Source Files
 
-- `backend/core/redis_client.py`
+- `backend/services/ideation/backends/anthropic_backend.py`
 
 ## Audit Trail
 
-- EXTRACTED: 10 (100%)
+- EXTRACTED: 16 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

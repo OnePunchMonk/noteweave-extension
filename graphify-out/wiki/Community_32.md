@@ -1,11 +1,13 @@
 # Community 32
 
-> 2 nodes
+> 4 nodes · cohesion 0.50
 
 ## Key Concepts
 
-- **prompts.py** (1 connections) — `backend/services/ideation/prompts.py`
-- **Prompts for the hypothesis / ideation agent.  Source: perform_ideation_temp_free** (1 connections) — `backend/services/ideation/prompts.py`
+- **redis_setup.py** (2 connections) — `backend/core/redis_setup.py`
+- **configure_redis()** (2 connections) — `backend/core/redis_setup.py`
+- **core/redis_setup.py — Apply Redis config at server startup.  Same config for loc** (1 connections) — `backend/core/redis_setup.py`
+- **Apply production-grade Redis config. Idempotent — safe to call on every startup.** (1 connections) — `backend/core/redis_setup.py`
 
 ## Relationships
 
@@ -13,11 +15,11 @@
 
 ## Source Files
 
-- `backend/services/ideation/prompts.py`
+- `backend/core/redis_setup.py`
 
 ## Audit Trail
 
-- EXTRACTED: 2 (100%)
+- EXTRACTED: 6 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

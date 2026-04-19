@@ -1,31 +1,31 @@
 # Community 27
 
-> 9 nodes
+> 9 nodes · cohesion 0.39
 
 ## Key Concepts
 
-- **draft_tools.py** (8 connections) — `backend/services/tools/draft_tools.py`
-- **_assemble_and_compile()** (4 connections) — `backend/services/tools/draft_tools.py`
-- **_fix_references()** (3 connections) — `backend/services/tools/draft_tools.py`
-- **_extract_stdout()** (3 connections) — `backend/services/tools/draft_tools.py`
-- **_sanitize_latex()** (2 connections) — `backend/services/tools/draft_tools.py`
-- **services/tools/draft_tools.py — Draft writing tools: write_section, assemble_and** (2 connections) — `backend/services/tools/draft_tools.py`
-- **write_section_tool()** (1 connections) — `backend/services/tools/draft_tools.py`
-- **assemble_and_compile_tool()** (1 connections) — `backend/services/tools/draft_tools.py`
-- **_write_section()** (1 connections) — `backend/services/tools/draft_tools.py`
+- **enhanced_two_pass.py** (8 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **run_enhanced_two_pass()** (7 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **_extract_title()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **_flatten_paper_json()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **_load_api_key()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **main()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **_parse_synthesis()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **experiments/single_shot_critic/enhanced_two_pass.py ============================** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **_save_json()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
 
 ## Relationships
 
-- [[Community 1]] (1 shared connections)
+- No strong cross-community connections detected
 
 ## Source Files
 
-- `backend/services/tools/draft_tools.py`
+- `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
 
 ## Audit Trail
 
-- EXTRACTED: 24 (96%)
-- INFERRED: 1 (4%)
+- EXTRACTED: 28 (97%)
+- INFERRED: 1 (3%)
 - AMBIGUOUS: 0 (0%)
 
 ---

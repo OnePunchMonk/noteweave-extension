@@ -1,8 +1,6 @@
 # LLMProvider
 
-> God node · 32 connections · `backend/services/llm/llm_provider.py`
-
-**Community:** [[Community 0]]
+> God node · 38 connections · `backend/services/llm/llm_provider.py`
 
 ## Connections by Relation
 
@@ -29,6 +27,12 @@
 - [[AppConfig]] `INFERRED`
 - [[LLMModelConfig]] `INFERRED`
 - [[RankedPaper]] `INFERRED`
+- [[services/tools/exploration_tools.py — Granular tools for the Exploration agent.]] `INFERRED`
+- [[Search Semantic Scholar and/or arXiv with a single query.]] `INFERRED`
+- [[Download a paper's PDF and extract text with PyMuPDF.]] `INFERRED`
+- [[Run E3 enhanced two-pass critic on paper text.]] `INFERRED`
+- [[Generate an experimental plan (instructions.md) from analyzed papers.]] `INFERRED`
+- [[Fallback: generate instructions via direct LLM call if recommender fails.]] `INFERRED`
 - [[search/recommender.py ====================== Generates an EXPERIMENTAL PLAN from]] `INFERRED`
 - [[A paper with its trustworthiness ranking from Phase 1.]] `INFERRED`
 - [[Two-phase recommendation engine:       Phase 1: Rank papers by trustworthiness f]] `INFERRED`
@@ -38,12 +42,6 @@
 - [[Have Haiku rank papers by trustworthiness based on deep-analysis.          Args:]] `INFERRED`
 - [[Generate the action plan Markdown from high-signal papers.          Args:]] `INFERRED`
 - [[Create an LLM client from recommendation config.]] `INFERRED`
-- [[Resolve API key for the recommendation provider.]] `INFERRED`
-- [[Load analysis text for each paper from disk (markdown or text).]] `INFERRED`
-- [[Format papers for the trustworthiness ranking prompt.]] `INFERRED`
-- [[Format selected papers for the action plan prompt, including all         impleme]] `INFERRED`
-- [[Build the metadata header for the Markdown file.]] `INFERRED`
-- [[Parse LLM ranking JSON response.]] `INFERRED`
 
 ---
 

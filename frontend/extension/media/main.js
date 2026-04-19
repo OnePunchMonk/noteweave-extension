@@ -493,7 +493,15 @@
     let currentEffort = 'medium';
     let _pendingToolCallId = null;
     const _savedState = vscode.getState() || {};
-    let currentTargetAgent = _savedState.targetAgent || 'auto';
+    // Whitelist persisted target_agent — older builds allowed planner/reviewer/etc.
+    // If stale state still holds a defunct agent, snap back to auto.
+    const VALID_TARGET_AGENTS = new Set(['auto', 'exploration']);
+    let currentTargetAgent = VALID_TARGET_AGENTS.has(_savedState.targetAgent)
+        ? _savedState.targetAgent
+        : 'auto';
+    if (currentTargetAgent !== _savedState.targetAgent) {
+        vscode.setState({ ..._savedState, targetAgent: currentTargetAgent });
+    }
 
     const MODE_LABELS = { ask: 'Ask', auto: 'Auto', plan: 'Scheme' };
     const MODE_ICONS = {

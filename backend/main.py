@@ -21,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
 from core.config import apply_env, get_settings, MODE_PORTS
+from core.logger import configure_logging
 from core.redis_setup import configure_redis
 from routes.health import router as health_router
 from routes.auth import router as auth_router
@@ -35,6 +36,7 @@ from routes.transcribe import router as transcribe_router
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     apply_env()
+    configure_logging()
     # Initialize the DB pool on startup
     from core.database import get_pool, close_pool
     await get_pool()
@@ -113,7 +115,7 @@ def _start_rq_workers(count: int = 1):
     for i in range(count):
         log_file = open(os.path.join(log_dir, f"worker-{i}.log"), "a")
         p = subprocess.Popen(
-            [sys.executable, "worker.py"],
+            [sys.executable, "worker.py", f"--worker-id={i}"],
             cwd=cwd,
             env=env,
             stdout=log_file,
@@ -152,6 +154,10 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     apply_env()
+    # Expose mode to the logger before any import-time configure calls.
+    import os as _os
+    _os.environ["NW_MODE"] = args.mode
+    configure_logging()
     s = get_settings()
     port = MODE_PORTS[args.mode]
 

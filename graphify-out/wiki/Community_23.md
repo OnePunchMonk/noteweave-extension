@@ -1,19 +1,20 @@
 # Community 23
 
-> 10 nodes
+> 11 nodes · cohesion 0.20
 
 ## Key Concepts
 
-- **context.py** (5 connections) — `frontend/cli/context.py`
-- **read_file()** (3 connections) — `frontend/cli/context.py`
-- **read_files()** (3 connections) — `frontend/cli/context.py`
-- **gather_workspace_context()** (2 connections) — `frontend/cli/context.py`
-- **find_plots()** (2 connections) — `frontend/cli/context.py`
-- **context.py — Local file reading and context gathering.  The CLI gathers context** (1 connections) — `frontend/cli/context.py`
-- **Read a local file, truncated to max_chars.** (1 connections) — `frontend/cli/context.py`
-- **Read multiple files and return as [{path, content}].** (1 connections) — `frontend/cli/context.py`
-- **Scan workspace for key files and return a summary.** (1 connections) — `frontend/cli/context.py`
-- **Find plot images in workspace.** (1 connections) — `frontend/cli/context.py`
+- **WhisperService** (5 connections) — `backend/voice/whisper_service.py`
+- **whisper_service.py** (3 connections) — `backend/voice/whisper_service.py`
+- **transcribe.py** (2 connections) — `backend/routes/transcribe.py`
+- **routes/transcribe.py — Voice transcription endpoint.  Accepts audio file uploads** (2 connections) — `backend/routes/transcribe.py`
+- **Transcribe an audio file to text.      Accepts any audio format supported by ffm** (2 connections) — `backend/routes/transcribe.py`
+- **transcribe_audio()** (2 connections) — `backend/routes/transcribe.py`
+- **.transcribe()** (2 connections) — `backend/voice/whisper_service.py`
+- **get()** (1 connections) — `backend/voice/whisper_service.py`
+- **voice/whisper_service.py — Singleton wrapper around faster-whisper.  Uses Oriser** (1 connections) — `backend/voice/whisper_service.py`
+- **Transcribe an audio file. Returns {"text": str, "language": str}.** (1 connections) — `backend/voice/whisper_service.py`
+- **.__init__()** (1 connections) — `backend/voice/whisper_service.py`
 
 ## Relationships
 
@@ -21,12 +22,13 @@
 
 ## Source Files
 
-- `frontend/cli/context.py`
+- `backend/routes/transcribe.py`
+- `backend/voice/whisper_service.py`
 
 ## Audit Trail
 
-- EXTRACTED: 20 (100%)
-- INFERRED: 0 (0%)
+- EXTRACTED: 18 (82%)
+- INFERRED: 4 (18%)
 - AMBIGUOUS: 0 (0%)
 
 ---

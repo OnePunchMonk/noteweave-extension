@@ -1,32 +1,31 @@
 # Community 25
 
-> 10 nodes
+> 10 nodes · cohesion 0.27
 
 ## Key Concepts
 
-- **analyzer.py** (8 connections) — `backend/services/deep_analysis/analyzer.py`
-- **analyze_paper()** (6 connections) — `backend/services/deep_analysis/analyzer.py`
-- **load_config()** (3 connections) — `backend/services/deep_analysis/analyzer.py`
-- **_resolve_provider_and_model()** (3 connections) — `backend/services/deep_analysis/analyzer.py`
-- **_save_intermediate()** (2 connections) — `backend/services/deep_analysis/analyzer.py`
-- **_hash_paper()** (2 connections) — `backend/services/deep_analysis/analyzer.py`
-- **deep_analysis/analyzer.py ========================== Core analysis orchestration** (1 connections) — `backend/services/deep_analysis/analyzer.py`
-- **Load config. Tries unified core.config first, then deep_analysis/config.yaml.** (1 connections) — `backend/services/deep_analysis/analyzer.py`
-- **Determine provider and model from config.     Falls back to ("openai", "gpt-5.4"** (1 connections) — `backend/services/deep_analysis/analyzer.py`
-- **Run the E3 enhanced two-pass critique on a paper.      Drop-in replacement for t** (1 connections) — `backend/services/deep_analysis/analyzer.py`
+- **tools_e3.py** (5 connections) — `backend/services/agents/tools_e3.py`
+- **run_e3_critic()** (5 connections) — `backend/services/agents/tools_e3.py`
+- **_format_review()** (3 connections) — `backend/services/agents/tools_e3.py`
+- **_llm_fallback_review()** (3 connections) — `backend/services/agents/tools_e3.py`
+- **_text_to_sections()** (3 connections) — `backend/services/agents/tools_e3.py`
+- **agents/tools_e3.py — Shared E3 critic tool for hypothesis and reviewer agents.** (1 connections) — `backend/services/agents/tools_e3.py`
+- **Format E3 review result into readable text.** (1 connections) — `backend/services/agents/tools_e3.py`
+- **Run E3 enhanced two-pass critic on text content.      Args:         text: Paper/** (1 connections) — `backend/services/agents/tools_e3.py`
+- **Fallback: LLM-based review when E3 is unavailable.** (1 connections) — `backend/services/agents/tools_e3.py`
+- **Convert text to {section_name: text} dict for E3.** (1 connections) — `backend/services/agents/tools_e3.py`
 
 ## Relationships
 
-- [[Community 7]] (1 shared connections)
-- [[Community 5]] (1 shared connections)
+- No strong cross-community connections detected
 
 ## Source Files
 
-- `backend/services/deep_analysis/analyzer.py`
+- `backend/services/agents/tools_e3.py`
 
 ## Audit Trail
 
-- EXTRACTED: 28 (100%)
+- EXTRACTED: 24 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

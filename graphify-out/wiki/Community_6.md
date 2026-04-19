@@ -1,53 +1,67 @@
 # Community 6
 
-> 65 nodes
+> 99 nodes · cohesion 0.03
 
 ## Key Concepts
 
-- **WebSocketBridge** (22 connections) — `backend/core/session.py`
-- **RedisSession** (17 connections) — `backend/core/session.py`
-- **session.py** (15 connections) — `backend/core/session.py`
-- **._publish()** (8 connections) — `backend/core/session.py`
-- **BaseSession** (7 connections) — `backend/core/session.py`
-- **.send()** (7 connections) — `backend/core/session.py`
-- **._get_redis()** (6 connections) — `backend/core/session.py`
-- **websocket.py** (4 connections) — `backend/routes/websocket.py`
-- **_is_pipeline_active()** (3 connections) — `backend/routes/websocket.py`
-- **websocket_endpoint()** (3 connections) — `backend/routes/websocket.py`
-- **routes/websocket.py — WebSocket endpoint backed by Redis + RQ.  Supports reconne** (3 connections) — `backend/routes/websocket.py`
-- **Check if a worker is currently running a pipeline for this session.** (3 connections) — `backend/routes/websocket.py`
-- **_default_state()** (3 connections) — `backend/core/session.py`
-- **.save_state()** (3 connections) — `backend/core/session.py`
-- **.send_done()** (3 connections) — `backend/core/session.py`
-- **.init_redis_state()** (3 connections) — `backend/core/session.py`
-- **.replay_missed()** (3 connections) — `backend/core/session.py`
-- **.relay_from_redis()** (3 connections) — `backend/core/session.py`
-- **.route_client_message()** (3 connections) — `backend/core/session.py`
-- **.cleanup()** (3 connections) — `backend/core/session.py`
-- **pipeline_job.py** (2 connections) — `backend/jobs/pipeline_job.py`
-- **run_pipeline_job()** (2 connections) — `backend/jobs/pipeline_job.py`
-- **jobs/pipeline_job.py — RQ job entry point for running agent pipelines.  RQ worke** (2 connections) — `backend/jobs/pipeline_job.py`
-- **Sync entry point called by RQ worker.** (2 connections) — `backend/jobs/pipeline_job.py`
-- **_get_rq_queue()** (2 connections) — `backend/routes/websocket.py`
-- *... and 40 more nodes in this community*
+- **page.tsx** (29 connections) — `frontend/webapp/src/app/onboarding/page.tsx`
+- **api.ts** (18 connections) — `frontend/webapp/src/lib/api.ts`
+- **api()** (14 connections) — `frontend/webapp/src/lib/api.ts`
+- **utils.ts** (13 connections) — `frontend/webapp/src/lib/utils.ts`
+- **layout.tsx** (10 connections) — `frontend/webapp/src/app/dashboard/layout.tsx`
+- **dialog.tsx** (9 connections) — `frontend/webapp/src/components/ui/dialog.tsx`
+- **usage-chart.tsx** (9 connections) — `frontend/webapp/src/components/usage-chart.tsx`
+- **button.tsx** (8 connections) — `frontend/webapp/src/components/ui/button.tsx`
+- **card.tsx** (7 connections) — `frontend/webapp/src/components/ui/card.tsx`
+- **dropdown-menu.tsx** (7 connections) — `frontend/webapp/src/components/ui/dropdown-menu.tsx`
+- **table.tsx** (6 connections) — `frontend/webapp/src/components/ui/table.tsx`
+- **auth-context.tsx** (5 connections) — `frontend/webapp/src/lib/auth-context.tsx`
+- **avatar.tsx** (5 connections) — `frontend/webapp/src/components/ui/avatar.tsx`
+- **input.tsx** (5 connections) — `frontend/webapp/src/components/ui/input.tsx`
+- **plan-card.tsx** (5 connections) — `frontend/webapp/src/components/plan-card.tsx`
+- **separator.tsx** (5 connections) — `frontend/webapp/src/components/ui/separator.tsx`
+- **switch.tsx** (4 connections) — `frontend/webapp/src/components/ui/switch.tsx`
+- **usage-card.tsx** (4 connections) — `frontend/webapp/src/components/usage-card.tsx`
+- **user-avatar.tsx** (4 connections) — `frontend/webapp/src/components/user-avatar.tsx`
+- **activity-heatmap.tsx** (3 connections) — `frontend/webapp/src/components/activity-heatmap.tsx`
+- **badge.tsx** (3 connections) — `frontend/webapp/src/components/ui/badge.tsx`
+- **label.tsx** (3 connections) — `frontend/webapp/src/components/ui/label.tsx`
+- **changePlan()** (2 connections) — `frontend/webapp/src/lib/api.ts`
+- **deleteAccount()** (2 connections) — `frontend/webapp/src/lib/api.ts`
+- **generateToken()** (2 connections) — `frontend/webapp/src/lib/api.ts`
+- *... and 74 more nodes in this community*
 
 ## Relationships
 
-- [[Community 2]] (2 shared connections)
-- [[Community 10]] (2 shared connections)
-- [[Community 0]] (1 shared connections)
-- [[Community 1]] (1 shared connections)
+- No strong cross-community connections detected
 
 ## Source Files
 
-- `backend/core/session.py`
-- `backend/jobs/pipeline_job.py`
-- `backend/routes/websocket.py`
+- `frontend/webapp/src/app/auth/google/callback/page.tsx`
+- `frontend/webapp/src/app/dashboard/billing/page.tsx`
+- `frontend/webapp/src/app/dashboard/layout.tsx`
+- `frontend/webapp/src/app/dashboard/settings/page.tsx`
+- `frontend/webapp/src/app/dashboard/usage/page.tsx`
+- `frontend/webapp/src/app/download/page.tsx`
+- `frontend/webapp/src/app/layout.tsx`
+- `frontend/webapp/src/app/login/page.tsx`
+- `frontend/webapp/src/app/onboarding/page.tsx`
+- `frontend/webapp/src/app/page.tsx`
+- `frontend/webapp/src/app/signup/page.tsx`
+- `frontend/webapp/src/components/activity-heatmap.tsx`
+- `frontend/webapp/src/components/plan-card.tsx`
+- `frontend/webapp/src/components/plan-cards.tsx`
+- `frontend/webapp/src/components/profile-card.tsx`
+- `frontend/webapp/src/components/ui/avatar.tsx`
+- `frontend/webapp/src/components/ui/badge.tsx`
+- `frontend/webapp/src/components/ui/button.tsx`
+- `frontend/webapp/src/components/ui/card.tsx`
+- `frontend/webapp/src/components/ui/dialog.tsx`
 
 ## Audit Trail
 
-- EXTRACTED: 176 (94%)
-- INFERRED: 12 (6%)
+- EXTRACTED: 261 (100%)
+- INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 
 ---

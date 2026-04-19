@@ -1,25 +1,25 @@
 # Community 16
 
-> 16 nodes
+> 16 nodes · cohesion 0.17
 
 ## Key Concepts
 
-- **llm.py** (10 connections) — `backend/services/ideation/llm.py`
-- **_ollama_chat()** (5 connections) — `backend/services/ideation/llm.py`
-- **_current_backend()** (5 connections) — `backend/services/ideation/llm.py`
-- **get_batch_responses_from_llm()** (5 connections) — `backend/services/ideation/llm.py`
-- **get_structured_response_from_llm()** (5 connections) — `backend/services/ideation/llm.py`
-- **_openai_chat()** (4 connections) — `backend/services/ideation/llm.py`
-- **create_client()** (3 connections) — `backend/services/ideation/llm.py`
-- **_gpu_env_for_model()** (2 connections) — `backend/services/ideation/llm.py`
-- **get_response_from_llm()** (2 connections) — `backend/services/ideation/llm.py`
-- **extract_json_between_markers()** (1 connections) — `backend/services/ideation/llm.py`
-- **noteweave/llm.py ──────────────── Unified LLM helpers for NoteWeave.  Backend is** (1 connections) — `backend/services/ideation/llm.py`
-- **Call Ollama /api/chat via streaming curl. Returns full response string.** (1 connections) — `backend/services/ideation/llm.py`
-- **Call OpenAI gpt-5.4-nano with streaming. Tokens printed to stderr as they arrive** (1 connections) — `backend/services/ideation/llm.py`
-- **Read the backend from env (can be changed at startup by CLI).** (1 connections) — `backend/services/ideation/llm.py`
-- **Call LLM with a Pydantic schema for structured output.     - Ollama: uses `forma** (1 connections) — `backend/services/ideation/llm.py`
-- **Create a placeholder client for the given model name.     For close-source mode,** (1 connections) — `backend/services/ideation/llm.py`
+- **openai_backend.py** (9 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **_get_sync_client()** (5 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **call_openai_vision()** (4 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **call_openai_chat()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **call_openai_chat_async()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **_encode_image()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **get_openai_structured()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **stream_openai_chat()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **_get_async_client()** (2 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **noteweave/backends/openai_backend.py ──────────────────────────────────── OpenAI** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **Async OpenAI chat call (used by extractor for concurrent paragraph condensation)** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **Call OpenAI with JSON schema enforcement via response_format.     Returns (valid** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **Convert image file to base64 JPEG string.** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **Vision call via OpenAI. Images are embedded as base64 data URIs.     Returns (co** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **Stream OpenAI chat response token-by-token.     Writes tokens to stderr (same pa** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **Sync OpenAI chat call. Returns full content string.     If stream=True, prints t** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
 
 ## Relationships
 
@@ -27,11 +27,11 @@
 
 ## Source Files
 
-- `backend/services/ideation/llm.py`
+- `backend/services/ideation/backends/openai_backend.py`
 
 ## Audit Trail
 
-- EXTRACTED: 48 (100%)
+- EXTRACTED: 42 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

@@ -1,12 +1,15 @@
 # Community 30
 
-> 3 nodes
+> 6 nodes · cohesion 0.33
 
 ## Key Concepts
 
-- **worker.py** (2 connections) — `backend/worker.py`
-- **main()** (1 connections) — `backend/worker.py`
-- **worker.py — RQ worker entry point.  Usage:     python worker.py** (1 connections) — `backend/worker.py`
+- **redis_client.py** (3 connections) — `backend/core/redis_client.py`
+- **get_redis()** (2 connections) — `backend/core/redis_client.py`
+- **get_redis_sync()** (2 connections) — `backend/core/redis_client.py`
+- **core/redis_client.py — Async + sync Redis connection pools.  - Async pool: used** (1 connections) — `backend/core/redis_client.py`
+- **Async Redis client for the web process.** (1 connections) — `backend/core/redis_client.py`
+- **Sync Redis client for RQ workers.** (1 connections) — `backend/core/redis_client.py`
 
 ## Relationships
 
@@ -14,11 +17,11 @@
 
 ## Source Files
 
-- `backend/worker.py`
+- `backend/core/redis_client.py`
 
 ## Audit Trail
 
-- EXTRACTED: 4 (100%)
+- EXTRACTED: 10 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

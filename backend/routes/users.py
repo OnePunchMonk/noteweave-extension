@@ -13,6 +13,7 @@ from core.database import (
     get_usage_breakdown,
     get_usage_events,
     get_usage_timeseries,
+    get_tool_usage_breakdown,
     get_user_activity,
     update_user_plan,
     create_ext_token,
@@ -52,12 +53,20 @@ async def get_my_profile(user: dict = Depends(require_auth)):
 
 @router.get("/me/usage")
 async def get_my_usage(user: dict = Depends(require_auth)):
-    """Get token usage stats."""
+    """Get token + tool usage stats.
+
+    `breakdown` stays for backward-compat (per agent+model LLM tokens).
+    `tool_usage` is new: per agent+tool_name call counts and time,
+    so the UI can show that e.g. exploration ran search_papers 3×
+    and download_and_read 2× even though those tools burn no LLM tokens.
+    """
     usage = await get_user_usage(user["user_id"])
     breakdown = await get_usage_breakdown(user["user_id"])
+    tool_usage = await get_tool_usage_breakdown(user["user_id"])
     return {
         **usage,
         "breakdown": breakdown,
+        "tool_usage": tool_usage,
     }
 
 

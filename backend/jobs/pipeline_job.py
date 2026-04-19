@@ -11,18 +11,25 @@ care. Its only contract is Redis.
 from __future__ import annotations
 
 import asyncio
-import logging
+import time
 import traceback
 
 from core.config import apply_env
+from core.logger import bind_context, clear_context, configure_logging, get_logger
 from core.session_store import SyncSessionStore, active_key, runtime_key
 
-logger = logging.getLogger(__name__)
+log = get_logger(__name__)
 
 
 def run_pipeline_job(session_id: str, message: str, user: dict) -> None:
     """Sync entry point called by RQ worker."""
     apply_env()
+    configure_logging()
+
+    user_id = user.get("user_id", "") if isinstance(user, dict) else ""
+    bind_context(session_id=session_id, user_id=user_id)
+    started = time.monotonic()
+    log.info("session.start", message_preview=message[:120])
 
     from core.session import RedisSession
     from core.redis_client import get_redis_sync
@@ -40,14 +47,18 @@ def run_pipeline_job(session_id: str, message: str, user: dict) -> None:
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
-        logger.info("[job:%s] Pipeline starting", session_id)
+        log.info("pipeline.start")
         loop.run_until_complete(run_pipeline(session, message))
-        logger.info("[job:%s] Pipeline completed", session_id)
+        log.info("pipeline.complete", duration_ms=int((time.monotonic() - started) * 1000))
     except Exception as e:
         tb = traceback.format_exc()
-        logger.error("[job:%s] Pipeline failed: %s\n%s", session_id, e, tb)
-        # Also print to stdout so it shows in worker process output
-        print(f"[job:{session_id}] PIPELINE FAILED: {e}\n{tb}", flush=True)
+        log.error(
+            "pipeline.failed",
+            error_type=type(e).__name__,
+            error=str(e),
+            traceback=tb,
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
         # Persist error to Redis buffer so it survives WS drops and is
         # replayed on reconnect. append_event writes to msg_buffer first
         # (reliable), then publishes to the live channel (best-effort).
@@ -57,10 +68,11 @@ def run_pipeline_job(session_id: str, message: str, user: dict) -> None:
                 publish_live=True,
             )
         except Exception as buf_exc:
-            logger.error("[job:%s] Failed to persist error to buffer: %s", session_id, buf_exc)
+            log.error("pipeline.error_buffer_failed", error=str(buf_exc))
     finally:
         r.delete(active_key(session_id))
         r.hdel(runtime_key(session_id), "job_id")
         session.save_state()
         loop.close()
-        logger.info("[job:%s] Job done — active key deleted", session_id)
+        log.info("session.end", duration_ms=int((time.monotonic() - started) * 1000))
+        clear_context()

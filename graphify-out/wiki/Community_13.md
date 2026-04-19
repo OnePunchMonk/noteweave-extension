@@ -1,49 +1,45 @@
 # Community 13
 
-> 24 nodes
+> 23 nodes · cohesion 0.15
 
 ## Key Concepts
 
-- **AppConfig** (15 connections) — `backend/services/llm/config.py`
-- **LLMModelConfig** (12 connections) — `backend/services/llm/config.py`
-- **llm_provider.py** (8 connections) — `backend/services/llm/llm_provider.py`
-- **.complete()** (5 connections) — `backend/services/llm/llm_provider.py`
-- **.complete_raw()** (3 connections) — `backend/services/llm/llm_provider.py`
-- **._dispatch()** (3 connections) — `backend/services/llm/llm_provider.py`
-- **._log_usage()** (3 connections) — `backend/services/llm/llm_provider.py`
-- **core/llm_provider.py ==================== Unified, provider-agnostic LLM client.** (3 connections) — `backend/services/llm/llm_provider.py`
-- **Activate per-call token logging for the current async/thread context.** (3 connections) — `backend/services/llm/llm_provider.py`
-- **Deactivate token logging.** (3 connections) — `backend/services/llm/llm_provider.py`
-- **Provider-agnostic text completion client.      Instantiate via from_config() for** (3 connections) — `backend/services/llm/llm_provider.py`
-- **Single system+user turn with automatic retry.          Returns:             Raw** (3 connections) — `backend/services/llm/llm_provider.py`
-- **Single-prompt completion (no system/user split).         Useful for providers th** (3 connections) — `backend/services/llm/llm_provider.py`
-- **Route to the appropriate provider implementation.** (3 connections) — `backend/services/llm/llm_provider.py`
-- **Append one JSON line to runs/<session_id>/llm_usage.jsonl if context is set.** (3 connections) — `backend/services/llm/llm_provider.py`
-- **.get_api_key()** (2 connections) — `backend/services/llm/config.py`
-- **set_usage_context()** (2 connections) — `backend/services/llm/llm_provider.py`
-- **clear_usage_context()** (2 connections) — `backend/services/llm/llm_provider.py`
-- **Create an LLMProvider from AppConfig + LLMModelConfig.          Resolves API key** (2 connections) — `backend/services/llm/llm_provider.py`
-- **Configuration for a single LLM provider/model pair.** (1 connections) — `backend/services/llm/config.py`
-- **Top-level configuration for the entire pipeline.      All modules receive this (** (1 connections) — `backend/services/llm/config.py`
-- **Get API key for a provider.** (1 connections) — `backend/services/llm/config.py`
-- **from_config()** (1 connections) — `backend/services/llm/llm_provider.py`
-- **display_name()** (1 connections) — `backend/services/llm/llm_provider.py`
+- **AgentClient** (23 connections) — `frontend/extension/src/AgentClient.ts`
+- **.sendWs()** (9 connections) — `frontend/extension/src/AgentClient.ts`
+- **.connectWs()** (5 connections) — `frontend/extension/src/AgentClient.ts`
+- **._handleAction()** (5 connections) — `frontend/extension/src/AgentClient.ts`
+- **.runPipeline()** (4 connections) — `frontend/extension/src/AgentClient.ts`
+- **._handleMessage()** (3 connections) — `frontend/extension/src/AgentClient.ts`
+- **._reportToolFailure()** (3 connections) — `frontend/extension/src/AgentClient.ts`
+- **.restoreSession()** (3 connections) — `frontend/extension/src/AgentClient.ts`
+- **.sendStop()** (3 connections) — `frontend/extension/src/AgentClient.ts`
+- **._doConnect()** (2 connections) — `frontend/extension/src/AgentClient.ts`
+- **._scanWorkspace()** (2 connections) — `frontend/extension/src/AgentClient.ts`
+- **.sendApproval()** (2 connections) — `frontend/extension/src/AgentClient.ts`
+- **.sendUserAnswer()** (2 connections) — `frontend/extension/src/AgentClient.ts`
+- **.switchSession()** (2 connections) — `frontend/extension/src/AgentClient.ts`
+- **.chat()** (1 connections) — `frontend/extension/src/AgentClient.ts`
+- **.constructor()** (1 connections) — `frontend/extension/src/AgentClient.ts`
+- **.disconnect()** (1 connections) — `frontend/extension/src/AgentClient.ts`
+- **.getInstanceId()** (1 connections) — `frontend/extension/src/AgentClient.ts`
+- **.getSessionId()** (1 connections) — `frontend/extension/src/AgentClient.ts`
+- **.health()** (1 connections) — `frontend/extension/src/AgentClient.ts`
+- **.isConnected()** (1 connections) — `frontend/extension/src/AgentClient.ts`
+- **.isPipelineActive()** (1 connections) — `frontend/extension/src/AgentClient.ts`
+- **.updateSessionId()** (1 connections) — `frontend/extension/src/AgentClient.ts`
 
 ## Relationships
 
-- [[Community 0]] (9 shared connections)
-- [[Community 4]] (4 shared connections)
-- [[Community 7]] (1 shared connections)
+- No strong cross-community connections detected
 
 ## Source Files
 
-- `backend/services/llm/config.py`
-- `backend/services/llm/llm_provider.py`
+- `frontend/extension/src/AgentClient.ts`
 
 ## Audit Trail
 
-- EXTRACTED: 47 (55%)
-- INFERRED: 39 (45%)
+- EXTRACTED: 77 (100%)
+- INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 
 ---

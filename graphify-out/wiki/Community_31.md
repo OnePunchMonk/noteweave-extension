@@ -1,12 +1,13 @@
 # Community 31
 
-> 3 nodes
+> 4 nodes · cohesion 0.50
 
 ## Key Concepts
 
-- **health.py** (2 connections) — `backend/routes/health.py`
-- **health()** (1 connections) — `backend/routes/health.py`
-- **routes/health.py — Simple health-check endpoint.** (1 connections) — `backend/routes/health.py`
+- **theme.py** (2 connections) — `frontend/cli/noteweave_cli/theme.py`
+- **print_welcome()** (2 connections) — `frontend/cli/noteweave_cli/theme.py`
+- **theme.py — NoteWeave CLI brand colors, Rich theme, and welcome banner.  Rosemary** (1 connections) — `frontend/cli/noteweave_cli/theme.py`
+- **Print a Claude Code-style welcome banner: left=greeting+mascot, right=tips.** (1 connections) — `frontend/cli/noteweave_cli/theme.py`
 
 ## Relationships
 
@@ -14,11 +15,11 @@
 
 ## Source Files
 
-- `backend/routes/health.py`
+- `frontend/cli/noteweave_cli/theme.py`
 
 ## Audit Trail
 
-- EXTRACTED: 4 (100%)
+- EXTRACTED: 6 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

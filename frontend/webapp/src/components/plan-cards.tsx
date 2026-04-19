@@ -1,9 +1,9 @@
 "use client";
 
-const PLANS: { name: string; description: string; comingSoon: boolean }[] = [
-  { name: "Free", description: "Lorem Ipsum is simply dummy text.", comingSoon: false },
-  { name: "Gold", description: "Lorem Ipsum is simply dummy text.", comingSoon: true },
-  { name: "Platinum", description: "Lorem Ipsum is simply dummy text.", comingSoon: true },
+const PLANS: { name: string; comingSoon: boolean }[] = [
+  { name: "Free", comingSoon: false },
+  { name: "Gold", comingSoon: true },
+  { name: "Platinum", comingSoon: true },
 ];
 
 type Props = {
@@ -35,9 +35,6 @@ export function PlanCards({ currentPlan }: Props) {
                 <div className="text-sm text-neutral-500">$0/mo.</div>
               )}
             </div>
-            <p className="mt-2 text-sm text-neutral-500 min-h-[40px]">
-              {plan.description}
-            </p>
             <button
               type="button"
               disabled

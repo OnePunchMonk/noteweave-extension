@@ -1,10 +1,11 @@
 # Community 35
 
-> 1 nodes
+> 2 nodes · cohesion 1.00
 
 ## Key Concepts
 
-- **Abstract method that should be implemented by subclasses to define the functiona** (0 connections) — `backend/services/ideation/tools/base_tool.py`
+- **route.ts** (1 connections) — `frontend/webapp/src/app/api/heartbeat/route.ts`
+- **GET()** (1 connections) — `frontend/webapp/src/app/api/heartbeat/route.ts`
 
 ## Relationships
 
@@ -12,11 +13,11 @@
 
 ## Source Files
 
-- `backend/services/ideation/tools/base_tool.py`
+- `frontend/webapp/src/app/api/heartbeat/route.ts`
 
 ## Audit Trail
 
-- EXTRACTED: 0 (0%)
+- EXTRACTED: 2 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

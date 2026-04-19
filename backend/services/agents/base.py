@@ -8,14 +8,17 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from typing import Any
 
+from core.logger import get_logger
 from services.agents.types import Tool, AgentResult  # noqa: F401 — re-exported
 from services.agents.prompts.base import build_system_prompt
 from services.tools.filesystem import file_tools, write_file_tool, bash_tool, finish_tool
 from utils.llm_utils import GENERAL_MODEL, CODING_MODEL
 
 logger = logging.getLogger(__name__)
+log = get_logger(__name__)
 
 
 class ReACTAgent:
@@ -85,9 +88,12 @@ class ReACTAgent:
             return f"Error: Unknown tool '{tool_name}'. Available: {list(self._tools.keys())}"
 
         tool = self._tools[tool_name]
-        logger.info(f"[{self.name}] Tool: {tool_name} | Args: {json.dumps(tool_args, default=str)[:200]}")
-        print(f"[{self.name}] ⚙ {tool_name}({json.dumps(tool_args, default=str)[:200]})", flush=True)
+        args_preview = json.dumps(tool_args, default=str)[:200]
+        log.info("tool.call", agent=self.name, tool=tool_name, args_preview=args_preview)
 
+        started = time.monotonic()
+        status = "ok"
+        error_str: str | None = None
         try:
             if tool.runs_on_client:
                 observation = await self._client_tool_call(tool, tool_args)
@@ -95,11 +101,37 @@ class ReACTAgent:
                 await self.session.send_action(self.name, tool_name, tool_args)
                 observation = await tool.execute(self.session, **tool_args)
         except Exception as e:
-            logger.exception(f"Tool {tool_name} failed")
-            observation = f"Error: {type(e).__name__}: {e}"
+            status = "error"
+            error_str = f"{type(e).__name__}: {e}"
+            log.exception("tool.exception", agent=self.name, tool=tool_name)
+            observation = f"Error: {error_str}"
 
-        obs_preview = observation[:200] if observation else "(empty)"
-        print(f"[{self.name}] → {obs_preview}", flush=True)
+        duration_ms = int((time.monotonic() - started) * 1000)
+        obs_preview = (observation[:200] if observation else "(empty)")
+        log.info(
+            "tool.result",
+            agent=self.name,
+            tool=tool_name,
+            status=status,
+            duration_ms=duration_ms,
+            obs_chars=len(observation or ""),
+            obs_preview=obs_preview,
+        )
+
+        # Persist to tool_calls table (fire-and-forget, never raises)
+        try:
+            from utils.llm_utils import log_tool_call
+            await log_tool_call(
+                user_id=self.session.user.get("user_id", ""),
+                session_id=self.session.session_id,
+                agent=self.name,
+                tool_name=tool_name,
+                duration_ms=duration_ms,
+                status=status,
+                error=error_str,
+            )
+        except Exception:
+            pass
 
         MAX_OBS_CHARS = 8000
         if len(observation) > MAX_OBS_CHARS:
@@ -127,7 +159,7 @@ class ReACTAgent:
         for i in range(self.max_iterations):
             # Check cancellation before each LLM call
             if self.session.store.is_cancelled():
-                logger.info("[%s] Pipeline cancelled by user — stopping", self.name)
+                log.info("agent.cancelled", agent=self.name)
                 return AgentResult(output="Pipeline stopped by user.", error="")
 
             def _call(msgs=messages):
@@ -146,7 +178,9 @@ class ReACTAgent:
                             time.sleep(2 ** attempt)
                 raise last_err
 
+            llm_started = time.monotonic()
             response = await loop.run_in_executor(None, _call)
+            llm_ms = int((time.monotonic() - llm_started) * 1000)
 
             # Log token usage
             if response.usage:
@@ -159,6 +193,18 @@ class ReACTAgent:
                     input_tokens=response.usage.prompt_tokens or 0,
                     output_tokens=response.usage.completion_tokens or 0,
                 )
+                log.info(
+                    "llm.call",
+                    agent=self.name,
+                    provider="openai",
+                    model=GENERAL_MODEL,
+                    input_tokens=response.usage.prompt_tokens or 0,
+                    output_tokens=response.usage.completion_tokens or 0,
+                    duration_ms=llm_ms,
+                    iteration=i,
+                )
+            else:
+                log.info("llm.call", agent=self.name, provider="openai", model=GENERAL_MODEL, duration_ms=llm_ms, iteration=i)
 
             choice = response.choices[0]
             message = choice.message
@@ -229,11 +275,12 @@ class ReACTAgent:
         for i in range(self.max_iterations):
             # Check cancellation before each LLM call
             if self.session.store.is_cancelled():
-                logger.info("[%s] Pipeline cancelled by user — stopping", self.name)
+                log.info("agent.cancelled", agent=self.name)
                 return AgentResult(output="Pipeline stopped by user.", error="")
 
             last_err = None
             response = None
+            llm_started = time.monotonic()
             for attempt in range(5):
                 try:
                     response = await client.messages.create(
@@ -252,6 +299,7 @@ class ReACTAgent:
                         await asyncio.sleep(2 ** attempt)
             if response is None:
                 raise last_err
+            llm_ms = int((time.monotonic() - llm_started) * 1000)
 
             # Log token usage
             if response.usage:
@@ -264,6 +312,18 @@ class ReACTAgent:
                     input_tokens=response.usage.input_tokens or 0,
                     output_tokens=response.usage.output_tokens or 0,
                 )
+                log.info(
+                    "llm.call",
+                    agent=self.name,
+                    provider="anthropic",
+                    model=CODING_MODEL,
+                    input_tokens=response.usage.input_tokens or 0,
+                    output_tokens=response.usage.output_tokens or 0,
+                    duration_ms=llm_ms,
+                    iteration=i,
+                )
+            else:
+                log.info("llm.call", agent=self.name, provider="anthropic", model=CODING_MODEL, duration_ms=llm_ms, iteration=i)
 
             # Process response content blocks
             assistant_content = []
@@ -327,11 +387,27 @@ class ReACTAgent:
 
     async def run(self, task: str, context: dict | None = None) -> AgentResult:
         await self.session.send_agent_switch(self.name, f"Starting {self.name}...")
+        log.info("agent.start", agent=self.name, provider=self.llm_provider, task_chars=len(task or ""))
+        started = time.monotonic()
 
-        if self.llm_provider == "anthropic":
-            return await self._run_anthropic(task)
-        else:
-            return await self._run_openai(task)
+        try:
+            if self.llm_provider == "anthropic":
+                result = await self._run_anthropic(task)
+            else:
+                result = await self._run_openai(task)
+        except Exception as e:
+            log.exception("agent.exception", agent=self.name)
+            raise
+        finally:
+            duration_ms = int((time.monotonic() - started) * 1000)
+
+        log.info(
+            "agent.finish",
+            agent=self.name,
+            duration_ms=duration_ms,
+            error=bool(result.error),
+        )
+        return result
 
     # ── Helpers ──────────────────────────────────────────────────────────────
 

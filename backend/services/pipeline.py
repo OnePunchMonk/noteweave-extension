@@ -14,9 +14,12 @@ import asyncio
 import re
 import traceback
 
+from core.logger import get_logger
 from core.session import BaseSession as Session
 from services.agents.orchestrator import OrchestratorAgent
 from services.agents.exploration import ExplorationAgent
+
+log = get_logger(__name__)
 
 AGENTS = {
     "exploration": ExplorationAgent,
@@ -53,6 +56,13 @@ def _build_task_with_history(session: Session, message: str) -> str:
 async def run_pipeline(session: Session, first_message: str) -> None:
     """Run the ReACT agent pipeline."""
 
+    # UX ping: let the user see something the moment the job starts.
+    # Closes the 2-15s silence gap between user send and first tool call.
+    try:
+        await session.send_stream("orchestrator", "Thinking…")
+    except Exception:
+        pass
+
     try:
         # Check for [DIRECT:agent] prefix → skip orchestrator
         direct_match = re.match(r'^\[DIRECT:(\w+)\]\s*(.*)', first_message, re.DOTALL)
@@ -61,11 +71,23 @@ async def run_pipeline(session: Session, first_message: str) -> None:
             agent_name = direct_match.group(1)
             task = direct_match.group(2).strip()
             task = _build_task_with_history(session, task)
-            print(f"[Pipeline] DIRECT route to: {agent_name}", flush=True)
+            log.info("pipeline.route", mode="direct", agent=agent_name)
 
             if agent_name not in AGENTS:
-                await session.send_error(f"Unknown agent: {agent_name}")
-                return
+                # Defensive: old extension state can pin target_agent to agents
+                # that no longer exist (planner/reviewer/etc). Fall back to
+                # exploration rather than erroring — same policy as the
+                # orchestrator's router.
+                fallback = "exploration"
+                if fallback not in AGENTS:
+                    await session.send_error(f"Unknown agent: {agent_name}")
+                    return
+                log.warning(
+                    "pipeline.route.fallback",
+                    requested=agent_name,
+                    fallback=fallback,
+                )
+                agent_name = fallback
 
             agent = AGENTS[agent_name](session)
             result = await agent.run(task, context={"direct": True})
@@ -80,7 +102,7 @@ async def run_pipeline(session: Session, first_message: str) -> None:
                 "exploration": exploration,
             })
 
-            print(f"[Pipeline] Orchestrator mode. Message: {first_message[:100]}", flush=True)
+            log.info("pipeline.route", mode="orchestrator", preview=first_message[:120])
             result = await orchestrator.run(task)
 
         if result.error:
@@ -92,5 +114,10 @@ async def run_pipeline(session: Session, first_message: str) -> None:
         pass
     except Exception as exc:
         tb = traceback.format_exc()
-        print(f"[Pipeline] error:\n{tb}", flush=True)
+        log.error(
+            "pipeline.exception",
+            error_type=type(exc).__name__,
+            error=str(exc),
+            traceback=tb,
+        )
         await session.send_error(f"{type(exc).__name__}: {exc}")

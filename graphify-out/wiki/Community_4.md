@@ -1,59 +1,51 @@
 # Community 4
 
-> 75 nodes
+> 105 nodes · cohesion 0.04
 
 ## Key Concepts
 
-- **config.py** (43 connections) — `backend/core/config.py`
-- **FilterConfig** (19 connections) — `backend/services/search/config.py`
-- **_load_legacy()** (16 connections) — `backend/services/search/config.py`
-- **_from_app_config()** (15 connections) — `backend/services/search/config.py`
-- **RerankerConfig** (13 connections) — `backend/services/search/config.py`
-- **QueryGeneratorConfig** (12 connections) — `backend/services/search/config.py`
-- **RetrievalConfig** (12 connections) — `backend/services/search/config.py`
-- **SourcesConfig** (12 connections) — `backend/services/search/config.py`
-- **routes/agents.py — REST endpoints for individual agents.  These are for simple r** (12 connections) — `backend/routes/agents.py`
-- **Run hypothesis agent synchronously — returns idea JSON.** (12 connections) — `backend/routes/agents.py`
-- **Generate experiment code from instructions.** (12 connections) — `backend/routes/agents.py`
-- **Generate paper draft from idea + results.** (12 connections) — `backend/routes/agents.py`
-- **Review a draft paper.** (12 connections) — `backend/routes/agents.py`
-- **agents.py** (9 connections) — `backend/routes/agents.py`
-- **load_config()** (8 connections) — `backend/services/search/config.py`
-- **s2_client.py** (8 connections) — `backend/services/search/s2_client.py`
-- **arxiv_client.py** (8 connections) — `backend/services/search/arxiv_client.py`
-- **HypothesisRequest** (7 connections) — `backend/schemas/agents.py`
-- **CodingRequest** (7 connections) — `backend/schemas/agents.py`
-- **DraftRequest** (7 connections) — `backend/schemas/agents.py`
-- **ReviewRequest** (7 connections) — `backend/schemas/agents.py`
-- **PaperSelectorConfig** (7 connections) — `backend/services/search/config.py`
-- **search()** (5 connections) — `backend/services/search/s2_client.py`
-- **_apply_filters()** (4 connections) — `backend/services/search/s2_client.py`
-- **search()** (4 connections) — `backend/services/search/arxiv_client.py`
-- *... and 50 more nodes in this community*
+- **main.py** (95 connections) — `backend/services/deep_analysis/main.py`
+- **escapeHtml()** (16 connections) — `frontend/extension/media/main.js`
+- **scrollBottom()** (16 connections) — `frontend/extension/media/main.js`
+- **_repl()** (11 connections) — `frontend/cli/noteweave_cli/main.py`
+- **resetNoteweaveEventDedup()** (11 connections) — `frontend/extension/media/main.js`
+- **appendUserMessage()** (9 connections) — `frontend/extension/media/main.js`
+- **appendToolCall()** (8 connections) — `frontend/extension/media/main.js`
+- **_appendAgentMsgEl()** (7 connections) — `frontend/extension/media/main.js`
+- **appendStream()** (7 connections) — `frontend/extension/media/main.js`
+- **finalizeStream()** (7 connections) — `frontend/extension/media/main.js`
+- **hideTypingIndicator()** (7 connections) — `frontend/extension/media/main.js`
+- **appendAgentSwitch()** (6 connections) — `frontend/extension/media/main.js`
+- **appendSystemMessage()** (6 connections) — `frontend/extension/media/main.js`
+- **_appendSystemMsgEl()** (6 connections) — `frontend/extension/media/main.js`
+- **sendMessage()** (6 connections) — `frontend/extension/media/main.js`
+- **appendAgentMessage()** (5 connections) — `frontend/extension/media/main.js`
+- **appendDraftSection()** (5 connections) — `frontend/extension/media/main.js`
+- **appendErrorMessage()** (5 connections) — `frontend/extension/media/main.js`
+- **_groupAppend()** (5 connections) — `frontend/extension/media/main.js`
+- **renderFormattedMessage()** (5 connections) — `frontend/extension/media/main.js`
+- **startNewSession()** (5 connections) — `frontend/extension/media/main.js`
+- **appendLoginPromptMessage()** (4 connections) — `frontend/extension/media/main.js`
+- **_appendUserMsgEl()** (4 connections) — `frontend/extension/media/main.js`
+- **isHiddenSystemAgent()** (4 connections) — `frontend/extension/media/main.js`
+- **loadHistory()** (4 connections) — `frontend/extension/media/main.js`
+- *... and 80 more nodes in this community*
 
 ## Relationships
 
-- [[Community 0]] (53 shared connections)
-- [[Community 1]] (8 shared connections)
-- [[Community 2]] (4 shared connections)
-- [[Community 13]] (4 shared connections)
-- [[Community 15]] (3 shared connections)
-- [[Community 7]] (2 shared connections)
+- No strong cross-community connections detected
 
 ## Source Files
 
-- `backend/core/config.py`
-- `backend/routes/agents.py`
-- `backend/schemas/agents.py`
-- `backend/services/llm/config.py`
-- `backend/services/search/arxiv_client.py`
-- `backend/services/search/config.py`
-- `backend/services/search/s2_client.py`
+- `backend/main.py`
+- `backend/services/deep_analysis/main.py`
+- `frontend/cli/noteweave_cli/main.py`
+- `frontend/extension/media/main.js`
 
 ## Audit Trail
 
-- EXTRACTED: 240 (61%)
-- INFERRED: 154 (39%)
+- EXTRACTED: 442 (98%)
+- INFERRED: 9 (2%)
 - AMBIGUOUS: 0 (0%)
 
 ---

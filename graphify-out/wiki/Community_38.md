@@ -1,10 +1,10 @@
 # Community 38
 
-> 1 nodes
+> 1 nodes · cohesion 1.00
 
 ## Key Concepts
 
-- **Create a PaperRecord from a search Paper.** (0 connections) — `backend/services/search/models.py`
+- **next.config.ts** (0 connections) — `frontend/webapp/next.config.ts`
 
 ## Relationships
 
@@ -12,7 +12,7 @@
 
 ## Source Files
 
-- `backend/services/search/models.py`
+- `frontend/webapp/next.config.ts`
 
 ## Audit Trail
 

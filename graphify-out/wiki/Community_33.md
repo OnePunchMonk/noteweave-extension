@@ -1,10 +1,12 @@
 # Community 33
 
-> 1 nodes
+> 3 nodes · cohesion 0.67
 
 ## Key Concepts
 
-- **next-env.d.ts** (0 connections) — `frontend/webapp/next-env.d.ts`
+- **worker.py** (2 connections) — `backend/worker.py`
+- **main()** (1 connections) — `backend/worker.py`
+- **worker.py — RQ worker entry point.  Usage:     python worker.py** (1 connections) — `backend/worker.py`
 
 ## Relationships
 
@@ -12,11 +14,11 @@
 
 ## Source Files
 
-- `frontend/webapp/next-env.d.ts`
+- `backend/worker.py`
 
 ## Audit Trail
 
-- EXTRACTED: 0 (0%)
+- EXTRACTED: 4 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

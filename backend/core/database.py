@@ -400,6 +400,59 @@ async def get_usage_breakdown(user_id: str) -> list[dict]:
     return [_row_to_dict(r) for r in rows]
 
 
+# ── Tool Call Tracking ───────────────────────────────────────────────────────
+
+async def log_tool_call(
+    user_id: str,
+    session_id: str,
+    agent: str,
+    tool_name: str,
+    duration_ms: int = 0,
+    status: str = "ok",
+    error: str | None = None,
+) -> None:
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """INSERT INTO tool_calls
+                 (user_id, session_id, agent, tool_name, duration_ms, status, error)
+               VALUES ($1, $2, $3, $4, $5, $6, $7)""",
+            uuid.UUID(user_id), session_id, agent, tool_name,
+            int(duration_ms), status, error,
+        )
+
+
+async def get_tool_usage_breakdown(user_id: str) -> list[dict]:
+    """Get tool-call counts + total time grouped by agent and tool_name.
+
+    Separate from token usage: tools don't always burn LLM tokens
+    (embedding rerank, S2/arXiv search, downloads) but still cost time.
+    """
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT agent, tool_name,
+                      COUNT(*)::int AS calls,
+                      SUM(duration_ms)::bigint AS total_duration_ms,
+                      COUNT(*) FILTER (WHERE status = 'error')::int AS errors
+               FROM tool_calls
+               WHERE user_id = $1
+               GROUP BY agent, tool_name
+               ORDER BY calls DESC""",
+            uuid.UUID(user_id),
+        )
+    return [
+        {
+            "agent": r["agent"],
+            "tool_name": r["tool_name"],
+            "calls": r["calls"],
+            "total_duration_ms": int(r["total_duration_ms"] or 0),
+            "errors": r["errors"],
+        }
+        for r in rows
+    ]
+
+
 async def check_quota(user_id: str) -> bool:
     usage = await get_user_usage(user_id)
     return usage["remaining"] > 0
