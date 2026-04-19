@@ -326,6 +326,37 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 case 'voice_stop':
                     this._stopVoiceRecording();
                     break;
+
+                case 'open_file': {
+                  const rawPath = typeof msg.path === 'string' ? msg.path : '';
+                  if (!rawPath) {
+                    break;
+                  }
+
+                  const workspacePath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+                  const resolvedPath = path.isAbsolute(rawPath)
+                    ? rawPath
+                    : workspacePath
+                      ? path.join(workspacePath, rawPath)
+                      : rawPath;
+
+                  try {
+                    await vscode.workspace.fs.stat(vscode.Uri.file(resolvedPath));
+                  } catch {
+                    vscode.window.showWarningMessage(`Could not find file: ${rawPath}`);
+                    break;
+                  }
+
+                  const document = await vscode.workspace.openTextDocument(resolvedPath);
+                  const editor = await vscode.window.showTextDocument(document, { preview: false, preserveFocus: false });
+                  const maxLine = Math.max(0, document.lineCount - 1);
+                  const startLine = Math.min(maxLine, Math.max(0, Number(msg.lineStart ?? 1) - 1));
+                  const endLine = Math.min(maxLine, Math.max(startLine, Number(msg.lineEnd ?? msg.lineStart ?? 1) - 1));
+                  const range = new vscode.Range(startLine, 0, endLine, document.lineAt(endLine).text.length);
+                  editor.selection = new vscode.Selection(startLine, 0, startLine, 0);
+                  editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+                  break;
+                }
             }
         });
     }
@@ -714,6 +745,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(mediaBase, 'style.css'));
         const logoUri = webview.asWebviewUri(vscode.Uri.joinPath(mediaBase, 'noteweave-symbol.jpg'));
         const wordmarkUri = webview.asWebviewUri(vscode.Uri.joinPath(mediaBase, 'noteweave-logo.png'));
+        const katexCssUri = webview.asWebviewUri(vscode.Uri.joinPath(mediaBase, 'katex', 'katex.min.css'));
+        const katexJsUri = webview.asWebviewUri(vscode.Uri.joinPath(mediaBase, 'katex', 'katex.min.js'));
         const nonce = _nonce();
 
         return /* html */ `<!DOCTYPE html>
@@ -723,7 +756,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'none';
              style-src ${webview.cspSource} 'unsafe-inline' https://api.fontshare.com https://cdn.fontshare.com;
-             font-src https://cdn.fontshare.com;
+             font-src ${webview.cspSource} https://cdn.fontshare.com data:;
              script-src 'nonce-${nonce}';
              connect-src ws: wss: http: https:;
              media-src mediastream:;
@@ -731,6 +764,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="preconnect" href="https://api.fontshare.com">
   <link href="${styleUri}" rel="stylesheet">
+  <link href="${katexCssUri}" rel="stylesheet">
+  <script nonce="${nonce}" src="${katexJsUri}"></script>
   <title>Noteweave</title>
 </head>
 <body>

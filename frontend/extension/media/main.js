@@ -21,6 +21,29 @@
     const fileCtxText  = document.getElementById('file-context-text');
     let _pipelineActive = false;
 
+    messagesEl?.addEventListener('click', (event) => {
+        const target = event.target instanceof Element ? event.target.closest('[data-file-link="true"]') : null;
+        if (!target) {
+            return;
+        }
+
+        event.preventDefault();
+        const filePath = target.getAttribute('data-file-path') || '';
+        const lineStart = parseInt(target.getAttribute('data-line-start') || '1', 10);
+        const lineEnd = parseInt(target.getAttribute('data-line-end') || String(lineStart), 10);
+
+        if (!filePath) {
+            return;
+        }
+
+        vscode.postMessage({
+            type: 'open_file',
+            path: filePath,
+            lineStart,
+            lineEnd,
+        });
+    });
+
     // ── Voice input (recording handled by extension host) ─────────────────
     let _voiceState = 'idle';
 
@@ -174,6 +197,9 @@
     let _lastNoteweaveEventEl = null;
     let _lastNoteweaveEventSessionIndex = -1;
     let _pendingNoteweaveEventKey = null;
+    const ANSWER_STATUS_STEPS = ['Analysing…', 'Pondering…', 'Connecting ideas…', 'Drafting response…'];
+    let _answerStatusInterval = null;
+    let _answerStatusIndex = 0;
 
     // ── Pipeline bar ──────────────────────────────────────────────────────────
     const AGENT_TO_STAGE = {
@@ -1152,40 +1178,15 @@
                 // Skip rendering entirely if action is ask_user — the action block shows the question
                 if (actionText === 'ask_user') { break; }
 
-                const thoughtDiv = document.createElement('div');
-                thoughtDiv.className = 'step-block thought-block';
-
                 if (thoughtText) {
-                    const tEl = document.createElement('div');
-                    tEl.className = 'thought-text';
-                    tEl.textContent = thoughtText;
-                    thoughtDiv.appendChild(tEl);
-                }
-                if (actionText) {
-                    // Render action as a mini tool card instead of plain text
-                    const info = TOOL_LABELS[actionText] || { label: actionText, desc: '' };
-                    const aEl = document.createElement('div');
-                    aEl.className = 'tool-block';
-                    aEl.setAttribute('data-tool', actionText);
-                    aEl.innerHTML = `
-                        <div class="tool-row">
-                            <span class="tool-dot"></span>
-                            <div class="tool-content">
-                                <div class="tool-label-row">
-                                    <span class="tool-label">${escapeHtml(info.label)}</span>
-                                    <span class="tool-desc">${escapeHtml(info.desc)}</span>
-                                </div>
-                            </div>
-                        </div>`;
-                    thoughtDiv.appendChild(aEl);
+                    const div = document.createElement('div');
+                    div.className = 'msg nw-response';
+                    div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(thoughtText)}</div>`;
+                    renderPendingKatex(div);
+                    _groupAppend(div);
+                    _lastThoughtDiv = div;
                 }
 
-                if (_currentGroupContent) {
-                    _currentGroupContent.appendChild(thoughtDiv);
-                } else {
-                    messagesEl.appendChild(thoughtDiv);
-                }
-                _lastThoughtDiv = thoughtDiv;
                 scrollToBottom();
                 break;
             }
@@ -1205,8 +1206,9 @@
                     }
                     // Show question prominently + enable input
                     const qDiv = document.createElement('div');
-                    qDiv.className = 'ask-user-block';
-                    qDiv.textContent = question;
+                    qDiv.className = 'msg nw-response';
+                    qDiv.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer"><div class="answer-content">${renderFormattedMessage(question)}</div></div>`;
+                    renderPendingKatex(qDiv);
                     if (_currentGroupContent) {
                         _currentGroupContent.appendChild(qDiv);
                     } else {
@@ -1371,7 +1373,6 @@
                 hideTypingIndicator();
                 finalizeStream();
                 sendBtn.disabled = false;
-                appendSystemMessage(msg.message);
                 setStatus('done', 'done');
                 setAgent('system');
                 if (_currentGroup) { _currentGroup.classList.add('done'); }
@@ -1427,6 +1428,40 @@
                 statusBadge.title = 'All services are operational';
             }
         }
+    }
+
+    function getNextAnswerStatus() {
+        const value = ANSWER_STATUS_STEPS[_answerStatusIndex % ANSWER_STATUS_STEPS.length];
+        _answerStatusIndex += 1;
+        return value;
+    }
+
+    function setAnswerCardStatus(root, statusText) {
+        if (!root) {
+            return;
+        }
+        const label = root.querySelector('.answer-status-pill');
+        if (label) {
+            label.textContent = statusText || 'Thinking…';
+        }
+    }
+
+    function stopAnswerStatusUpdates(finalStatus) {
+        if (_answerStatusInterval) {
+            clearInterval(_answerStatusInterval);
+            _answerStatusInterval = null;
+        }
+        if (currentStreamMsg) {
+            setAnswerCardStatus(currentStreamMsg, finalStatus || 'Answer ready');
+        }
+    }
+
+    function startAnswerStatusUpdates(root) {
+        stopAnswerStatusUpdates();
+        setAnswerCardStatus(root, getNextAnswerStatus());
+        _answerStatusInterval = setInterval(() => {
+            setAnswerCardStatus(root, getNextAnswerStatus());
+        }, 1600);
     }
 
     // ── DOM helpers ───────────────────────────────────────────────────────────
@@ -1527,6 +1562,13 @@
         const div = document.createElement('div');
         div.className = 'msg user';
         div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}</div>`;
+        // Add separator before user message if there's prior content
+        const container = _currentGroupContent || messagesEl;
+        if (container.children.length > 0) {
+            const sep = document.createElement('hr');
+            sep.className = 'msg-separator';
+            container.appendChild(sep);
+        }
         if (_currentGroupContent) {
             _currentGroupContent.appendChild(div);
         } else {
@@ -1574,7 +1616,7 @@
         row.className = 'agent-switch-row streaming';
         row.innerHTML = `<span class="agent-group-dot ${escapeHtml(agent)}"></span>
             <span class="agent-switch-name">${escapeHtml(agent)}</span>
-            <span class="agent-switch-desc">— ${escapeHtml(description)}</span>`;
+            <span class="agent-switch-desc">${escapeHtml(description)}</span>`;
 
         const content = document.createElement('div');
         content.className = 'agent-group-content';
@@ -1599,7 +1641,7 @@
             <div class="agent-switch-row">
                 <span class="agent-group-dot ${escapeHtml(agent)}"></span>
                 <span class="agent-switch-name">${escapeHtml(agent)}</span>
-                <span class="agent-switch-desc">— ${escapeHtml(description)}</span>
+                <span class="agent-switch-desc">${escapeHtml(description)}</span>
             </div>
             <div class="agent-group-content"></div>`;
         messagesEl.appendChild(group);
@@ -1614,12 +1656,16 @@
         if (!currentStreamMsg || currentStreamMsg.dataset.agent !== agent) {
             finalizeStream();
             currentStreamMsg = document.createElement('div');
-            currentStreamMsg.className = 'msg agent';
+            currentStreamMsg.className = 'msg nw-response nw-streaming';
             currentStreamMsg.dataset.agent = agent;
-            currentStreamMsg.innerHTML = `<div class="msg-role">${escapeHtml(agent)}</div><div class="msg-body streaming"></div>`;
+            currentStreamMsg.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: 'Analysing…', streaming: true })}</div>`;
             _groupAppend(currentStreamMsg);
+            startAnswerStatusUpdates(currentStreamMsg);
         }
-        currentStreamMsg.querySelector('.msg-body').textContent += text;
+        const contentEl = currentStreamMsg.querySelector('.answer-content');
+        if (contentEl) {
+            contentEl.textContent += text;
+        }
         scrollBottom();
     }
 
@@ -1627,12 +1673,19 @@
         if (currentStreamMsg) {
             const body = currentStreamMsg.querySelector('.msg-body');
             if (body) {
-                body.classList.remove('streaming');
-                const finalText = body.textContent || '';
+                stopAnswerStatusUpdates();
+                body.classList.remove('streaming', 'streaming-answer');
+                currentStreamMsg.classList.remove('nw-streaming');
+                const liveContent = currentStreamMsg.querySelector('.answer-content');
+                const finalText = liveContent?.textContent || '';
                 if (shouldSuppressNoteweaveStatusText(finalText)) {
                     currentStreamMsg.remove();
+                } else if (_isSearchStatus(finalText)) {
+                    // Silently suppress search status messages
+                    currentStreamMsg.remove();
                 } else {
-                    body.innerHTML = renderFormattedMessage(finalText);
+                    body.innerHTML = renderAssistantAnswer(finalText);
+                    renderPendingKatex(body);
                     body.classList.add('formatted-answer');
                     currentSessionMsgs.push({
                         type: 'agent',
@@ -1646,11 +1699,22 @@
         if (_currentSwitchRow) { _currentSwitchRow.classList.remove('streaming'); }
     }
 
+    // Detect search-status messages that should be hidden
+    const _SEARCH_STATUS_RE = /^\s*(?:Searching papers|Searching datasets|searching papers|searching datasets)/i;
+
+    function _isSearchStatus(text) {
+        return _SEARCH_STATUS_RE.test(String(text || ''));
+    }
+
     function appendAgentMessage(agent, text) {
         if (isHiddenSystemAgent(agent)) {
             return;
         }
         if (shouldSuppressNoteweaveStatusText(text)) {
+            return;
+        }
+        if (_isSearchStatus(text)) {
+            // Silently suppress search status messages
             return;
         }
         _appendAgentMsgEl(agent, text);
@@ -1664,8 +1728,9 @@
         }
         resetNoteweaveEventDedup();
         const div = document.createElement('div');
-        div.className = 'msg agent';
-        div.innerHTML = `<div class="msg-role">${escapeHtml(agent)}</div><div class="msg-body formatted-answer">${renderFormattedMessage(text)}</div>`;
+        div.className = 'msg nw-response';
+        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(text)}</div>`;
+        renderPendingKatex(div);
         _groupAppend(div);
     }
 
@@ -1708,39 +1773,148 @@
         } catch (_) { return argsJson; }
     }
 
+    function _parseWriteFileArgs(argsJson) {
+        try {
+            const parsed = JSON.parse(argsJson);
+            return {
+                path: parsed.path || '',
+                content: parsed.content != null ? String(parsed.content) : '',
+            };
+        } catch (_) {
+            return { path: '', content: '' };
+        }
+    }
+
+    function _isCompactMarkdownWrite(tool, argsJson) {
+        if (tool !== 'write_file') {
+            return false;
+        }
+        const parsed = _parseWriteFileArgs(argsJson);
+        return /\.md$/i.test(parsed.path || '');
+    }
+
+    function _inferWriteAction(resultText) {
+        const normalized = String(resultText || '').trim().toLowerCase();
+        if (!normalized) {
+            return 'Saving';
+        }
+        if (/\b(created|made|new file)\b/.test(normalized)) {
+            return 'Made';
+        }
+        if (/\b(updated|edited|modified|rewrote|patched)\b/.test(normalized)) {
+            return 'Updated';
+        }
+        if (/\b(wrote|saved|written)\b/.test(normalized)) {
+            return 'Saved';
+        }
+        return 'Saved';
+    }
+
+    // Action verbs per tool (active vs done)
+    const _TOOL_ACTIONS = {
+        read_file:   { active: 'Reading',  done: 'Read' },
+        list_files:  { active: 'Listing',  done: 'Listed' },
+        write_file:  { active: 'Saving',   done: 'Saved' },
+        grep_file:   { active: 'Searching in', done: 'Searched' },
+        grep:        { active: 'Searching', done: 'Searched' },
+        bash:        { active: 'Running',  done: 'Ran' },
+        run_code:    { active: 'Running',  done: 'Ran' },
+        run_extractor: { active: 'Extracting', done: 'Extracted' },
+        run_bfts:    { active: 'Running BFTS', done: 'Ran BFTS' },
+        bfts_query:  { active: 'Querying',   done: 'Queried' },
+        bfts_stop:   { active: 'Stopping',   done: 'Stopped' },
+        bfts_status: { active: 'Checking',   done: 'Checked' },
+        prepare_bfts:{ active: 'Preparing',  done: 'Prepared' },
+    };
+
+    // File icon (lucide "file-text" outline)
+    const _FILE_ICON_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+    const _TERMINAL_ICON_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>';
+
+    function _filePillHtml(path, openable) {
+        const safePath = String(path || '').trim() || 'file';
+        const attrs = openable
+            ? `data-file-link="true" data-file-path="${escapeAttribute(safePath)}" data-line-start="1" data-line-end="1"`
+            : '';
+        const tag = openable ? 'button' : 'span';
+        const typeAttr = openable ? 'type="button"' : '';
+        return `<${tag} ${typeAttr} class="nw-file-pill" ${attrs}><span class="nw-file-pill-path">${escapeHtml(safePath)}</span></${tag}>`;
+    }
+
+    function _commandPillHtml(cmd) {
+        const safe = String(cmd || '').trim() || 'command';
+        const display = safe.length > 60 ? safe.slice(0, 57) + '…' : safe;
+        return `<span class="nw-file-pill nw-cmd-pill">${_TERMINAL_ICON_SVG}<span class="nw-file-pill-path">${escapeHtml(display)}</span></span>`;
+    }
+
+    function _toolPathFromArgs(tool, argsJson) {
+        try {
+            const parsed = JSON.parse(argsJson);
+            if (tool === 'read_file' || tool === 'write_file' || tool === 'list_files') return parsed.path || '';
+            if (tool === 'grep_file') return parsed.path || '';
+            if (tool === 'prepare_bfts') return parsed.experiment_dir || parsed.path || '';
+            return '';
+        } catch (_) { return ''; }
+    }
+
+    function _toolCommandFromArgs(tool, argsJson) {
+        try {
+            const parsed = JSON.parse(argsJson);
+            if (tool === 'bash' || tool === 'run_code') return parsed.command || '';
+            if (tool === 'grep' || tool === 'grep_file') return parsed.pattern || '';
+            if (tool === 'run_bfts') return parsed.config || 'bfts_config.yaml';
+            if (tool === 'bfts_query') return parsed.target || '';
+            return '';
+        } catch (_) { return ''; }
+    }
+
+    function _renderToolActionRow(tool, argsJson, state) {
+        // state: 'active' | 'done'
+        const verbs = _TOOL_ACTIONS[tool] || { active: tool, done: tool };
+        const verb = verbs[state] || verbs.active;
+        const filePath = _toolPathFromArgs(tool, argsJson);
+        const command  = _toolCommandFromArgs(tool, argsJson);
+        let chip = '';
+        if (filePath) {
+            // Files are openable for read/write/list
+            const openable = ['read_file', 'write_file', 'list_files', 'grep_file'].includes(tool);
+            chip = _filePillHtml(filePath, openable);
+        } else if (command) {
+            chip = _commandPillHtml(command);
+        } else {
+            chip = `<span class="nw-file-pill nw-cmd-pill">${_TERMINAL_ICON_SVG}<span class="nw-file-pill-path">${escapeHtml(tool)}</span></span>`;
+        }
+        const checkIcon = state === 'done' ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px"><polyline points="20 6 9 17 4 12"></polyline></svg>' : '';
+        return `<span class="nw-action-verb">${checkIcon}${escapeHtml(verb)}</span>${chip}`;
+    }
+
     function appendToolCall(_agent, tool, argsJson) {
         hideTypingIndicator();
         finalizeStream();
         resetNoteweaveEventDedup();
-        const info = TOOL_LABELS[tool] || { label: tool, desc: '' };
-        const descText = info.desc || _toolInputDisplay(tool, argsJson).slice(0, 60);
+
+        // Suppress tool calls that just duplicate the actual chat response
+        const HIDDEN_TOOLS = ['chat', 'route_to_agent', 'ask_user', 'search_papers', 'search_datasets'];
+        if (HIDDEN_TOOLS.includes(tool)) {
+            _lastToolBlock = null;
+            return;
+        }
 
         const block = document.createElement('div');
-        block.className = 'tool-block';
+        block.className = 'tool-block nw-tool';
         block.setAttribute('data-tool', tool);
-        block.innerHTML = `
-            <div class="tool-row">
-                <span class="tool-dot"></span>
-                <div class="tool-content">
-                    <div class="tool-label-row">
-                        <span class="tool-label">${escapeHtml(info.label)}</span>
-                        <span class="tool-desc">${escapeHtml(descText)}</span>
-                        <span class="tool-status tool-spinner">…</span>
-                    </div>
-                    <div class="tool-out hidden">
-                        <span class="tool-section-tag">OUT</span>
-                        <pre class="tool-out-text"></pre>
-                    </div>
-                </div>
-            </div>`;
+        block.dataset.argsJson = argsJson || '';
 
-        // Click label row to toggle output
-        block.querySelector('.tool-label-row').addEventListener('click', () => {
-            const out = block.querySelector('.tool-out');
-            if (out && out.querySelector('.tool-out-text').textContent) {
-                out.classList.toggle('hidden');
+        // Deduplicate: if same tool+path as the previous tool block, replace it
+        const newPath = _toolPathFromArgs(tool, argsJson);
+        if (_lastToolBlock && _lastToolBlock.getAttribute('data-tool') === tool && newPath) {
+            const prevPath = _toolPathFromArgs(tool, _lastToolBlock.dataset.argsJson || '');
+            if (prevPath === newPath) {
+                _lastToolBlock.remove();
             }
-        });
+        }
+
+        block.innerHTML = `<div class="nw-tool-row">${_renderToolActionRow(tool, argsJson, 'active')}</div>`;
 
         _groupAppend(block);
         _lastToolBlock = block;
@@ -1749,14 +1923,12 @@
 
     function appendToolResult(_tool, result) {
         if (!_lastToolBlock) { return; }
-        const status = _lastToolBlock.querySelector('.tool-status');
-        if (status) { status.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'; status.className = 'tool-status tool-done'; }
-        const outText = _lastToolBlock.querySelector('.tool-out-text');
-        const outDiv = _lastToolBlock.querySelector('.tool-out');
-        if (outText && outDiv) {
-            outText.textContent = result;
-            // Auto-expand if short
-            if (result.length < 400) { outDiv.classList.remove('hidden'); }
+        const tool = _lastToolBlock.getAttribute('data-tool') || '';
+        const argsJson = _lastToolBlock.dataset.argsJson || '';
+        const row = _lastToolBlock.querySelector('.nw-tool-row');
+        if (row) {
+            row.innerHTML = _renderToolActionRow(tool, argsJson, 'done');
+            _lastToolBlock.classList.add('done');
         }
         _lastToolBlock = null;
         scrollBottom();
@@ -1796,13 +1968,61 @@
         scrollBottom();
     }
 
+    function buildSessionTlDr() {
+        const candidateTexts = currentSessionMsgs
+            .filter((entry) => entry && (entry.type === 'agent' || entry.type === 'draft'))
+            .map((entry) => extractTlDr(entry.text || '').content)
+            .map((text) => String(text || '').trim())
+            .filter(Boolean)
+            .filter((text) => !/^(searching papers|routing to agent|searching datasets|preparing|status update|logged in successfully|logged out successfully)\b/i.test(text));
+
+        const sourceText = candidateTexts.join('\n\n').trim();
+        if (!sourceText) {
+            return '';
+        }
+
+        const flattened = sourceText
+            .replace(/```[\s\S]*?```/g, ' ')
+            .replace(/#{1,6}\s+/g, '')
+            .replace(/[*_`>#-]/g, ' ')
+            .replace(/\[[^\]]+\]\(([^)]+)\)/g, '$1')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+        if (!flattened) {
+            return '';
+        }
+
+        const sentences = flattened.match(/[^.!?]+(?:[.!?]+|$)/g)?.map((part) => part.trim()).filter(Boolean) || [flattened];
+        const summary = sentences.slice(0, 3).join(' ').trim() || flattened;
+        return summary.length > 280 ? `${summary.slice(0, 277).trimEnd()}…` : summary;
+    }
+
+    function appendSessionTlDr() {
+        resetNoteweaveEventDedup();
+        const div = document.createElement('div');
+        div.className = 'msg system session-summary-msg';
+        div.innerHTML = `
+            <div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div>
+            <div class="msg-body">completed</div>`;
+        messagesEl.appendChild(div);
+        currentSessionMsgs.push({ type: 'system', text: 'completed' });
+        scrollBottom();
+    }
+
     function _appendSystemMsgEl(text) {
         const eventKey = classifyNoteweaveEvent(text);
         const reused = !!eventKey && _lastNoteweaveEventEl && _lastNoteweaveEventKey === eventKey;
         const div = reused ? _lastNoteweaveEventEl : document.createElement('div');
-        div.className = 'msg system';
         const shouldFormat = shouldFormatRichText(text);
-        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body${shouldFormat ? ' formatted-answer' : ''}">${shouldFormat ? renderFormattedMessage(text) : escapeHtml(text)}</div>`;
+        if (shouldFormat) {
+            div.className = 'msg nw-response';
+            div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(text)}</div>`;
+        } else {
+            div.className = 'msg system';
+            div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
+        }
+        if (shouldFormat) { renderPendingKatex(div); }
         if (!reused) {
             messagesEl.appendChild(div);
         }
@@ -1875,7 +2095,9 @@
     }
 
     function scrollBottom() {
-        messagesEl.scrollTop = messagesEl.scrollHeight;
+        requestAnimationFrame(() => {
+            messagesEl.scrollTop = messagesEl.scrollHeight;
+        });
     }
 
     // ── Dataset picker ────────────────────────────────────────────────────────
@@ -2006,65 +2228,380 @@
             .replace(/"/g, '&quot;');
     }
 
+    function escapeAttribute(str) {
+        return escapeHtml(str).replace(/'/g, '&#39;');
+    }
+
     function shouldFormatRichText(text) {
         const value = String(text || '');
         return /(^|\s)#{1,6}\s|\*\*[^*]+\*\*|(^|\n)\s*[-*+]\s|(^|\n)\s*\d+[.)]\s|`[^`]+`|\n\n/.test(value);
     }
 
-    function formatInlineMarkdown(text) {
-        let html = escapeHtml(text);
-        html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
-        html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-        html = html.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
-        return html;
+    const FILE_PATH_PATTERN = /(^|[^\w/.-])((?:~\/|\/|\.\.\/|\.\/)?(?:[\w.-]+\/)*[\w.-]+\.[\w-]{1,10})(?::(\d+)(?:-(\d+))?)?(?=$|[^\w/.-])/g;
+
+    function createFileLink(match, prefix, filePath, lineStart, lineEnd) {
+        if (!filePath || /^https?:/i.test(filePath) || filePath.includes('@')) {
+            return match;
+        }
+
+        const hasDirectoryHint = filePath.includes('/') || filePath.startsWith('.') || filePath.startsWith('~');
+        const looksCodeLike = /\.(c|cc|cpp|cs|css|go|html|java|js|json|jsx|kt|mjs|md|php|py|rb|rs|scss|sh|sql|swift|tsx?|txt|vue|xml|yaml|yml)$/i.test(filePath);
+        if (!hasDirectoryHint && !looksCodeLike) {
+            return match;
+        }
+
+        const start = lineStart ? parseInt(lineStart, 10) : 1;
+        const end = lineEnd ? parseInt(lineEnd, 10) : start;
+        const label = `${filePath}${lineStart ? `:${lineStart}${lineEnd ? `-${lineEnd}` : ''}` : ''}`;
+
+        return `${prefix}<a href="#" class="file-path-link" data-file-link="true" data-file-path="${escapeAttribute(filePath)}" data-line-start="${start}" data-line-end="${end}">${escapeHtml(label)}</a>`;
     }
 
-    function renderFormattedMessage(text) {
-        const normalized = String(text || '')
+    function autoLinkFilePaths(text) {
+        return text.replace(FILE_PATH_PATTERN, createFileLink);
+    }
+
+    function splitLongParagraph(text) {
+        const normalized = String(text || '').replace(/\s+/g, ' ').trim();
+        if (!normalized) {
+            return [];
+        }
+
+        const sentences = normalized.match(/[^.!?]+(?:[.!?]+|$)/g)?.map((part) => part.trim()).filter(Boolean) || [normalized];
+        if (sentences.length <= 2 && normalized.length <= 220) {
+            return [normalized];
+        }
+
+        const chunks = [];
+        let current = '';
+        for (const sentence of sentences) {
+            const next = current ? `${current} ${sentence}` : sentence;
+            if (current && next.length > 220) {
+                chunks.push(current);
+                current = sentence;
+            } else {
+                current = next;
+            }
+        }
+        if (current) {
+            chunks.push(current);
+        }
+        return chunks;
+    }
+
+    function maybeRenderPaperList(lines) {
+        const cleanedLines = (lines || []).map((line) => String(line || '').trim()).filter(Boolean);
+        if (cleanedLines.length < 2) {
+            return null;
+        }
+
+        const citationLike = cleanedLines.filter((line) => /\b(19|20)\d{2}\b/.test(line) || /^\d+[.)]\s+/.test(line) || /\bdoi\b|arxiv|conference|journal/i.test(line));
+        if (citationLike.length < 2) {
+            return null;
+        }
+
+        const bookSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
+        const items = cleanedLines.map((line) => {
+            const clean = line.replace(/^\d+[.)]\s+/, '');
+            const title = formatInlineMarkdown(clean);
+            return `<li><span class="nw-paper-pill">${bookSvg}<span class="nw-paper-pill-title">${title}</span></span></li>`;
+        });
+        return `<ul class="paper-list">${items.join('')}</ul>`;
+    }
+
+    function formatLeadLabel(text) {
+        const match = String(text || '').match(/^([A-Za-z][A-Za-z\s]{1,30}):\s+(.+)$/);
+        if (!match) {
+            return formatInlineMarkdown(text);
+        }
+
+        return `<span class="inline-label">${escapeHtml(match[1])}</span> ${formatInlineMarkdown(match[2])}`;
+    }
+
+    function extractTlDr(text) {
+        const lines = String(text || '').split('\n');
+        let explicit = '';
+        const keptLines = [];
+
+        for (const line of lines) {
+            const match = line.match(/^\s*(tl;dr|tldr)\s*[:\-–]?\s*(.*)$/i);
+            if (match) {
+                explicit = explicit || match[2].trim();
+                continue;
+            }
+            keptLines.push(line);
+        }
+
+        const content = keptLines.join('\n').trim();
+        if (explicit) {
+            return { content, summary: explicit };
+        }
+
+        const flattened = content
+            .replace(/```[\s\S]*?```/g, ' ')
+            .replace(/#{1,6}\s+/g, '')
+            .replace(/[*_`>#-]/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+        const summary = flattened.match(/[^.!?]+(?:[.!?]+|$)/g)?.slice(0, 2).join(' ').trim() || flattened;
+        return {
+            content,
+            summary: summary.length > 220 ? `${summary.slice(0, 217).trimEnd()}…` : summary,
+        };
+    }
+
+    function formatInlineMarkdown(text) {
+        let html = escapeHtml(text);
+        const placeholders = [];
+
+        html = html.replace(/`([^`]+)`/g, (_match, code) => {
+            const token = `\u0002INLINE${placeholders.length}\u0002`;
+            placeholders.push(`<code>${code}</code>`);
+            return token;
+        });
+
+        html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, url) => {
+            if (!/^(https?:|mailto:)/i.test(url)) { return match; }
+            const token = `\u0002INLINE${placeholders.length}\u0002`;
+            const linkSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
+            placeholders.push(`<a class="nw-link-pill" href="${url}" target="_blank" rel="noopener noreferrer">${linkSvg}<span class="nw-link-pill-text">${label}</span></a>`);
+            return token;
+        });
+        html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+        html = html.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
+        html = autoLinkFilePaths(html);
+
+        // Convert bare URLs into link pills
+        html = html.replace(/(?:^|\s)(https?:\/\/[^\s<]+)/g, (_m, url) => {
+            const display = url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+            const short = display.length > 50 ? display.slice(0, 47) + '…' : display;
+            const linkSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
+            const token = `\u0002INLINE${placeholders.length}\u0002`;
+            placeholders.push(` <a class="nw-link-pill" href="${url}" target="_blank" rel="noopener noreferrer">${linkSvg}<span class="nw-link-pill-text">${short}</span></a>`);
+            return token;
+        });
+
+        return html.replace(/\u0002INLINE(\d+)\u0002/g, (_match, index) => placeholders[parseInt(index, 10)] || '');
+    }
+
+    function renderAssistantAnswer(text, options) {
+        const opts = options || {};
+        const extracted = extractTlDr(text);
+        const bodyHtml = renderFormattedMessage(extracted.content, { collapsibleHeadings: false });
+        const contentClass = opts.streaming ? 'answer-content answer-content-live' : 'answer-content';
+        const statusHtml = opts.streaming ? `<div class="answer-status-pill">${escapeHtml(opts.statusText || 'Thinking…')}</div>` : '';
+        return `${statusHtml}<div class="${contentClass}">${bodyHtml}</div>`;
+    }
+
+    // ── LaTeX / KaTeX support ────────────────────────────────────────────────
+    // Pending math expressions registered during render; consumed by
+    // renderPendingKatex() once the HTML is in the DOM. Lives in the closure so
+    // IDs stay stable across calls.
+    const _pendingKatex = new Map();
+    let _pendingKatexSeq = 0;
+
+    function _registerKatex(expr, display) {
+        const id = 'kx_' + (++_pendingKatexSeq);
+        _pendingKatex.set(id, { expr: expr, display: !!display });
+        return id;
+    }
+
+    function renderPendingKatex(root) {
+        if (!root || typeof katex === 'undefined') { return; }
+        const pending = root.querySelectorAll('.katex-pending');
+        pending.forEach((el) => {
+            const id = el.getAttribute('data-kx');
+            const entry = id ? _pendingKatex.get(id) : null;
+            if (!entry) { return; }
+            try {
+                katex.render(entry.expr, el, {
+                    displayMode: entry.display,
+                    throwOnError: false,
+                    strict: 'ignore',
+                    output: 'html',
+                });
+                el.classList.remove('katex-pending');
+            } catch (_e) {
+                // Fall back to the raw source so users still see the intent.
+                el.textContent = (entry.display ? '$$' : '$') + entry.expr + (entry.display ? '$$' : '$');
+                el.classList.remove('katex-pending');
+                el.classList.add('katex-error');
+            } finally {
+                _pendingKatex.delete(id);
+            }
+        });
+    }
+
+    function renderFormattedMessage(text, options) {
+        const opts = options || {};
+        const collapsibleHeadings = false; // always flat — no collapsible sections
+
+        let normalized = String(text || '')
             .replace(/\r\n/g, '\n')
             .replace(/\r/g, '\n')
-            .replace(/\s(#{1,6}\s+)/g, '\n\n$1')
             .trim();
 
         if (!normalized) {
             return '';
         }
 
-        const blocks = normalized.split(/\n\s*\n/).filter(Boolean);
-        const htmlBlocks = [];
+        // Pull fenced code blocks out first so their internal blank lines / markers don't confuse the parser.
+        const codeBlocks = [];
+        normalized = normalized.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (_m, lang, code) => {
+            const idx = codeBlocks.length;
+            codeBlocks.push({ lang: lang || '', code: code.replace(/\n$/, '') });
+            return `\u0000CODE${idx}\u0000`;
+        });
 
-        for (const block of blocks) {
-            const lines = block.split('\n').map(line => line.trim()).filter(Boolean);
-            if (!lines.length) {
-                continue;
+        // Extract math AFTER code blocks so `$…$` inside code is preserved literally.
+        // Order matters: display math ($$…$$) before inline ($…$) so the inline regex
+        // doesn't greedily swallow a display pair.
+        normalized = normalized.replace(/\$\$([\s\S]+?)\$\$/g, (_m, expr) => {
+            const id = _registerKatex(expr.trim(), true);
+            return `\u0001K${id}\u0001`;
+        });
+        // Inline math: delimiters must hug non-whitespace (keeps "$50 and $100" safe)
+        // and content may not span newlines or contain another `$`.
+        normalized = normalized.replace(/\$(?!\s)([^\$\n]+?)(?<!\s)\$/g, (_m, expr) => {
+            const id = _registerKatex(expr, false);
+            return `\u0001K${id}\u0001`;
+        });
+
+        const lines = normalized.split('\n');
+        const BLOCK_START = /^(\s*)(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s?|-{3,}$|\*{3,}$|_{3,}$|<!--|\u0000CODE\d+\u0000)/;
+
+        // Stack of open collapsible sections (one per heading level). Non-heading blocks
+        // are attached to the deepest open section, or to the root if nothing is open.
+        const rootParts = [];
+        const stack = [];
+
+        function appendPart(html) {
+            if (stack.length) {
+                stack[stack.length - 1].parts.push(html);
+            } else {
+                rootParts.push(html);
             }
-
-            if (lines.every(line => /^[-*+]\s+/.test(line))) {
-                htmlBlocks.push(`<ul>${lines.map(line => `<li>${formatInlineMarkdown(line.replace(/^[-*+]\s+/, ''))}</li>`).join('')}</ul>`);
-                continue;
-            }
-
-            if (lines.every(line => /^\d+[.)]\s+/.test(line))) {
-                htmlBlocks.push(`<ol>${lines.map(line => `<li>${formatInlineMarkdown(line.replace(/^\d+[.)]\s+/, ''))}</li>`).join('')}</ol>`);
-                continue;
-            }
-
-            const headingMatch = lines.length === 1 ? lines[0].match(/^(#{1,6})\s+(.*)$/) : null;
-            if (headingMatch) {
-                const level = Math.min(headingMatch[1].length + 1, 6);
-                htmlBlocks.push(`<h${level}>${formatInlineMarkdown(headingMatch[2])}</h${level}>`);
-                continue;
-            }
-
-            if (lines.every(line => /^>\s?/.test(line))) {
-                const quote = lines.map(line => formatInlineMarkdown(line.replace(/^>\s?/, ''))).join(' ');
-                htmlBlocks.push(`<blockquote>${quote}</blockquote>`);
-                continue;
-            }
-
-            htmlBlocks.push(`<p>${formatInlineMarkdown(lines.join(' '))}</p>`);
         }
 
-        return htmlBlocks.join('');
+        function closeToLevel(level) {
+            while (stack.length && stack[stack.length - 1].level >= level) {
+                const top = stack.pop();
+                const inner = top.parts.join('');
+                const closed = `<details open class="md-section"><summary class="md-section-summary"><h${top.hLevel} class="md-section-title">${top.title}</h${top.hLevel}></summary><div class="md-section-body">${inner}</div></details>`;
+                if (stack.length) {
+                    stack[stack.length - 1].parts.push(closed);
+                } else {
+                    rootParts.push(closed);
+                }
+            }
+        }
+
+        let i = 0;
+        while (i < lines.length) {
+            const raw = lines[i];
+            const line = raw.trim();
+
+            if (!line) { i++; continue; }
+
+            // Swallow HTML comments entirely — they're metadata, not content.
+            if (line.startsWith('<!--')) {
+                while (i < lines.length && !lines[i].includes('-->')) { i++; }
+                i++; // consume the closing line
+                continue;
+            }
+
+            // Fenced code placeholder
+            const codeMatch = line.match(/^\u0000CODE(\d+)\u0000$/);
+            if (codeMatch) {
+                const entry = codeBlocks[parseInt(codeMatch[1], 10)];
+                const langAttr = entry.lang ? ` data-lang="${escapeHtml(entry.lang)}"` : '';
+                appendPart(`<pre class="md-code"${langAttr}><code>${escapeHtml(entry.code)}</code></pre>`);
+                i++; continue;
+            }
+
+            // Heading (single line)
+            const headingMatch = line.match(/^(#{1,6})\s+(.*)$/);
+            if (headingMatch) {
+                const level = headingMatch[1].length;           // 1..6
+                const hLevel = Math.min(level + 1, 6);          // visual tag — keep old scale
+                const title = formatInlineMarkdown(headingMatch[2]);
+                if (collapsibleHeadings) {
+                    closeToLevel(level);
+                    stack.push({ level, hLevel, title, parts: [] });
+                } else {
+                    appendPart(`<h${hLevel}>${title}</h${hLevel}>`);
+                }
+                i++; continue;
+            }
+
+            // Horizontal rule
+            if (/^(-{3,}|\*{3,}|_{3,})$/.test(line)) {
+                appendPart('<hr>');
+                i++; continue;
+            }
+
+            // Unordered list — gather consecutive items
+            if (/^[-*+]\s+/.test(line)) {
+                const items = [];
+                while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
+                    items.push(`<li>${formatInlineMarkdown(lines[i].trim().replace(/^[-*+]\s+/, ''))}</li>`);
+                    i++;
+                }
+                appendPart(`<ul>${items.join('')}</ul>`);
+                continue;
+            }
+
+            // Ordered list — gather consecutive items
+            if (/^\d+[.)]\s+/.test(line)) {
+                const items = [];
+                while (i < lines.length && /^\d+[.)]\s+/.test(lines[i].trim())) {
+                    items.push(`<li>${formatInlineMarkdown(lines[i].trim().replace(/^\d+[.)]\s+/, ''))}</li>`);
+                    i++;
+                }
+                appendPart(`<ol>${items.join('')}</ol>`);
+                continue;
+            }
+
+            // Blockquote
+            if (/^>\s?/.test(line)) {
+                const quoteLines = [];
+                while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+                    quoteLines.push(formatInlineMarkdown(lines[i].trim().replace(/^>\s?/, '')));
+                    i++;
+                }
+                appendPart(`<blockquote>${quoteLines.join(' ')}</blockquote>`);
+                continue;
+            }
+
+            // Paragraph — collect until blank line or a new block starts
+            const paraLines = [line];
+            i++;
+            while (i < lines.length) {
+                const next = lines[i].trim();
+                if (!next) { break; }
+                if (BLOCK_START.test(next)) { break; }
+                paraLines.push(next);
+                i++;
+            }
+            const paperList = maybeRenderPaperList(paraLines);
+            if (paperList) {
+                appendPart(paperList);
+                continue;
+            }
+
+            const paragraphText = paraLines.join(' ');
+            const segments = splitLongParagraph(paragraphText);
+            appendPart(segments.map((segment) => `<p>${formatLeadLabel(segment)}</p>`).join(''));
+        }
+
+        closeToLevel(0);
+
+        // Swap math placeholders for spans that renderPendingKatex will fill in.
+        return rootParts.join('').replace(/\u0001K(kx_\d+)\u0001/g, (_m, id) => {
+            const entry = _pendingKatex.get(id);
+            const display = entry && entry.display ? '1' : '0';
+            return `<span class="katex-pending" data-kx="${id}" data-display="${display}"></span>`;
+        });
     }
 })();
