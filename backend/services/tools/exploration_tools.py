@@ -194,13 +194,52 @@ def download_and_read_tool(agent_name: str) -> Tool:
         from services.search.download_manager import DownloadManager
         from services.search.config import SearchConfig
 
-        # Construct a Paper object from params or found_papers state
+        # Resolve the requested paper from the agent's previous search results.
+        # Match order: (1) exact arxiv_id, (2) case-insensitive title equality,
+        # (3) fuzzy title ratio >= 0.75. Keeps the happy path cheap but tolerant
+        # of minor wording drift when the LLM paraphrases the title.
         paper = None
         found = session.state.get("found_papers", [])
-        for fp in found:
-            if fp.get("title", "").lower() == title.lower() or (
-                arxiv_id and fp.get("arxiv_id") == arxiv_id
-            ):
+
+        def _norm(s: str) -> str:
+            return " ".join((s or "").lower().split())
+
+        if arxiv_id:
+            for fp in found:
+                if fp.get("arxiv_id") == arxiv_id:
+                    paper = Paper(
+                        paper_id=fp.get("arxiv_id") or fp.get("doi") or fp.get("title", ""),
+                        title=fp.get("title", title),
+                        abstract=fp.get("abstract", ""),
+                        arxiv_id=fp.get("arxiv_id"),
+                        doi=fp.get("doi"),
+                        url=fp.get("url"),
+                        pdf_url=fp.get("pdf_url") or pdf_url,
+                        authors=fp.get("authors", []),
+                        year=fp.get("year"),
+                        citation_count=fp.get("citation_count", 0),
+                        source=fp.get("source", ""),
+                    )
+                    break
+
+        if paper is None and title:
+            from difflib import SequenceMatcher
+
+            target = _norm(title)
+            best: tuple[float, dict] | None = None
+            for fp in found:
+                cand = _norm(fp.get("title", ""))
+                if not cand:
+                    continue
+                if cand == target:
+                    best = (1.0, fp)
+                    break
+                score = SequenceMatcher(None, target, cand).ratio()
+                if best is None or score > best[0]:
+                    best = (score, fp)
+
+            if best and best[0] >= 0.75:
+                fp = best[1]
                 paper = Paper(
                     paper_id=fp.get("arxiv_id") or fp.get("doi") or fp.get("title", ""),
                     title=fp.get("title", title),
@@ -214,7 +253,6 @@ def download_and_read_tool(agent_name: str) -> Tool:
                     citation_count=fp.get("citation_count", 0),
                     source=fp.get("source", ""),
                 )
-                break
 
         if paper is None:
             paper = Paper(
@@ -319,7 +357,8 @@ def download_and_read_tool(agent_name: str) -> Tool:
         name="download_and_read",
         description=(
             "Download a paper's PDF and extract its full text using PyMuPDF. "
-            "Pass the exact title from search results. Optionally pass arxiv_id or pdf_url. "
+            "Pass the title from a prior search_papers result (near-matches are fine — the tool "
+            "does fuzzy lookup). Optionally pass arxiv_id or pdf_url. "
             "Returns extracted text (truncated). Full text is stored in session for deep_analysis."
         ),
         parameters={
@@ -327,7 +366,7 @@ def download_and_read_tool(agent_name: str) -> Tool:
             "properties": {
                 "title": {
                     "type": "string",
-                    "description": "Exact paper title",
+                    "description": "Paper title, taken from a prior search_papers result.",
                 },
                 "arxiv_id": {
                     "type": "string",

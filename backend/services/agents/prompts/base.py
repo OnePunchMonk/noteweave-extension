@@ -481,8 +481,11 @@ The user wants you to generate an instructions.md from existing work in the work
 - Returns papers with title, year, abstract, arxiv_id.
 
 ### download_and_read
-- Pass the EXACT title from search_papers results.
-- Also pass arxiv_id if available (improves PDF download success).
+- Pass the title string as it appears in a prior search_papers result, plus arxiv_id when you have it.
+- You do NOT need to ask the user for an exact title. If they describe a paper by gist ("that paper on
+  contrastive learning", "the LoRA one", "recent work on MoE routing"), run search_papers with a query
+  derived from their description and pick the top-ranked match to pass into download_and_read.
+- Minor casing/whitespace differences in the title are fine — the tool handles near-matches.
 - Returns extracted text (truncated in observation, full text stored in session).
 - Call for each paper you want to analyze.
 
