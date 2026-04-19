@@ -1475,21 +1475,39 @@
         if (w) { w.remove(); }
     }
 
+    // Show the animated pill (Analysing… / Pondering… / …) immediately on
+    // user send, instead of the legacy 3-dot indicator. The streaming card
+    // this creates is also `currentStreamMsg`, so when the real answer text
+    // starts arriving via appendStream, it flows into the same container
+    // without a jarring swap.
     function showTypingIndicator() {
         hideWelcome();
-        if (_typingIndicatorEl) { return; }
+        if (currentStreamMsg) { return; }
 
         const div = document.createElement('div');
-        div.className = 'msg system typing-indicator';
-        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body"><span class="typing-dots" aria-label="Noteweave is typing" role="status"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span></div>`;
-        messagesEl.appendChild(div);
+        div.className = 'msg nw-response nw-streaming';
+        div.dataset.agent = 'orchestrator';
+        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: ANSWER_STATUS_STEPS[0], streaming: true })}</div>`;
+        _groupAppend(div);
+        currentStreamMsg = div;
         _typingIndicatorEl = div;
+        startAnswerStatusUpdates(div);
         scrollBottom();
     }
 
     function hideTypingIndicator() {
+        // Only remove the placeholder if it never got real content.
+        // If appendStream has already written text into it, keep it —
+        // that's now the real streaming message.
         if (_typingIndicatorEl) {
-            _typingIndicatorEl.remove();
+            const content = _typingIndicatorEl.querySelector('.answer-content');
+            if (content && !content.textContent.trim()) {
+                stopAnswerStatusUpdates();
+                _typingIndicatorEl.remove();
+                if (currentStreamMsg === _typingIndicatorEl) {
+                    currentStreamMsg = null;
+                }
+            }
             _typingIndicatorEl = null;
         }
     }
@@ -1652,13 +1670,18 @@
         if (isHiddenSystemAgent(agent)) {
             return;
         }
-        hideTypingIndicator();
-        if (!currentStreamMsg || currentStreamMsg.dataset.agent !== agent) {
+
+        // If showTypingIndicator set up a placeholder streaming card, adopt it
+        // (just re-tag with the real agent). This avoids a visible swap.
+        if (currentStreamMsg && _typingIndicatorEl === currentStreamMsg) {
+            currentStreamMsg.dataset.agent = agent;
+            _typingIndicatorEl = null;   // stop treating it as a placeholder
+        } else if (!currentStreamMsg || currentStreamMsg.dataset.agent !== agent) {
             finalizeStream();
             currentStreamMsg = document.createElement('div');
             currentStreamMsg.className = 'msg nw-response nw-streaming';
             currentStreamMsg.dataset.agent = agent;
-            currentStreamMsg.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: 'Analysing…', streaming: true })}</div>`;
+            currentStreamMsg.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: ANSWER_STATUS_STEPS[0], streaming: true })}</div>`;
             _groupAppend(currentStreamMsg);
             startAnswerStatusUpdates(currentStreamMsg);
         }

@@ -14,6 +14,7 @@ backend/downloads/
 backend/search_results/
 backend/recommendations/
 backend/outputs/
+backend/logs/
 
 # Node / VSCode extension
 frontend/extension/node_modules/
@@ -42,3 +43,6 @@ docs/frontend-architecture.excalidraw
 docs/full-architecture.excalidraw
 .claude/skills/excalidraw-diagram
 .claude/skills/excalidraw-diagram
+backend/logs/events.jsonl
+backend/logs/events.errors.jsonl
+backend/logs/events.jsonl

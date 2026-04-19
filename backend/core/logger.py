@@ -5,8 +5,11 @@ Writes JSONL to disk (one event per line) so operators can triage customer
 issues with `lnav`, `jq`, or any JSON-aware viewer.
 
 Two sinks:
-  - events.jsonl        30-day retention, ALL events (DEBUG+)
-  - events.errors.jsonl 180-day retention, WARNING+ only (long-tail debugging)
+  - events.jsonl        4-day retention, ALL events (DEBUG+)
+  - events.errors.jsonl 4-day retention, WARNING+ only
+
+Loki/Grafana (shipped from these files via Promtail) owns long-term retention.
+The local JSONL files are just a Loki-independent fallback for lnav / jq.
 
 Paths:
   - prod:  /home/yashwardhan/noteweave/prod/logs/
@@ -80,10 +83,21 @@ def configure_logging(level: str = "INFO") -> None:
     # and each handler's formatter renders it its own way.
     is_prod = os.environ.get("NW_MODE", "local").lower() == "prod"
 
+    def _iso_ist(_, __, event_dict):
+        # IST ISO-8601 with explicit +05:30 offset. Writing UTC was rejected
+        # because we operate in IST; writing a naive local timestamp was
+        # rejected by Loki as "too new" (it parsed the naive string as UTC,
+        # 5.5h in the future). Explicit offset is the compromise — lnav/jq
+        # see IST, Loki parses the offset and stores correctly.
+        from datetime import datetime, timezone, timedelta
+        ist = timezone(timedelta(hours=5, minutes=30))
+        event_dict["timestamp"] = datetime.now(ist).isoformat(timespec="microseconds")
+        return event_dict
+
     pre_chain = [
         structlog.contextvars.merge_contextvars,       # pulls bound session_id/user_id
         structlog.processors.add_log_level,
-        structlog.processors.TimeStamper(fmt="iso", utc=False),
+        _iso_ist,
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
     ]
@@ -97,11 +111,11 @@ def configure_logging(level: str = "INFO") -> None:
         foreign_pre_chain=pre_chain,
     )
 
-    # All events, 30d retention — always JSON
+    # All events, 4d retention — always JSON
     all_handler = logging.handlers.TimedRotatingFileHandler(
         log_dir / "events.jsonl",
         when="midnight",
-        backupCount=30,
+        backupCount=4,
         encoding="utf-8",
         utc=False,
     )
@@ -110,11 +124,11 @@ def configure_logging(level: str = "INFO") -> None:
     all_handler.suffix = "%Y-%m-%d"
     root.addHandler(all_handler)
 
-    # Errors only, 180d retention — always JSON
+    # Errors only, 4d retention — always JSON
     err_handler = logging.handlers.TimedRotatingFileHandler(
         log_dir / "events.errors.jsonl",
         when="midnight",
-        backupCount=180,
+        backupCount=4,
         encoding="utf-8",
         utc=False,
     )
