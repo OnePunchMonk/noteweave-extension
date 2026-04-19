@@ -79,14 +79,8 @@ export default function UsagePage() {
   }, [page, token]);
 
   const apiCalls = usage?.tokens_used ?? 0;
+  const tokensLimit = usage?.tokens_limit ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-
-  const cards = [
-    { label: "API Calls", value: apiCalls.toLocaleString() },
-    { label: "Documents", value: "2,841" },
-    { label: "Storage", value: "2,841" },
-    { label: "Experiments ran", value: "6,200" },
-  ];
 
   return (
     <div className="px-8 py-6 space-y-6">
@@ -97,29 +91,22 @@ export default function UsagePage() {
         </p>
       </div>
 
-      {/* Summary cards */}
+      {/* Summary */}
       {usage === null ? (
         <div className="flex h-32 items-center justify-center">
           <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          {cards.map((c) => (
-            <div
-              key={c.label}
-              className="rounded-xl bg-card ring-1 ring-foreground/10 p-4"
-            >
-              <div className="text-[11px] font-medium tracking-wider text-neutral-500 uppercase">
-                {c.label}
-              </div>
-              <div className="mt-2 text-2xl font-semibold text-neutral-900">
-                {c.value}
-              </div>
-              <div className="mt-3 text-xs text-neutral-500">
-                of {((usage?.tokens_limit ?? 0) / 1000).toFixed(0)}K
-              </div>
-            </div>
-          ))}
+        <div className="rounded-xl bg-card ring-1 ring-foreground/10 p-4 max-w-sm">
+          <div className="text-[11px] font-medium tracking-wider text-neutral-500 uppercase">
+            Tokens used
+          </div>
+          <div className="mt-2 text-2xl font-semibold text-neutral-900">
+            {apiCalls.toLocaleString()}
+          </div>
+          <div className="mt-3 text-xs text-neutral-500">
+            of {tokensLimit.toLocaleString()}
+          </div>
         </div>
       )}
 

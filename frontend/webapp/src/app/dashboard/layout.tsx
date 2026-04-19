@@ -9,7 +9,6 @@ import {
   Settings,
   Coins,
   Activity,
-  DollarSign,
   Wallet,
   Download,
   BookOpen,
@@ -64,7 +63,6 @@ const NAV = [
   { href: "/dashboard/settings", label: "Settings", icon: Settings },
   { href: "/dashboard/tokens", label: "Tokens", icon: Coins },
   { href: "/dashboard/usage", label: "Usage", icon: Activity },
-  { href: "/dashboard/spending", label: "Spending", icon: DollarSign },
   { href: "/dashboard/billing", label: "Billing & Invoices", icon: Wallet },
 ];
 
@@ -264,7 +262,15 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
           {/* Upgrade button */}
           {!collapsed && (
             <div className="p-3">
-              <Button className="w-full h-10" size="lg">
+              <Button
+                className="w-full h-10"
+                size="lg"
+                render={
+                  <a
+                    href={`mailto:${SUPPORT_EMAILS}?subject=Interested%20in%20Noteweave%20Pro%2B`}
+                  />
+                }
+              >
                 Upgrade to Pro+
               </Button>
             </div>

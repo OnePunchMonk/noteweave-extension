@@ -1,26 +1,22 @@
 "use client";
 
-const PLANS: { name: string; price: string; description: string; button: string }[] = [
-  { name: "Free", price: "$0/mo.", description: "Lorem Ipsum is simply dummy text.", button: "Upgrade to Gold" },
-  { name: "Gold", price: "$40/mo.", description: "Lorem Ipsum is simply dummy text.", button: "Upgrade to Gold" },
-  { name: "Platinum", price: "$120/mo.", description: "Lorem Ipsum is simply dummy text.", button: "Upgrade to Platinum" },
+const PLANS: { name: string; description: string; comingSoon: boolean }[] = [
+  { name: "Free", description: "Lorem Ipsum is simply dummy text.", comingSoon: false },
+  { name: "Gold", description: "Lorem Ipsum is simply dummy text.", comingSoon: true },
+  { name: "Platinum", description: "Lorem Ipsum is simply dummy text.", comingSoon: true },
 ];
 
 type Props = {
-  /** When provided, highlights this plan and swaps Free's button to "Upgrade to Pro". */
+  /** When provided, highlights this plan. */
   currentPlan?: string;
-  /** Render variant: "overview" uses primary-filled button, "billing" uses dark button. */
-  variant?: "overview" | "billing";
 };
 
-export function PlanCards({ currentPlan, variant = "overview" }: Props) {
+export function PlanCards({ currentPlan }: Props) {
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
       {PLANS.map((plan) => {
         const isCurrent =
           currentPlan && plan.name.toLowerCase() === currentPlan.toLowerCase();
-        const buttonLabel =
-          isCurrent && plan.name === "Free" ? "Upgrade to Pro" : plan.button;
         return (
           <div
             key={plan.name}
@@ -35,20 +31,19 @@ export function PlanCards({ currentPlan, variant = "overview" }: Props) {
             )}
             <div className="flex items-baseline justify-between">
               <div className="text-lg font-semibold text-neutral-900">{plan.name}</div>
-              <div className="text-sm text-neutral-500">{plan.price}</div>
+              {!plan.comingSoon && (
+                <div className="text-sm text-neutral-500">$0/mo.</div>
+              )}
             </div>
             <p className="mt-2 text-sm text-neutral-500 min-h-[40px]">
               {plan.description}
             </p>
             <button
               type="button"
-              className={`mt-4 w-full rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                variant === "billing"
-                  ? "bg-neutral-900 text-white hover:bg-neutral-800"
-                  : "bg-neutral-900 text-white hover:bg-neutral-800"
-              }`}
+              disabled
+              className="mt-4 w-full rounded-lg px-3 py-2 text-sm font-medium bg-neutral-100 text-neutral-400 cursor-not-allowed"
             >
-              {buttonLabel}
+              {plan.comingSoon ? "Coming soon" : "Current plan"}
             </button>
           </div>
         );
