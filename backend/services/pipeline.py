@@ -56,13 +56,6 @@ def _build_task_with_history(session: Session, message: str) -> str:
 async def run_pipeline(session: Session, first_message: str) -> None:
     """Run the ReACT agent pipeline."""
 
-    # UX ping: let the user see something the moment the job starts.
-    # Closes the 2-15s silence gap between user send and first tool call.
-    try:
-        await session.send_stream("orchestrator", "Thinking…")
-    except Exception:
-        pass
-
     try:
         # Check for [DIRECT:agent] prefix → skip orchestrator
         direct_match = re.match(r'^\[DIRECT:(\w+)\]\s*(.*)', first_message, re.DOTALL)
