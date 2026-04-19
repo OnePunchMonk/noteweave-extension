@@ -13,7 +13,7 @@ def route_to_agent_tool() -> Tool:
         parameters={
             "type": "object",
             "properties": {
-                "agent": {"type": "string", "enum": ["planner", "hypothesis", "coding", "draft", "reviewer"]},
+                "agent": {"type": "string", "enum": ["exploration"]},
                 "task": {"type": "string", "description": "What this agent should accomplish"},
             },
             "required": ["agent", "task"],

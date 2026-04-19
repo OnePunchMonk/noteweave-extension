@@ -39,8 +39,20 @@ class OrchestratorAgent(ReACTAgent):
         self._agent_registry = agents
 
     async def _route_to_agent(self, session, agent: str, task: str = "") -> str:
+        # Defensive fallback: if the LLM asks for an agent that doesn't exist
+        # (happens when old prompts / stale tool schemas leak through),
+        # route to exploration rather than returning an error string that
+        # traps the LLM in a retry loop and leaves the client spinning.
         if agent not in self._agent_registry:
-            return f"Unknown agent: {agent}. Available: {list(self._agent_registry.keys())}"
+            fallback = "exploration"
+            if fallback not in self._agent_registry:
+                return f"Unknown agent: {agent}. Available: {list(self._agent_registry.keys())}"
+            print(
+                f"[Orchestrator] Requested agent '{agent}' not in registry; "
+                f"falling back to '{fallback}'.",
+                flush=True,
+            )
+            agent = fallback
 
         specialist = self._agent_registry[agent]
         result = await specialist.run(task, context=session.state)
