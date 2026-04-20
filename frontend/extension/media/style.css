@@ -21,7 +21,7 @@
     --surface-3:    #332424;
     --border:       rgba(255,255,255,0.12);
     --border-soft:  rgba(255,255,255,0.08);
-    --text:         #F6F6F6;
+    --text:         #f0d0c4;
     --muted:        #d5d1d1;
     --faint:        #b8b2b2;
     --dim:          #908a8a;
@@ -737,6 +737,41 @@ body {
     white-space: pre-wrap;
 }
 
+.user-file-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+    white-space: normal;
+}
+
+.user-file-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 10px;
+    background: rgba(183,93,87,0.15);
+    border: 1px solid rgba(183,93,87,0.25);
+    border-radius: 6px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--primary-lt);
+    line-height: 1.4;
+}
+
+.user-file-chip svg {
+    flex-shrink: 0;
+    opacity: 0.6;
+}
+
+.user-file-chip-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 180px;
+}
+
 /* agent message — now uses nw-response for NoteWeave responses */
 .msg.agent {
     padding: 8px 16px;
@@ -755,19 +790,19 @@ body {
     position: relative;
 }
 
-/* Vertical timeline line connecting NW responses */
+/* Vertical timeline line — runs full height of each NW response */
 .msg.nw-response::before {
     content: '';
     position: absolute;
-    left: 29px; /* center of 28px logo + 16px padding */
-    top: 40px; /* below the logo */
-    bottom: -10px;
+    left: 30px;
+    top: 38px;
+    bottom: 0;
     width: 2px;
     background: var(--surface-2);
-    border-radius: 1px;
 }
 
-/* Hide line on last NW response before user message or end */
+/* First NW response in a group — line starts below logo */
+/* Hide line when followed by user msg, separator, or is last */
 .msg.nw-response:last-child::before,
 .msg.nw-response:has(+ .msg-separator)::before,
 .msg.nw-response:has(+ .msg.user)::before {
@@ -857,7 +892,7 @@ body {
     display: inline-flex;
     align-items: center;
     font-family: var(--font);
-    font-size: 12px;
+    font-size: 15px;
     font-weight: 600;
     color: var(--success);
     letter-spacing: 0.02em;
@@ -911,7 +946,7 @@ body {
 }
 
 .msg-body.formatted-answer ol {
-    counter-reset: none;
+    list-style-type: decimal;
 }
 
 .msg-body.formatted-answer li {
@@ -932,6 +967,15 @@ body {
     margin: 0;
     padding: 0;
     display: flex;
+}
+
+.msg-body.formatted-answer .paper-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--dim);
+    margin: 2px 0 8px;
 }
 
 .msg-body.formatted-answer strong {
@@ -1327,23 +1371,42 @@ body {
     position: relative;
 }
 
-/* Timeline continues through tool blocks */
+/* Timeline line through tool blocks — positioned absolutely from #messages left */
 .tool-block::before {
     content: '';
     position: absolute;
-    left: -41px;
-    top: -14px;
-    bottom: -4px;
+    left: -24px;
+    top: -18px;
+    bottom: 50%;
     width: 2px;
     background: var(--surface-2);
-    border-radius: 1px;
 }
 
-/* Hide tool line if it's the last item */
-.tool-block:last-child::before,
-.tool-block:has(+ .msg-separator)::before,
-.tool-block:has(+ .msg.user)::before {
-    display: none;
+/* Timeline dot on tool blocks */
+.tool-block::after {
+    content: '';
+    position: absolute;
+    left: -27px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 8px;
+    height: 8px;
+    background: var(--dim);
+    border-radius: 50%;
+    z-index: 2;
+}
+
+/* When tool is followed by another NW response, extend line below dot too */
+.tool-block:has(+ .msg.nw-response)::before,
+.tool-block:has(+ .tool-block)::before {
+    bottom: 0;
+}
+
+/* Terminal dot styling for last tool block */
+.tool-block:last-child::after,
+.tool-block:has(+ .msg-separator)::after,
+.tool-block:has(+ .msg.user)::after {
+    background: var(--dim);
 }
 
 .nw-tool-row {

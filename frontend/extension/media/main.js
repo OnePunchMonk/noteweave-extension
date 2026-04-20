@@ -860,10 +860,8 @@
         }
 
         // Show file chips in the user message preview
-        const fileNote = _selectedFiles.length
-            ? `\n\nAttached: ${_selectedFiles.map(f => f.split('/').pop()).join(', ')}`
-            : '';
-        appendUserMessage(text + fileNote);
+        const attachedFiles = _selectedFiles.slice();
+        appendUserMessage(text, { files: attachedFiles });
         vscode.postMessage({
             type: 'userMessage',
             text,
@@ -1571,15 +1569,43 @@
         return text.replace(/^\s*\[DIRECT:[^\]]+\]\s*/i, '');
     }
 
+    function _stripAttachedFiles(text) {
+        // Backend prepends "Attached files:\n\n### path\n```content```\n\n---\n\nOriginal text"
+        const match = text.match(/^Attached files:\s*\n([\s\S]*?)\n---\s*\n\n?([\s\S]*)$/);
+        if (!match) return { text: text, files: [] };
+        const fileBlock = match[1];
+        const originalText = match[2];
+        // Extract file paths from ### headers
+        const files = [];
+        const headerRe = /^###\s+(.+)$/gm;
+        let m;
+        while ((m = headerRe.exec(fileBlock)) !== null) {
+            files.push(m[1].trim());
+        }
+        return { text: originalText, files };
+    }
+
     function appendUserMessage(text, options = {}) {
         hideWelcome();
         hideTypingIndicator();
         finalizeStream();
         resetNoteweaveEventDedup();
-        const displayText = stripDirectPrefix(text);
+        // Strip file content injected by backend, extract filenames
+        const stripped = _stripAttachedFiles(text);
+        const displayText = stripDirectPrefix(stripped.text);
+        const files = options.files && options.files.length ? options.files : stripped.files;
         const div = document.createElement('div');
         div.className = 'msg user';
-        div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}</div>`;
+        let chipsHtml = '';
+        if (files.length) {
+            const fileIcon = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+            const chips = files.map(f => {
+                const name = f.split('/').pop();
+                return `<span class="user-file-chip">${fileIcon}<span class="user-file-chip-name">${escapeHtml(name)}</span></span>`;
+            }).join('');
+            chipsHtml = `<div class="user-file-chips">${chips}</div>`;
+        }
+        div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}${chipsHtml}</div>`;
         // Add separator before user message if there's prior content
         const container = _currentGroupContent || messagesEl;
         if (container.children.length > 0) {
@@ -1599,11 +1625,22 @@
     }
 
     function _appendUserMsgEl(text) {
-        const displayText = stripDirectPrefix(text);
+        const stripped = _stripAttachedFiles(text);
+        const displayText = stripDirectPrefix(stripped.text);
+        const files = stripped.files;
         resetNoteweaveEventDedup();
         const div = document.createElement('div');
         div.className = 'msg user';
-        div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}</div>`;
+        let chipsHtml = '';
+        if (files.length) {
+            const fileIcon = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+            const chips = files.map(f => {
+                const name = f.split('/').pop();
+                return `<span class="user-file-chip">${fileIcon}<span class="user-file-chip-name">${escapeHtml(name)}</span></span>`;
+            }).join('');
+            chipsHtml = `<div class="user-file-chips">${chips}</div>`;
+        }
+        div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}${chipsHtml}</div>`;
         messagesEl.appendChild(div);
     }
 
@@ -2119,7 +2156,10 @@
 
     function scrollBottom() {
         requestAnimationFrame(() => {
-            messagesEl.scrollTop = messagesEl.scrollHeight;
+            messagesEl.scrollTo({
+                top: messagesEl.scrollHeight,
+                behavior: 'smooth'
+            });
         });
     }
 
@@ -2323,19 +2363,59 @@
             return null;
         }
 
-        const bookSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
         const items = cleanedLines.map((line) => {
             const clean = line.replace(/^\d+[.)]\s+/, '');
             const title = formatInlineMarkdown(clean);
-            return `<li><span class="nw-paper-pill">${bookSvg}<span class="nw-paper-pill-title">${title}</span></span></li>`;
+            return `<li>${title}</li>`;
         });
         return `<ul class="paper-list">${items.join('')}</ul>`;
+    }
+
+    function _consolidatePaperMeta(lines) {
+        // Detect blocks like:
+        //   2025, arXiv:2504.09169
+        //   Link: https://arxiv.org/abs/2504.09169
+        // or:
+        //   2023
+        //   arXiv:2301.06474
+        //   Link: https://arxiv.org/abs/2301.06474
+        const joined = lines.join('\n');
+        // Find a URL in the block
+        const urlMatch = joined.match(/https?:\/\/[^\s]+/);
+        // Check if this looks like paper metadata (has year + arxiv/doi/link)
+        const hasYear = /\b(19|20)\d{2}\b/.test(joined);
+        const hasMeta = /\b(arxiv|doi|link|source|url)\b/i.test(joined);
+        if (!hasYear || !hasMeta) return null;
+        if (!urlMatch) {
+            // No URL found, check if it's just metadata without link
+            const arxivMatch = joined.match(/arXiv[:\s]*([\d.]+)/i);
+            if (arxivMatch) {
+                const url = `https://arxiv.org/abs/${arxivMatch[1]}`;
+                const linkSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
+                const display = `arxiv.org/abs/${arxivMatch[1]}`;
+                return `<p class="paper-meta">arXiv: <a class="nw-link-pill" href="${url}" target="_blank" rel="noopener noreferrer">${linkSvg}<span class="nw-link-pill-text">${escapeHtml(display)}</span></a></p>`;
+            }
+            return null;
+        }
+        const url = urlMatch[0].replace(/[).,;]+$/, '');
+        const display = url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+        const short = display.length > 50 ? display.slice(0, 47) + '\u2026' : display;
+        const linkSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
+        const isArxiv = /arxiv\.org/i.test(url);
+        const label = isArxiv ? 'arXiv' : 'Link';
+        return `<p class="paper-meta">${escapeHtml(label)}:\u00A0 <a class="nw-link-pill" href="${url}" target="_blank" rel="noopener noreferrer">${linkSvg}<span class="nw-link-pill-text">${escapeHtml(short)}</span></a></p>`;
     }
 
     function formatLeadLabel(text) {
         const match = String(text || '').match(/^([A-Za-z][A-Za-z\s]{1,30}):\s+(.+)$/);
         if (!match) {
             return formatInlineMarkdown(text);
+        }
+
+        // Suppress labels like "Link:", "arXiv:", "URL:" — just show the content
+        const label = match[1].trim().toLowerCase();
+        if (/^(link|arxiv|url|doi|source|paper|ref)$/i.test(label)) {
+            return formatInlineMarkdown(match[2]);
         }
 
         return `<span class="inline-label">${escapeHtml(match[1])}</span> ${formatInlineMarkdown(match[2])}`;
@@ -2610,6 +2690,13 @@
             const paperList = maybeRenderPaperList(paraLines);
             if (paperList) {
                 appendPart(paperList);
+                continue;
+            }
+
+            // Consolidate paper metadata blocks: year + arXiv ID + Link URL → single "arXiv:" link line
+            const consolidated = _consolidatePaperMeta(paraLines);
+            if (consolidated) {
+                appendPart(consolidated);
                 continue;
             }
 
