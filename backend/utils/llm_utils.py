@@ -14,7 +14,7 @@ from pydantic import BaseModel
 T = TypeVar("T", bound=BaseModel)
 
 # ── Model config ───────────────────────────────────────────────────────────────
-GENERAL_MODEL = "gpt-5.4-nano"
+GENERAL_MODEL = "gpt-5.4"
 CODING_MODEL  = "claude-sonnet-4-6"
 
 

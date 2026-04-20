@@ -34,7 +34,7 @@ _BASELINE_DIR = Path(__file__).resolve().parent.parent  # .../Baseline testing/
 @dataclass
 class QueryGeneratorConfig:
     provider: str = "openai"
-    model: str = "gpt-5.4-nano"
+    model: str = "gpt-5.4"
     temperature: float = 0.0
     max_tokens: int = 2048
 
@@ -42,7 +42,7 @@ class QueryGeneratorConfig:
 @dataclass
 class RerankerConfig:
     provider: str = "openai"
-    model: str = "gpt-5.4-nano"
+    model: str = "gpt-5.4"
     temperature: float = 0.0
     max_tokens: int = 4096
 
@@ -85,7 +85,7 @@ class TieredRerankerConfig:
 @dataclass
 class PaperSelectorConfig:
     provider: str = "openai"
-    model: str = "gpt-5.4-nano"
+    model: str = "gpt-5.4"
     temperature: float = 0.0
     max_tokens: int = 4096
     min_papers: int = 1
@@ -292,7 +292,7 @@ def _load_legacy(config_path: str | Path | None = None) -> SearchConfig:
     qg = raw.get("query_generator", {})
     cfg.query_generator = QueryGeneratorConfig(
         provider=qg.get("provider", "openai"),
-        model=qg.get("model", "gpt-5.4-nano"),
+        model=qg.get("model", "gpt-5.4"),
         temperature=float(qg.get("temperature", 0)),
         max_tokens=int(qg.get("max_tokens", 2048)),
     )
@@ -301,7 +301,7 @@ def _load_legacy(config_path: str | Path | None = None) -> SearchConfig:
     rr = raw.get("reranker", {})
     cfg.reranker = RerankerConfig(
         provider=rr.get("provider", "openai"),
-        model=rr.get("model", "gpt-5.4-nano"),
+        model=rr.get("model", "gpt-5.4"),
         temperature=float(rr.get("temperature", 0)),
         max_tokens=int(rr.get("max_tokens", 4096)),
     )
@@ -350,7 +350,7 @@ def _load_legacy(config_path: str | Path | None = None) -> SearchConfig:
     ps = raw.get("paper_selector", {})
     cfg.paper_selector = PaperSelectorConfig(
         provider=ps.get("provider", "openai"),
-        model=ps.get("model", "gpt-5.4-nano"),
+        model=ps.get("model", "gpt-5.4"),
         temperature=float(ps.get("temperature", 0)),
         max_tokens=int(ps.get("max_tokens", 4096)),
         min_papers=int(ps.get("min_papers", 1)),

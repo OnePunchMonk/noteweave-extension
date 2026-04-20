@@ -8,7 +8,7 @@ break the user-visible pipeline.
 
 Design choices:
 - Idempotent — reads runtime.title first; skips if already set.
-- Uses the cheap GENERAL_MODEL (gpt-5.4-nano). Titles are tiny prompts and we
+- Uses the cheap GENERAL_MODEL (gpt-5.4). Titles are tiny prompts and we
   only do this once per session, so cost is ~0.0001 USD per chat.
 - Runs off the hot path (invoked from send_done), so latency doesn't affect
   pipeline completion perceived time.

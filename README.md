@@ -59,7 +59,7 @@ CLI:        noteweave login -> opens dashboard -> paste nw_ext_* -> stored in ~/
 | Frontend (Webapp) | Next.js 16 + React 19 + Tailwind + shadcn/ui |
 | Frontend (Extension) | VS Code Extension API + vanilla JS webview |
 | Frontend (CLI) | Python (click + websockets) |
-| LLMs | OpenAI (gpt-5.4-nano) + Anthropic (claude-sonnet-4-6) |
+| LLMs | OpenAI (gpt-5.4) + Anthropic (claude-sonnet-4-6) |
 | Search | Semantic Scholar + arXiv + Tavily |
 | Deploy | Railway (web + worker + Redis) |
 

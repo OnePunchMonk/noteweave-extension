@@ -14,7 +14,7 @@ semantic_scholar_key: ""  # or set SEMANTIC_SCHOLAR_API_KEY env var
 # ---------------------------------------------------------------------------
 query_generator:
   provider: "openai"          # swap to "anthropic" or "gemini" without code changes
-  model: "gpt-5.4-nano"       # cheap model — query gen is low-stakes
+  model: "gpt-5.4"       # cheap model — query gen is low-stakes
   temperature: 0
   max_tokens: 2048
 
@@ -23,7 +23,7 @@ query_generator:
 # ---------------------------------------------------------------------------
 reranker:
   provider: "openai"
-  model: "gpt-5.4-nano"
+  model: "gpt-5.4"
   temperature: 0
   max_tokens: 40960
 
@@ -42,7 +42,7 @@ tiered_reranker:
 # ---------------------------------------------------------------------------
 paper_selector:
   provider: "openai"
-  model: "gpt-5.4-nano"
+  model: "gpt-5.4"
   temperature: 0
   max_tokens: 4096
   min_papers: 3
