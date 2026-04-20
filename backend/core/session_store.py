@@ -42,6 +42,14 @@ def answer_queue_key(session_id: str) -> str:
     return f"session:{session_id}:answer_queue"
 
 
+def permission_queue_key(session_id: str) -> str:
+    return f"session:{session_id}:permission_queue"
+
+
+def remembered_approvals_key(session_id: str) -> str:
+    return f"session:{session_id}:remembered_approvals"
+
+
 def job_key(session_id: str) -> str:
     return f"session:{session_id}:job_id"
 
@@ -64,6 +72,9 @@ def default_runtime() -> dict[str, str]:
         "pending_agent": "",
         "pending_args": "{}",
         "last_error": "",
+        "mode": "auto",
+        "plan": "",
+        "title": "",
     }
 
 
@@ -166,6 +177,36 @@ class SyncSessionStore:
 
     def is_cancelled(self) -> bool:
         return self.redis.exists(cancelled_key(self.session_id)) > 0
+
+    def get_mode(self) -> str:
+        mode = self.redis.hget(runtime_key(self.session_id), "mode")
+        return (mode or "auto") if isinstance(mode, str) else (mode.decode() if mode else "auto")
+
+    def set_mode(self, mode: str) -> None:
+        self.update_runtime(mode=mode)
+
+    def get_plan(self) -> str:
+        plan = self.redis.hget(runtime_key(self.session_id), "plan")
+        return (plan or "") if isinstance(plan, str) else (plan.decode() if plan else "")
+
+    def set_plan(self, plan_json: str) -> None:
+        self.update_runtime(plan=plan_json)
+
+    def get_title(self) -> str:
+        title = self.redis.hget(runtime_key(self.session_id), "title")
+        return (title or "") if isinstance(title, str) else (title.decode() if title else "")
+
+    def set_title(self, title: str) -> None:
+        self.update_runtime(title=title)
+
+    def is_tool_remembered(self, tool_name: str) -> bool:
+        return self.redis.sismember(remembered_approvals_key(self.session_id), tool_name) > 0
+
+    def remember_tool(self, tool_name: str) -> None:
+        pipe = self.redis.pipeline()
+        pipe.sadd(remembered_approvals_key(self.session_id), tool_name)
+        pipe.expire(remembered_approvals_key(self.session_id), SESSION_TTL)
+        pipe.execute()
 
 
 class AsyncSessionStore:
@@ -279,6 +320,8 @@ class AsyncSessionStore:
             "history_count": history_count,
             "job_id": job_id or "",
             "last_error": runtime.get("last_error", ""),
+            "mode": runtime.get("mode", "auto"),
+            "title": runtime.get("title", ""),
         }
 
     async def is_pipeline_active(self) -> bool:
@@ -320,6 +363,18 @@ class AsyncSessionStore:
         await self.update_runtime(status="running", last_error="")
         await self.clear_pending()
 
+    async def push_permission_decision(self, decision_json: str) -> None:
+        await self.redis.lpush(permission_queue_key(self.session_id), decision_json)
+        await self.update_runtime(status="running", last_error="")
+        await self.clear_pending()
+
+    async def set_mode(self, mode: str) -> None:
+        await self.update_runtime(mode=mode)
+
+    async def remember_tool(self, tool_name: str) -> None:
+        await self.redis.sadd(remembered_approvals_key(self.session_id), tool_name)
+        await self.redis.expire(remembered_approvals_key(self.session_id), SESSION_TTL)
+
     async def disconnect_client(self, full: bool = False) -> None:
         await self.redis.delete(client_connected_key(self.session_id))
         if full:
@@ -328,6 +383,8 @@ class AsyncSessionStore:
                 pipeline_state_key(self.session_id),
                 obs_queue_key(self.session_id),
                 answer_queue_key(self.session_id),
+                permission_queue_key(self.session_id),
+                remembered_approvals_key(self.session_id),
                 active_key(self.session_id),
                 client_connected_key(self.session_id),
                 buffer_key(self.session_id),

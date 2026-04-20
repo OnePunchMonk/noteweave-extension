@@ -14,8 +14,28 @@ from typing import Any
 from core.logger import get_logger
 from services.agents.types import Tool, AgentResult  # noqa: F401 — re-exported
 from services.agents.prompts.base import build_system_prompt
+from services.tools.common import plan_tool, plan_update_tool
 from services.tools.filesystem import file_tools, write_file_tool, bash_tool, finish_tool
 from utils.llm_utils import GENERAL_MODEL, CODING_MODEL
+
+
+# Tools that should never trigger a permission prompt in ask mode. These are
+# internal agent bookkeeping, user-interaction primitives, or zero-risk state
+# updates — prompting for them would just generate noise.
+#
+# Anything NOT in this set is considered a real-work tool (external API calls,
+# file writes, shell, downloads, analysis, search) and will be gated.
+_UNGATED_TOOLS = {
+    # User-interaction / control flow
+    "ask_user", "chat", "finish",
+    # Plan scaffolding (the plan itself is a user-visible block, not an action)
+    "plan", "plan_update",
+    # Orchestrator-internal routing — handing a task off to another agent is
+    # not a side-effecting action from the user's perspective.
+    "route_to_agent", "run_continuation",
+    # Brief finalization just persists a structured dict — no IO.
+    "finalize_brief",
+}
 
 logger = logging.getLogger(__name__)
 log = get_logger(__name__)
@@ -48,6 +68,11 @@ class ReACTAgent:
         if self.enable_bash:
             self.register_tool(bash_tool())
         self.register_tool(finish_tool())
+        # plan + plan_update are always available. plan is required on turn 1
+        # in plan mode; plan_update lets the agent tick off items as it runs
+        # so the UI can render live progress.
+        self.register_tool(plan_tool(self.name))
+        self.register_tool(plan_update_tool(self.name))
 
     def register_tool(self, tool: Tool) -> None:
         self._tools[tool.name] = tool
@@ -70,11 +95,127 @@ class ReACTAgent:
 
     def _build_system_prompt(self) -> str:
         workspace_summary = self.session.workspace_summary or f"Workspace: {self.session.workspace_path or 'unknown'}"
+        static_prefix = self.static_prompt
+
+        # Append current-mode + plan context so the LLM knows the runtime rules.
+        mode = "auto"
+        plan_text = ""
+        try:
+            mode = self.session.get_mode()
+            plan_json = self.session.store.get_plan()
+            if plan_json:
+                try:
+                    plan_obj = json.loads(plan_json)
+                    lines = []
+                    if plan_obj.get("rationale"):
+                        lines.append(f"Rationale: {plan_obj['rationale']}")
+                    if plan_obj.get("checklist"):
+                        lines.append("Checklist:\n- " + "\n- ".join(plan_obj["checklist"]))
+                    if plan_obj.get("steps"):
+                        lines.append("Steps:\n" + "\n".join(f"{i+1}. {s}" for i, s in enumerate(plan_obj["steps"])))
+                    if plan_obj.get("tools"):
+                        lines.append("Planned tools: " + ", ".join(plan_obj["tools"]))
+                    plan_text = "\n".join(lines)
+                except Exception:
+                    plan_text = plan_json
+        except Exception:
+            pass
+
+        runtime_block_parts = [f"\n\n## Runtime\n- Current mode: **{mode}**"]
+        if mode == "ask":
+            runtime_block_parts.append(
+                "- In ask mode, every non-trivial tool call is gated by a user permission prompt. "
+                "Batch fewer tool calls per turn and prefer ask_user to clarify before acting."
+            )
+        elif mode == "plan":
+            runtime_block_parts.append(
+                "- In plan mode, you MUST call `plan(...)` first to record a checklist, steps, rationale, "
+                "and the tools you intend to use. After that, execute the plan. Off-plan tool calls will "
+                "receive a nudge to re-plan."
+            )
+        # Regardless of mode, if a plan with a checklist exists, instruct the
+        # agent to keep plan_update in sync so the UI can render live progress.
+        if plan_text and "Checklist:" in plan_text:
+            runtime_block_parts.append(
+                "- Keep the checklist live: before starting an item, call `plan_update(index, status='in_progress')`; "
+                "when finished, call `plan_update(index, status='done')`. The UI renders this as a live TODO list."
+            )
+        if plan_text:
+            runtime_block_parts.append(f"\n### Current plan\n{plan_text}")
+        static_prefix = (static_prefix or "") + "".join(runtime_block_parts)
+
         return build_system_prompt(
-            static_prefix=self.static_prompt,
+            static_prefix=static_prefix,
             tools_block="",
             workspace_summary=workspace_summary,
         )
+
+    # ── Permission / plan helpers ────────────────────────────────────────────
+
+    def _summarize_tool_call(self, tool_name: str, tool_args: dict) -> str:
+        """Plain-English summary of what the agent wants to do. Shown in the
+        Ask-mode permission prompt. Not exposed to the LLM."""
+        summaries = {
+            "search_papers": "search for academic papers",
+            "search_datasets": "search for datasets",
+            "download_and_read": "download and read papers",
+            "deep_analysis": "run a deep analysis on papers",
+            "write_instructions": "write an experimental plan file",
+            "finalize_brief": "finalize the research brief",
+            "read_file": "read a file from the workspace",
+            "write_file": "write a file to the workspace",
+            "bash": "run a shell command",
+            "run_code": "run code",
+            "list_files": "list files in the workspace",
+            "grep_file": "search inside a file",
+        }
+        verb = summaries.get(tool_name, f"call `{tool_name}`")
+        detail = ""
+        if isinstance(tool_args, dict):
+            for hint in ("query", "path", "command", "pattern", "title", "url"):
+                v = tool_args.get(hint)
+                if isinstance(v, str) and v:
+                    detail = f" — {hint}: {v[:80]}"
+                    break
+        return f"Agent wants to {verb}{detail}."
+
+    async def _check_plan_consistency(self, tool_name: str) -> str | None:
+        """Loose plan-consistency nudge. Returns a short observation string to
+        append after the tool runs (not a reject) if the tool wasn't in the
+        plan's declared tools. Returns None if on-plan or no plan exists."""
+        if tool_name in _UNGATED_TOOLS:
+            return None
+        try:
+            plan_json = self.session.store.get_plan()
+        except Exception:
+            return None
+        if not plan_json:
+            return None
+        try:
+            plan = json.loads(plan_json)
+        except Exception:
+            return None
+        expected = plan.get("tools") or []
+        if expected and tool_name not in expected:
+            return (
+                f"\n\n[plan-nudge] `{tool_name}` was not in your declared plan tools "
+                f"({', '.join(expected)[:200]}). If this deviation is intentional, continue; "
+                f"otherwise call `plan(...)` again to revise before the next tool call."
+            )
+        return None
+
+    async def _request_permission(self, tool_name: str, tool_args: dict) -> tuple[bool, str]:
+        """Ask the user to approve this tool call. Returns (approved, reason)."""
+        summary = self._summarize_tool_call(tool_name, tool_args)
+        try:
+            await self.session.send_permission_request(self.name, tool_name, tool_args, summary)
+            decision = await self.session.wait_permission_decision()
+        except Exception as e:
+            log.warning("permission.error", agent=self.name, tool=tool_name, err=str(e))
+            return True, ""  # fail-open to avoid deadlocking the pipeline on a UI bug
+        approved = bool(decision.get("approved", False))
+        reason = str(decision.get("reason", "") or "")
+        return approved, reason
 
     # ── Tool execution (shared between providers) ────────────────────────────
 
@@ -90,6 +231,24 @@ class ReACTAgent:
         tool = self._tools[tool_name]
         args_preview = json.dumps(tool_args, default=str)[:200]
         log.info("tool.call", agent=self.name, tool=tool_name, args_preview=args_preview)
+
+        # ── Permission gate (ask mode only) ──
+        # Ungated: ask_user / finish / plan / chat are always allowed.
+        # Remembered-for-session tools bypass prompting.
+        if tool_name not in _UNGATED_TOOLS:
+            try:
+                mode = self.session.get_mode()
+            except Exception:
+                mode = "auto"
+            if mode == "ask" and not self.session.is_tool_remembered(tool_name):
+                approved, reject_reason = await self._request_permission(tool_name, tool_args)
+                if not approved:
+                    msg = "User rejected this tool call."
+                    if reject_reason:
+                        msg += f" Reason: {reject_reason}"
+                    msg += " Re-plan and try a different approach, or ask the user what they want."
+                    log.info("tool.rejected", agent=self.name, tool=tool_name)
+                    return msg
 
         started = time.monotonic()
         status = "ok"
@@ -137,6 +296,10 @@ class ReACTAgent:
         if len(observation) > MAX_OBS_CHARS:
             observation = observation[:MAX_OBS_CHARS] + f"\n\n... (truncated, {len(observation)} chars total)"
 
+        nudge = await self._check_plan_consistency(tool_name)
+        if nudge:
+            observation = (observation or "") + nudge
+
         return observation
 
     # ── OpenAI loop ──────────────────────────────────────────────────────────
@@ -162,7 +325,21 @@ class ReACTAgent:
                 log.info("agent.cancelled", agent=self.name)
                 return AgentResult(output="Pipeline stopped by user.", error="")
 
-            def _call(msgs=messages):
+            # Plan-mode: force the first turn to call `plan` until a plan exists.
+            try:
+                force_plan = (
+                    self.session.get_mode() == "plan"
+                    and not self.session.store.get_plan()
+                )
+            except Exception:
+                force_plan = False
+            tool_choice = (
+                {"type": "function", "function": {"name": "plan"}}
+                if force_plan
+                else "auto"
+            )
+
+            def _call(msgs=messages, tc=tool_choice):
                 import time
                 client = _openai_client(api_key)
                 last_err = None
@@ -170,7 +347,7 @@ class ReACTAgent:
                     try:
                         return client.chat.completions.create(
                             model=GENERAL_MODEL, messages=msgs,
-                            tools=tools_schema, tool_choice="auto", temperature=0.7,
+                            tools=tools_schema, tool_choice=tc, temperature=0.7,
                         )
                     except Exception as e:
                         last_err = e
@@ -232,12 +409,31 @@ class ReACTAgent:
                     return AgentResult(output=result)
                 continue
 
+            # If the LLM batched ask_user with action tools in one response,
+            # run only ask_user and reject the siblings. Otherwise the sibling
+            # tools (e.g. search_papers) would execute with arguments the LLM
+            # generated *before* the user answered — classic race.
+            has_ask_user = any(c.function.name == "ask_user" for c in message.tool_calls)
+            siblings_rejected = has_ask_user and len(message.tool_calls) > 1
+
             for tc in message.tool_calls:
                 tool_name = tc.function.name
                 try:
                     tool_args = json.loads(tc.function.arguments)
                 except json.JSONDecodeError:
                     tool_args = {}
+
+                if siblings_rejected and tool_name != "ask_user":
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "content": (
+                            "Skipped: you called ask_user in the same turn. "
+                            "Wait for the user's answer, then re-plan this tool call "
+                            "with the arguments their answer implies."
+                        ),
+                    })
+                    continue
 
                 if tool_name == "finish":
                     rejection = self._validate_finish()
@@ -278,6 +474,20 @@ class ReACTAgent:
                 log.info("agent.cancelled", agent=self.name)
                 return AgentResult(output="Pipeline stopped by user.", error="")
 
+            # Plan-mode: force the first turn to call `plan` until a plan exists.
+            try:
+                force_plan = (
+                    self.session.get_mode() == "plan"
+                    and not self.session.store.get_plan()
+                )
+            except Exception:
+                force_plan = False
+            tool_choice = (
+                {"type": "tool", "name": "plan"}
+                if force_plan
+                else {"type": "auto"}
+            )
+
             last_err = None
             response = None
             llm_started = time.monotonic()
@@ -289,7 +499,7 @@ class ReACTAgent:
                         system=system_prompt,
                         messages=messages,
                         tools=tools_schema,
-                        tool_choice={"type": "auto"},
+                        tool_choice=tool_choice,
                         temperature=0.7,
                     )
                     break
@@ -357,11 +567,28 @@ class ReACTAgent:
                     return AgentResult(output=result)
                 continue
 
+            # Reject siblings when ask_user is batched with action tools — see
+            # the equivalent block in _run_openai for rationale.
+            has_ask_user = any(b.name == "ask_user" for b in tool_uses)
+            siblings_rejected = has_ask_user and len(tool_uses) > 1
+
             # Process tool calls
             tool_results = []
             for block in tool_uses:
                 tool_name = block.name
                 tool_args = block.input or {}
+
+                if siblings_rejected and tool_name != "ask_user":
+                    tool_results.append({
+                        "type": "tool_result",
+                        "tool_use_id": block.id,
+                        "content": (
+                            "Skipped: you called ask_user in the same turn. "
+                            "Wait for the user's answer, then re-plan this tool call "
+                            "with the arguments their answer implies."
+                        ),
+                    })
+                    continue
 
                 if tool_name == "finish":
                     rejection = self._validate_finish()

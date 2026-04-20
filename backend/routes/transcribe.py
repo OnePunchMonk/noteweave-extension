@@ -1,13 +1,15 @@
 """
 routes/transcribe.py — Voice transcription endpoint.
 
-Accepts audio file uploads and returns transcribed text using faster-whisper
-with the Oriserve/Whisper-Hindi2Hinglish-Swift model.
+Accepts audio file uploads and returns transcribed text using Sarvam
+(sarvamai.AsyncSarvamAI) — replaces the former faster-whisper stack so we
+can support Hindi / Hinglish / English cleanly without bundling a local model.
+
+Endpoint shape is intentionally unchanged so the VS Code extension's mic
+button does not need to change.
 """
 from __future__ import annotations
 
-import asyncio
-import functools
 import logging
 import tempfile
 from pathlib import Path
@@ -27,15 +29,17 @@ async def transcribe_audio(
 ):
     """Transcribe an audio file to text.
 
-    Accepts any audio format supported by ffmpeg (WebM, WAV, MP3, etc.).
-    Returns {"text": "...", "language": "en/hi/..."}.
+    Accepts any audio format Sarvam supports (WAV, MP3, WebM, OGG, M4A, ...).
+    Returns {"text": "...", "language": "<code>"}.
     """
     audio_bytes = await file.read()
     if not audio_bytes:
         return {"text": "", "language": "", "error": "Empty audio file"}
 
-    # Save to temp file (faster-whisper needs a file path)
-    suffix = Path(file.filename or "audio.webm").suffix or ".webm"
+    # Sarvam's SDK accepts a file handle, so we still stage to a temp file
+    # so the service reads from a stable path (WebM streams have no seekable
+    # length until flushed).
+    suffix = Path(file.filename or "audio.wav").suffix or ".wav"
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         tmp.write(audio_bytes)
         tmp_path = tmp.name
@@ -44,16 +48,11 @@ async def transcribe_audio(
         from voice.whisper_service import WhisperService
 
         service = WhisperService.get()
-        loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(
-            None,
-            functools.partial(
-                service.transcribe,
-                tmp_path,
-                language=language,
-            ),
+        return await service.atranscribe(
+            tmp_path,
+            language=language,
+            filename=file.filename or None,
         )
-        return result
 
     except Exception as e:
         logger.exception("Transcription failed")

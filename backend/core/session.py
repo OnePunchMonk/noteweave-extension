@@ -26,6 +26,7 @@ from core.session_store import (
     SyncSessionStore,
     answer_queue_key,
     obs_queue_key,
+    permission_queue_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -66,6 +67,18 @@ class BaseSession(ABC):
 
     @abstractmethod
     async def wait_user_answer(self, timeout: float = 0) -> str: ...
+
+    @abstractmethod
+    async def send_permission_request(self, agent: str, tool: str, args: dict, summary: str) -> None: ...
+
+    @abstractmethod
+    async def wait_permission_decision(self, timeout: float = 0) -> dict: ...
+
+    @abstractmethod
+    def get_mode(self) -> str: ...
+
+    @abstractmethod
+    def is_tool_remembered(self, tool: str) -> bool: ...
 
     async def route_client_message(self, msg: dict) -> None:
         """Default routing — subclasses may override."""
@@ -173,6 +186,16 @@ class RedisSession(BaseSession):
         self.store.clear_pending()
         self._publish({"type": "done", "message": message})
         self.save_state()
+        # Generate a chat title off the first user↔agent exchange. Idempotent
+        # (skips if title already set), fire-and-forget so pipeline completion
+        # is never blocked on it. Any exception is swallowed inside the util.
+        try:
+            from utils.chat_title import generate_title_for_session
+
+            await generate_title_for_session(self)
+        except Exception as e:
+            logger.debug("[worker:%s] chat title hook failed (non-fatal): %s",
+                         self.session_id, e)
 
     async def send_error(self, message: str) -> None:
         logger.error("[worker:%s] Pipeline error: %s", self.session_id, message)
@@ -252,6 +275,51 @@ class RedisSession(BaseSession):
 
         logger.warning("[worker:%s] User answer timeout after %ds", self.session_id, t)
         return ""
+
+    # ── Permission channel (ask-mode) ──
+
+    async def send_permission_request(self, agent: str, tool: str, args: dict, summary: str) -> None:
+        logger.info("[worker:%s] %s → permission_request: %s",
+                    self.session_id, agent, tool)
+        self.store.update_runtime(status="waiting_permission", current_agent=agent)
+        self.store.set_pending(kind="permission_request", tool=tool, agent=agent, args=args)
+        self._publish({
+            "type": "permission_request",
+            "agent": agent,
+            "tool": tool,
+            "args": args,
+            "summary": summary,
+        })
+
+    async def wait_permission_decision(self, timeout: float = 0) -> dict:
+        logger.debug("[worker:%s] Waiting for permission decision (timeout=%s)",
+                     self.session_id, timeout or 300)
+        t = int(timeout) if timeout > 0 else 300
+        total_waited = 0
+        check_interval = min(30, t)
+
+        while total_waited < t:
+            if not self._is_client_connected():
+                if not self._wait_for_reconnect():
+                    raise asyncio.CancelledError("Session disconnected")
+
+            result = self._r.brpop(permission_queue_key(self.session_id), timeout=check_interval)
+            if result is not None:
+                self.store.clear_pending()
+                try:
+                    return json.loads(result[1])
+                except Exception:
+                    return {"approved": False, "reason": "Invalid decision payload"}
+            total_waited += check_interval
+
+        logger.warning("[worker:%s] Permission decision timeout after %ds", self.session_id, t)
+        return {"approved": False, "reason": "Timeout waiting for user decision"}
+
+    def get_mode(self) -> str:
+        return self.store.get_mode()
+
+    def is_tool_remembered(self, tool: str) -> bool:
+        return self.store.is_tool_remembered(tool)
 
 
 # ── WebSocketBridge (async — dumb relay in FastAPI process) ──────────────────
@@ -430,6 +498,25 @@ class WebSocketBridge:
         elif t == "approval":
             logger.info("[relay:%s] Client approval: %s", self.session_id, msg.get("decision"))
             await self.store.push_answer(msg.get("decision", "approve"))
+
+        elif t == "tool_approval":
+            approved = bool(msg.get("approved", False))
+            tool = msg.get("tool", "")
+            remember = bool(msg.get("remember", False))
+            reason = msg.get("reason", "")
+            logger.info("[relay:%s] Tool approval: tool=%s approved=%s remember=%s",
+                        self.session_id, tool, approved, remember)
+            if approved and remember and tool:
+                await self.store.remember_tool(tool)
+            decision = {"approved": approved, "tool": tool, "remember": remember, "reason": reason}
+            await self.store.push_permission_decision(json.dumps(decision))
+
+        elif t == "mode_change":
+            mode = str(msg.get("mode", "auto"))
+            if mode not in ("ask", "auto", "plan"):
+                mode = "auto"
+            logger.info("[relay:%s] Mode change: %s", self.session_id, mode)
+            await self.store.set_mode(mode)
 
     # ── Cleanup on disconnect ──
 
