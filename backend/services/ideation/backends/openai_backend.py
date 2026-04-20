@@ -31,7 +31,7 @@ except ImportError:
 T = TypeVar("T", bound=BaseModel)
 
 # ── Model names ────────────────────────────────────────────────────────────────
-OPENAI_GENERAL_MODEL = "gpt-5.4-nano"   # routing, ideation, writeup, chat, vision, extractor
+OPENAI_GENERAL_MODEL = "gpt-5.4"   # routing, ideation, writeup, chat, vision, extractor
 
 # ── Clients (lazy singletons) ──────────────────────────────────────────────────
 _sync_client: "OpenAI | None" = None
@@ -70,7 +70,7 @@ def call_openai_chat(
     """
     Sync OpenAI chat call. Returns full content string.
     If stream=True, prints tokens to stderr as they arrive (for CLI live display).
-    Note: gpt-4.1-mini / gpt-5.4-nano only support the default temperature (1).
+    Note: gpt-4.1-mini / gpt-5.4 only support the default temperature (1).
     """
     client = _get_sync_client()
     kwargs: dict[str, Any] = {
