@@ -116,7 +116,7 @@
 
     // Capture header logo (symbol) for system messages
     const _symbolLogoSrc = (() => {
-        const img = document.getElementById('header-logo');
+        const img = document.getElementById('nw-symbol-src');
         return img ? img.getAttribute('src') : '';
     })();
 
@@ -225,19 +225,22 @@
         }
     }
 
-    // ── Chat title bar ────────────────────────────────────────────────────────
-    const chatTitleBar = document.getElementById('chat-title-bar');
+    // ── Chat title (top header, left of actions) ─────────────────────────────
     const chatTitleText = document.getElementById('chat-title-text');
 
     function setChatTitle(title) {
         const t = (title || '').toString().trim();
         if (!t) {
-            if (chatTitleBar) { chatTitleBar.classList.add('hidden'); }
-            if (chatTitleText) { chatTitleText.textContent = ''; }
+            if (chatTitleText) {
+                chatTitleText.textContent = '';
+                chatTitleText.classList.add('hidden');
+            }
             return;
         }
-        if (chatTitleText) { chatTitleText.textContent = t; }
-        if (chatTitleBar) { chatTitleBar.classList.remove('hidden'); }
+        if (chatTitleText) {
+            chatTitleText.textContent = t;
+            chatTitleText.classList.remove('hidden');
+        }
     }
 
     function resetPipelineBar() {
@@ -549,11 +552,12 @@
         vscode.setState({ ..._savedState, targetAgent: currentTargetAgent });
     }
 
-    const MODE_LABELS = { ask: 'Ask', auto: 'Auto', plan: 'Scheme' };
+    const MODE_LABELS = { ask: 'Permission mode', auto: 'Auto mode', plan: 'Plan mode' };
+    // Lucide paths — must match SidebarProvider mode-item SVGs (button is 14px, panel 16px).
     const MODE_ICONS = {
-        auto: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>',
-        ask:  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>',
-        plan: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 14h6"/><path d="M9 18h6"/></svg>',
+        auto: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>',
+        ask: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 12.5V10a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1.4"/><path d="M14 11V9a2 2 0 1 0-4 0v2"/><path d="M10 10.5V5a2 2 0 1 0-4 0v9"/><path d="m7 15-1.76-1.76a2 2 0 0 0-2.83 2.82l3.6 3.6C7.5 21.14 9.2 22 12 22h2a8 8 0 0 0 8-8V7a2 2 0 1 0-4 0v5"/></svg>',
+        plan: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect width="6" height="6" x="3" y="4" rx="1"/></svg>',
     };
 
     function setMode(mode) {
@@ -683,8 +687,9 @@
             } catch (_) {}
             argsEl.textContent = detail || '';
         }
+        toolApprovalPanel.classList.add('tool-approval-permission');
         if (iconEl) {
-            iconEl.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>';
+            iconEl.innerHTML = '';
         }
         if (rememberLabel) { rememberLabel.textContent = msg.tool || 'this tool'; }
 
@@ -692,6 +697,7 @@
         document.addEventListener('keydown', _toolApprovalKeyHandler, true);
         const firstChoice = toolApprovalPanel.querySelector('.tool-approval-choice');
         if (firstChoice) { firstChoice.focus(); }
+        scrollBottom();
     }
 
     function showToolApproval(tool, args, callId) {
@@ -712,9 +718,14 @@
             argPreview = parsed.command || parsed.path || parsed.pattern || args;
         } catch (_) {}
 
-        toolApprovalPanel.querySelector('.tool-approval-icon').innerHTML = iconSvg;
+        toolApprovalPanel.classList.remove('tool-approval-permission');
+        const legacyIconEl = toolApprovalPanel.querySelector('.tool-approval-icon');
+        if (legacyIconEl) {
+            legacyIconEl.style.display = '';
+            legacyIconEl.innerHTML = iconSvg;
+        }
         toolApprovalPanel.querySelector('.tool-approval-name').textContent = tool;
-        toolApprovalPanel.querySelector('.tool-approval-args').textContent = String(argPreview).slice(0, 80);
+        toolApprovalPanel.querySelector('.tool-approval-args').textContent = String(argPreview).slice(0, 2000);
         toolApprovalPanel.classList.remove('hidden');
         scrollBottom();
     }
@@ -1599,7 +1610,7 @@
         if (currentStreamMsg) { return; }
 
         const div = document.createElement('div');
-        div.className = 'msg nw-response nw-streaming';
+        div.className = 'msg nw-response nw-streaming nw-streaming-placeholder';
         div.dataset.agent = 'orchestrator';
         div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: ANSWER_STATUS_STEPS[0], streaming: true })}</div>`;
         _groupAppend(div);
@@ -1832,7 +1843,7 @@
         } else if (!currentStreamMsg || currentStreamMsg.dataset.agent !== agent) {
             finalizeStream();
             currentStreamMsg = document.createElement('div');
-            currentStreamMsg.className = 'msg nw-response nw-streaming';
+            currentStreamMsg.className = 'msg nw-response nw-streaming nw-streaming-placeholder';
             currentStreamMsg.dataset.agent = agent;
             currentStreamMsg.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: ANSWER_STATUS_STEPS[0], streaming: true })}</div>`;
             _groupAppend(currentStreamMsg);
@@ -1841,6 +1852,9 @@
         const contentEl = currentStreamMsg.querySelector('.answer-content');
         if (contentEl) {
             contentEl.textContent += text;
+            if (String(text || '').trim().length > 0) {
+                currentStreamMsg.classList.remove('nw-streaming-placeholder');
+            }
         }
         scrollBottom();
     }
@@ -1851,7 +1865,7 @@
             if (body) {
                 stopAnswerStatusUpdates();
                 body.classList.remove('streaming', 'streaming-answer');
-                currentStreamMsg.classList.remove('nw-streaming');
+                currentStreamMsg.classList.remove('nw-streaming', 'nw-streaming-placeholder');
                 const liveContent = currentStreamMsg.querySelector('.answer-content');
                 const finalText = liveContent?.textContent || '';
                 if (shouldSuppressNoteweaveStatusText(finalText)) {
@@ -2007,11 +2021,14 @@
     const _FILE_ICON_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
     const _TERMINAL_ICON_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>';
 
-    function _filePillHtml(path, openable) {
+    function _filePillHtml(path, openable, asAnchor = false) {
         const safePath = String(path || '').trim() || 'file';
         const attrs = openable
             ? `data-file-link="true" data-file-path="${escapeAttribute(safePath)}" data-line-start="1" data-line-end="1"`
             : '';
+        if (openable && asAnchor) {
+            return `<a href="#" class="nw-file-pill" ${attrs}><span class="nw-file-pill-path">${escapeHtml(safePath)}</span></a>`;
+        }
         const tag = openable ? 'button' : 'span';
         const typeAttr = openable ? 'type="button"' : '';
         return `<${tag} ${typeAttr} class="nw-file-pill" ${attrs}><span class="nw-file-pill-path">${escapeHtml(safePath)}</span></${tag}>`;
@@ -2505,22 +2522,41 @@
 
     const FILE_PATH_PATTERN = /(^|[^\w/.-])((?:~\/|\/|\.\.\/|\.\/)?(?:[\w.-]+\/)*[\w.-]+\.[\w-]{1,10})(?::(\d+)(?:-(\d+))?)?(?=$|[^\w/.-])/g;
 
+    function normalizeLooseFilePath(s) {
+        let t = String(s || '').trim();
+        if (!t) { return t; }
+        t = t.replace(/^\.\s+/, './');
+        t = t.replace(/\s+\.(md|markdown|txt|json|yaml|yml|toml|py|ts|tsx|js|jsx|mjs|c|h|cpp|hpp|cc|go|rs|java|rb|php|sql|swift|vue|xml|html|htm|css|scss|sh|ini|cfg|log)$/i, '.$1');
+        return t;
+    }
+
+    function looksLikeClickableFilePath(s) {
+        const n = normalizeLooseFilePath(s);
+        if (!n || n.length > 500 || /[\n\r<>|]/.test(String(s))) { return false; }
+        if (!/\.[a-z0-9]{1,14}$/i.test(n)) { return false; }
+        if (n.includes('/') || n.startsWith('.') || n.startsWith('~')) { return true; }
+        if (/^[A-Za-z]:[\\/]/.test(n)) { return true; }
+        if (/^[\w.-]+\.(md|markdown|txt|json|ya?ml|py|ts|tsx?|js|jsx|mjs|rs|go|java|rb|php|html?|css|sh)$/i.test(n)) { return true; }
+        return false;
+    }
+
     function createFileLink(match, prefix, filePath, lineStart, lineEnd) {
-        if (!filePath || /^https?:/i.test(filePath) || filePath.includes('@')) {
+        const normalizedPath = normalizeLooseFilePath(filePath);
+        if (!normalizedPath || /^https?:/i.test(normalizedPath) || normalizedPath.includes('@')) {
             return match;
         }
 
-        const hasDirectoryHint = filePath.includes('/') || filePath.startsWith('.') || filePath.startsWith('~');
-        const looksCodeLike = /\.(c|cc|cpp|cs|css|go|html|java|js|json|jsx|kt|mjs|md|php|py|rb|rs|scss|sh|sql|swift|tsx?|txt|vue|xml|yaml|yml)$/i.test(filePath);
+        const hasDirectoryHint = normalizedPath.includes('/') || normalizedPath.startsWith('.') || normalizedPath.startsWith('~');
+        const looksCodeLike = /\.(c|cc|cpp|cs|css|go|html|java|js|json|jsx|kt|mjs|md|php|py|rb|rs|scss|sh|sql|swift|tsx?|txt|vue|xml|yaml|yml)$/i.test(normalizedPath);
         if (!hasDirectoryHint && !looksCodeLike) {
             return match;
         }
 
         const start = lineStart ? parseInt(lineStart, 10) : 1;
         const end = lineEnd ? parseInt(lineEnd, 10) : start;
-        const label = `${filePath}${lineStart ? `:${lineStart}${lineEnd ? `-${lineEnd}` : ''}` : ''}`;
+        const label = `${normalizedPath}${lineStart ? `:${lineStart}${lineEnd ? `-${lineEnd}` : ''}` : ''}`;
 
-        return `${prefix}<a href="#" class="file-path-link" data-file-link="true" data-file-path="${escapeAttribute(filePath)}" data-line-start="${start}" data-line-end="${end}">${escapeHtml(label)}</a>`;
+        return `${prefix}<a href="#" class="file-path-link" data-file-link="true" data-file-path="${escapeAttribute(normalizedPath)}" data-line-start="${start}" data-line-end="${end}">${escapeHtml(label)}</a>`;
     }
 
     function autoLinkFilePaths(text) {
@@ -2663,7 +2699,13 @@
 
         html = html.replace(/`([^`]+)`/g, (_match, code) => {
             const token = `\u0002INLINE${placeholders.length}\u0002`;
-            placeholders.push(`<code>${code}</code>`);
+            const raw = String(code);
+            if (looksLikeClickableFilePath(raw)) {
+                const pathForOpen = normalizeLooseFilePath(raw);
+                placeholders.push(_filePillHtml(pathForOpen, true, true));
+            } else {
+                placeholders.push(`<code>${escapeHtml(raw)}</code>`);
+            }
             return token;
         });
 
@@ -2696,7 +2738,9 @@
         const extracted = extractTlDr(text);
         const bodyHtml = renderFormattedMessage(extracted.content, { collapsibleHeadings: false });
         const contentClass = opts.streaming ? 'answer-content answer-content-live' : 'answer-content';
-        const statusHtml = opts.streaming ? `<div class="answer-status-pill">${escapeHtml(opts.statusText || 'Thinking…')}</div>` : '';
+        const statusHtml = opts.streaming
+            ? `<div class="answer-status-stack" aria-live="polite"><span class="answer-status-spinner" aria-hidden="true"></span><div class="answer-status-pill">${escapeHtml(opts.statusText || 'Thinking…')}</div></div>`
+            : '';
         return `${statusHtml}<div class="${contentClass}">${bodyHtml}</div>`;
     }
 
