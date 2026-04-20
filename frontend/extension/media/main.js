@@ -225,6 +225,21 @@
         }
     }
 
+    // ── Chat title bar ────────────────────────────────────────────────────────
+    const chatTitleBar = document.getElementById('chat-title-bar');
+    const chatTitleText = document.getElementById('chat-title-text');
+
+    function setChatTitle(title) {
+        const t = (title || '').toString().trim();
+        if (!t) {
+            if (chatTitleBar) { chatTitleBar.classList.add('hidden'); }
+            if (chatTitleText) { chatTitleText.textContent = ''; }
+            return;
+        }
+        if (chatTitleText) { chatTitleText.textContent = t; }
+        if (chatTitleBar) { chatTitleBar.classList.remove('hidden'); }
+    }
+
     function resetPipelineBar() {
         STAGE_ORDER.forEach(s => {
             const el = document.getElementById(`pipe-${s}`);
@@ -442,6 +457,7 @@
         messagesEl.innerHTML = '';
         currentSessionMsgs = [];
         resetNoteweaveEventDedup();
+        setChatTitle('');
         sendBtn.disabled = false;
         inputEl.placeholder = 'Describe your research goal…';
         setStatus('ready', 'connected');
@@ -518,13 +534,17 @@
     let currentMode   = 'auto';
     let currentEffort = 'medium';
     let _pendingToolCallId = null;
+    let _pendingPermissionTool = null;  // name of tool awaiting user decision (ask-mode permission)
     const _savedState = vscode.getState() || {};
     // Whitelist persisted target_agent — older builds allowed planner/reviewer/etc.
-    // If stale state still holds a defunct agent, snap back to auto.
+    // Default to 'exploration' because the UI defaults the slash command to
+    // /explore; keeping the two in sync avoids the orchestrator being invoked
+    // (and then calling route_to_agent -> exploration) when the user already
+    // visibly picked Explore.
     const VALID_TARGET_AGENTS = new Set(['auto', 'exploration']);
     let currentTargetAgent = VALID_TARGET_AGENTS.has(_savedState.targetAgent)
         ? _savedState.targetAgent
-        : 'auto';
+        : 'exploration';
     if (currentTargetAgent !== _savedState.targetAgent) {
         vscode.setState({ ..._savedState, targetAgent: currentTargetAgent });
     }
@@ -586,21 +606,99 @@
     window.addEventListener('resize', syncFloatingPanels);
     window.addEventListener('scroll', syncFloatingPanels, true);
 
-    // ── Tool approval ─────────────────────────────────────────────────────────
-    btnToolApprove.addEventListener('click', () => {
-        toolApprovalPanel.classList.add('hidden');
-        vscode.postMessage({ type: 'tool_approval', approved: true, id: _pendingToolCallId });
-        _pendingToolCallId = null;
-    });
+    // ── Tool approval (ask-mode permission modal) ─────────────────────────────
+    const chkToolRemember = document.getElementById('chk-tool-remember');
+    const reasonEl = document.getElementById('tool-approval-reason');
 
-    btnToolDeny.addEventListener('click', () => {
+    function _resolveToolApproval(choice) {
+        // choice: 'approve' | 'remember' | 'deny'
+        const approved = choice !== 'deny';
+        const remember = choice === 'remember';
+        const reason = (reasonEl && reasonEl.value || '').trim();
         toolApprovalPanel.classList.add('hidden');
-        vscode.postMessage({ type: 'tool_approval', approved: false, id: _pendingToolCallId });
+        document.removeEventListener('keydown', _toolApprovalKeyHandler, true);
+
+        if (_pendingPermissionTool) {
+            vscode.postMessage({
+                type: 'tool_approval',
+                approved,
+                tool: _pendingPermissionTool,
+                remember,
+                reason,
+            });
+        } else {
+            // Legacy local tool_approval_request path (kept for compatibility).
+            vscode.postMessage({ type: 'tool_approval', approved, id: _pendingToolCallId });
+        }
+        _pendingPermissionTool = null;
         _pendingToolCallId = null;
+        if (chkToolRemember) { chkToolRemember.checked = false; }
+        if (reasonEl) { reasonEl.value = ''; }
+    }
+
+    function _toolApprovalKeyHandler(e) {
+        if (toolApprovalPanel.classList.contains('hidden')) { return; }
+        // If the reason textbox is focused, let typing flow except for Esc / Cmd+Enter.
+        const typingInReason = reasonEl && document.activeElement === reasonEl;
+        if (e.key === 'Escape') { e.preventDefault(); _resolveToolApproval('deny'); return; }
+        if (typingInReason) {
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                e.preventDefault(); _resolveToolApproval('approve');
+            }
+            return;
+        }
+        if (e.key === '1') { e.preventDefault(); _resolveToolApproval('approve'); }
+        else if (e.key === '2') { e.preventDefault(); _resolveToolApproval('remember'); }
+        else if (e.key === '3') { e.preventDefault(); _resolveToolApproval('deny'); }
+        else if (e.key === 'Enter') { e.preventDefault(); _resolveToolApproval('approve'); }
+    }
+
+    // Wire the new numbered choice buttons
+    toolApprovalPanel.querySelectorAll('.tool-approval-choice').forEach(btn => {
+        btn.addEventListener('click', () => _resolveToolApproval(btn.dataset.choice || 'approve'));
     });
+    // Legacy hidden buttons still trigger approve/deny if anything invokes them.
+    if (btnToolApprove) { btnToolApprove.addEventListener('click', () => _resolveToolApproval('approve')); }
+    if (btnToolDeny)    { btnToolDeny.addEventListener('click', () => _resolveToolApproval('deny')); }
+
+    function showPermissionRequest(msg) {
+        _pendingPermissionTool = msg.tool || '';
+        _pendingToolCallId = null;
+        if (chkToolRemember) { chkToolRemember.checked = false; }
+        if (reasonEl) { reasonEl.value = ''; }
+
+        const titleEl = document.getElementById('tool-approval-title');
+        const nameEl  = toolApprovalPanel.querySelector('.tool-approval-name');
+        const argsEl  = toolApprovalPanel.querySelector('.tool-approval-args');
+        const iconEl  = toolApprovalPanel.querySelector('.tool-approval-icon');
+        const rememberLabel = toolApprovalPanel.querySelector('.choice-tool-name');
+        if (titleEl) { titleEl.textContent = `Allow this ${msg.tool || 'tool'} call?`; }
+        if (nameEl)  { nameEl.textContent = msg.summary || `Agent wants to call ${msg.tool || 'a tool'}.`; }
+        if (argsEl) {
+            let detail = '';
+            try {
+                const a = msg.args || {};
+                detail = a.query || a.path || a.command || a.pattern || a.title || a.url || '';
+                if (!detail && Object.keys(a).length) { detail = JSON.stringify(a).slice(0, 140); }
+            } catch (_) {}
+            argsEl.textContent = detail || '';
+        }
+        if (iconEl) {
+            iconEl.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>';
+        }
+        if (rememberLabel) { rememberLabel.textContent = msg.tool || 'this tool'; }
+
+        toolApprovalPanel.classList.remove('hidden');
+        document.addEventListener('keydown', _toolApprovalKeyHandler, true);
+        const firstChoice = toolApprovalPanel.querySelector('.tool-approval-choice');
+        if (firstChoice) { firstChoice.focus(); }
+    }
 
     function showToolApproval(tool, args, callId) {
         _pendingToolCallId = callId;
+        _pendingPermissionTool = null;
+        if (chkToolRemember) { chkToolRemember.checked = false; }
+        if (reasonEl) { reasonEl.value = ''; }
         const svgIcons = {
             read_file: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>',
             write_file: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg>',
@@ -1073,6 +1171,11 @@
             case 'session_snapshot': {
                 _pipelineActive = !!msg.pipeline_active;
                 hideTypingIndicator();
+                // Backend publishes title in the snapshot so reconnects pick
+                // up the existing chat title without a fresh LLM call.
+                if (typeof msg.title === 'string') {
+                    setChatTitle(msg.title);
+                }
 
                 if (msg.pending_input?.kind === 'ask_user') {
                     _waitingForAnswer = true;
@@ -1216,6 +1319,10 @@
                     inputEl.focus();
                     setStatus('waiting', 'waiting for answer');
                     _waitingForAnswer = true;
+                } else if (msg.tool === 'plan') {
+                    renderPlanChecklist(msg.args || {});
+                } else if (msg.tool === 'plan_update') {
+                    applyPlanUpdate(msg.args || {});
                 } else {
                     // Tool call — render with IN/OUT card style
                     const argsStr = typeof msg.args === 'string' ? msg.args : JSON.stringify(msg.args || {});
@@ -1241,6 +1348,7 @@
             case 'logout_success':
                 hideTypingIndicator();
                 setAuthAction(false);
+                setChatTitle('');
                 appendSystemMessage('Logged out successfully.');
                 break;
 
@@ -1260,6 +1368,14 @@
 
             case 'tool_approval_request':
                 showToolApproval(msg.tool, msg.args, msg.id);
+                break;
+
+            case 'chat_title':
+                setChatTitle(msg.title);
+                break;
+
+            case 'permission_request':
+                showPermissionRequest(msg);
                 break;
 
             case 'files_list':
@@ -1946,6 +2062,93 @@
         }
         const checkIcon = state === 'done' ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px"><polyline points="20 6 9 17 4 12"></polyline></svg>' : '';
         return `<span class="nw-action-verb">${checkIcon}${escapeHtml(verb)}</span>${chip}`;
+    }
+
+    // ── Plan checklist (live TODO list) ───────────────────────────────────────
+    let _currentPlanBlock = null;  // DOM node of the active plan card (for plan_update targets)
+    let _currentPlanItems = [];     // mirror of backend checklist so updates can re-render
+
+    function _planIconFor(status) {
+        if (status === 'done') {
+            return '<svg class="plan-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+        }
+        if (status === 'in_progress') {
+            return '<svg class="plan-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
+        }
+        return '<svg class="plan-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>';
+    }
+
+    function _normalizeChecklist(input) {
+        if (!Array.isArray(input)) { return []; }
+        return input.map(it => {
+            if (it && typeof it === 'object') {
+                return { text: String(it.text || ''), status: String(it.status || 'pending') };
+            }
+            return { text: String(it), status: 'pending' };
+        });
+    }
+
+    function _renderPlanItems(items) {
+        return items.map((it, i) => {
+            const cls = `plan-item plan-${it.status || 'pending'}`;
+            const text = (it.text || '').replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
+            return `<li class="${cls}" data-index="${i}">${_planIconFor(it.status)}<span class="plan-item-text">${text}</span></li>`;
+        }).join('');
+    }
+
+    function renderPlanChecklist(args) {
+        hideTypingIndicator();
+        finalizeStream();
+        const checklist = _normalizeChecklist(args.checklist);
+        const steps = Array.isArray(args.steps) ? args.steps : [];
+        const rationale = String(args.rationale || '');
+        _currentPlanItems = checklist;
+
+        const block = document.createElement('div');
+        block.className = 'msg nw-plan-block';
+        const stepsHtml = steps.length
+            ? `<div class="plan-section-label">Steps</div><ol class="plan-steps">${steps.map(s => `<li>${String(s).replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))}</li>`).join('')}</ol>`
+            : '';
+        const checklistHtml = checklist.length
+            ? `<div class="plan-section-label">Update Todos</div><ul class="plan-checklist">${_renderPlanItems(checklist)}</ul>`
+            : '';
+        const rationaleHtml = rationale
+            ? `<div class="plan-rationale">${rationale.replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))}</div>`
+            : '';
+        block.innerHTML = `
+            <div class="nw-plan-header"><span class="plan-dot"></span><span class="plan-title">Plan</span></div>
+            ${rationaleHtml}
+            ${checklistHtml}
+            ${stepsHtml}
+        `;
+        _groupAppend(block);
+        _currentPlanBlock = block;
+        scrollBottom();
+    }
+
+    function applyPlanUpdate(args) {
+        const idx = Number(args.index);
+        const status = String(args.status || 'done');
+        // Prefer the authoritative checklist from the backend payload; fall back
+        // to local mutation if it wasn't included.
+        if (Array.isArray(args.checklist) && args.checklist.length) {
+            _currentPlanItems = _normalizeChecklist(args.checklist);
+        } else if (Number.isFinite(idx) && idx >= 0 && idx < _currentPlanItems.length) {
+            _currentPlanItems[idx] = { ..._currentPlanItems[idx], status };
+        } else {
+            return;
+        }
+        if (!_currentPlanBlock) {
+            // Plan_update arrived before plan — synthesize a minimal card so the
+            // UI still shows progress.
+            renderPlanChecklist({ checklist: _currentPlanItems });
+            return;
+        }
+        const list = _currentPlanBlock.querySelector('.plan-checklist');
+        if (list) {
+            list.innerHTML = _renderPlanItems(_currentPlanItems);
+        }
+        scrollBottom();
     }
 
     function appendToolCall(_agent, tool, argsJson) {

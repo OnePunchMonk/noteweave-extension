@@ -22,6 +22,8 @@ export type BackendMessage =
     | { type: 'agent_switch';  agent: string; description: string }
     | { type: 'thought';       agent: string; text: string }
     | { type: 'action';        agent: string; tool: string; args: Record<string, any> }
+    | { type: 'permission_request'; agent: string; tool: string; args: Record<string, any>; summary: string }
+    | { type: 'chat_title'; title: string }
     | { type: 'stream';        agent: string; text: string }
     | { type: 'user_message';  text: string; source?: string }
     | { type: 'tool_call';     agent: string; tool: string; args: string }
@@ -306,6 +308,20 @@ export class AgentClient {
         console.log(`[NW] sendApproval: ${decision}`);
         this.sendWs({ type: 'approval', decision });
     }
+    sendModeChange(mode: 'ask' | 'auto' | 'plan'): void {
+        console.log(`[NW] sendModeChange: ${mode}`);
+        this.sendWs({ type: 'mode_change', mode });
+    }
+    sendToolApproval(payload: { approved: boolean; tool: string; remember?: boolean; reason?: string }): void {
+        console.log(`[NW] sendToolApproval: tool=${payload.tool} approved=${payload.approved} remember=${!!payload.remember}`);
+        this.sendWs({
+            type: 'tool_approval',
+            approved: payload.approved,
+            tool: payload.tool,
+            remember: Boolean(payload.remember),
+            reason: payload.reason || '',
+        });
+    }
     sendStop(): void {
         console.log('[NW] sendStop');
         this.sendWs({ type: 'stop' }); this._pipelineActive = false;
@@ -386,6 +402,18 @@ export class AgentClient {
                 console.log(`[NW][msg] Re-executing pending client tool: ${pending.tool}`);
                 const synthetic = { type: 'action', agent: pending.agent || 'system', tool: pending.tool, args: pending.args, _synthetic: true };
                 await this._handleMessage(synthetic);
+            }
+            // If worker is blocked waiting for a user permission decision,
+            // re-surface the prompt to the UI.
+            if (pending?.kind === 'permission_request' && pending.tool) {
+                console.log(`[NW][msg] Re-surfacing pending permission_request: ${pending.tool}`);
+                this.onMessage({
+                    type: 'permission_request',
+                    agent: pending.agent || 'agent',
+                    tool: pending.tool,
+                    args: pending.args || {},
+                    summary: `Agent wants to call ${pending.tool}.`,
+                } as any);
             }
 
             this.onMessage(msg);

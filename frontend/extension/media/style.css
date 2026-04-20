@@ -693,6 +693,24 @@ body {
     50%      { opacity: 0.4; transform: scale(0.8); }
 }
 
+/* ── Chat title bar ────────────────────────────────────────────────────────── */
+#chat-title-bar {
+    flex-shrink: 0;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    font-family: var(--font);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#chat-title-bar.hidden { display: none; }
+#chat-title-text { opacity: 0.9; }
+
 /* ── Messages ───────────────────────────────────────────────────────────────── */
 #messages {
     flex: 1;
@@ -1970,16 +1988,224 @@ button.nw-file-pill:hover {
     font-weight: 600;
 }
 
-/* ── Tool approval panel ───────────────────────────────────────────────────── */
-#tool-approval-panel {
+/* ── Plan checklist block (live TODO list) ────────────────────────────────── */
+.nw-plan-block {
     background: var(--surface);
-    padding: 8px 12px;
-    border-top: 1px solid var(--border);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    margin: 8px 0;
+    font-family: var(--font);
+}
+.nw-plan-header {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+.plan-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--success, #57a069);
+    box-shadow: 0 0 0 3px rgba(87, 160, 105, 0.15);
     flex-shrink: 0;
+}
+.plan-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+    letter-spacing: 0.02em;
+}
+.plan-rationale {
+    font-size: 12px;
+    color: var(--muted);
+    margin: 4px 0 8px 0;
+    line-height: 1.4;
+}
+.plan-section-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin: 8px 0 6px 0;
+}
+.plan-checklist {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.plan-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--text);
+    padding: 4px 4px;
+    border-radius: var(--radius-sm);
+    transition: background 0.12s, color 0.12s;
+}
+.plan-item .plan-check {
+    flex-shrink: 0;
+    color: var(--muted);
+}
+.plan-item-text { min-width: 0; word-break: break-word; }
+.plan-item.plan-in_progress { background: rgba(176, 177, 110, 0.08); }
+.plan-item.plan-in_progress .plan-check { color: var(--yellow-dk, #b0b16e); }
+.plan-item.plan-done { color: var(--muted); }
+.plan-item.plan-done .plan-check { color: var(--success, #57a069); }
+.plan-item.plan-done .plan-item-text { text-decoration: line-through; opacity: 0.75; }
+
+.plan-steps {
+    margin: 0;
+    padding-left: 20px;
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.5;
+}
+.plan-steps li { margin: 2px 0; }
+
+/* ── Tool approval modal (ask-mode permission prompt) ─────────────────────── */
+#tool-approval-panel {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(2px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    padding: 24px;
+}
+#tool-approval-panel.hidden { display: none; }
+
+.tool-approval-modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 10px);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    padding: 18px 18px 14px 18px;
+    width: min(460px, 100%);
+    max-height: 90vh;
+    overflow: auto;
+    font-family: var(--font);
+}
+.tool-approval-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+.tool-approval-head .tool-approval-icon {
+    color: var(--yellow-dk, #b0b16e);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.tool-approval-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+}
+.tool-approval-body-box {
+    background: var(--bg, #1d1d1d);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm, 6px);
+    padding: 10px 12px;
+    margin-bottom: 12px;
+}
+.tool-approval-body-box .tool-approval-name {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    margin-bottom: 2px;
+    line-height: 1.4;
+}
+.tool-approval-body-box .tool-approval-args {
+    display: block;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--muted);
+    word-break: break-word;
+    line-height: 1.4;
+}
+.tool-approval-choices {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+.tool-approval-choice {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    background: var(--bg, #1d1d1d);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm, 6px);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
+}
+.tool-approval-choice:hover,
+.tool-approval-choice:focus {
+    background: var(--btn-hover-bg, rgba(255,255,255,0.04));
+    border-color: var(--primary, #b75d57);
+    outline: none;
+}
+.tool-approval-choice .choice-num {
+    flex-shrink: 0;
+    width: 22px;
+    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--btn-hover-bg, rgba(255,255,255,0.06));
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--muted);
+}
+.tool-approval-choice[data-choice="approve"] .choice-num { color: var(--primary, #b75d57); }
+.tool-approval-choice[data-choice="deny"] .choice-num    { color: var(--muted); }
+.tool-approval-choice .choice-label { flex: 1; line-height: 1.3; }
+.tool-approval-choice .choice-label u { text-decoration: underline; }
+.tool-approval-choice .choice-tool-name { font-weight: 700; }
+
+.tool-approval-reason {
+    width: 100%;
+    min-height: 34px;
+    max-height: 120px;
+    padding: 8px 10px;
+    background: var(--bg, #1d1d1d);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm, 6px);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 13px;
+    resize: vertical;
+    box-sizing: border-box;
+    margin-bottom: 6px;
+}
+.tool-approval-reason:focus {
+    outline: none;
+    border-color: var(--primary, #b75d57);
+}
+.tool-approval-hint {
+    font-size: 11px;
+    color: var(--muted);
+    text-align: right;
 }
 
 .tool-approval-info {

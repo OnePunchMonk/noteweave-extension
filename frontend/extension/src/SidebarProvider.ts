@@ -254,6 +254,21 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     this.client?.sendApproval('cycle');
                     break;
 
+                case 'agent_mode':
+                    // User toggled ask / auto / plan in the sidebar UI.
+                    this.client?.sendModeChange(msg.mode);
+                    break;
+
+                case 'tool_approval':
+                    // User approved or denied a tool call in ask mode.
+                    this.client?.sendToolApproval({
+                        approved: Boolean(msg.approved),
+                        tool: msg.tool || '',
+                        remember: Boolean(msg.remember),
+                        reason: msg.reason || '',
+                    });
+                    break;
+
                 case 'stop_pipeline':
                     this.client?.sendStop();
                     // Kill stuck terminal so next run gets a fresh one
@@ -826,18 +841,28 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       </div>
     </div>
 
-    <!-- Tool approval panel -->
-    <div id="tool-approval-panel" class="hidden">
-      <div class="tool-approval-info">
-        <span class="tool-approval-icon"></span>
-        <div class="tool-approval-body">
-          <span class="tool-approval-name"></span>
-          <span class="tool-approval-args"></span>
+    <!-- Tool approval modal (ask-mode permission prompt) -->
+    <div id="tool-approval-panel" class="hidden" role="dialog" aria-modal="true" aria-labelledby="tool-approval-title">
+      <div class="tool-approval-modal">
+        <div class="tool-approval-head">
+          <span class="tool-approval-icon"></span>
+          <span class="tool-approval-title" id="tool-approval-title">Allow this tool call?</span>
         </div>
-      </div>
-      <div class="tool-approval-actions">
-        <button id="btn-tool-approve" class="tool-approve-btn"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Allow</button>
-        <button id="btn-tool-deny" class="tool-deny-btn"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg> Deny</button>
+        <div class="tool-approval-body-box">
+          <div class="tool-approval-name"></div>
+          <div class="tool-approval-args"></div>
+        </div>
+        <div class="tool-approval-choices">
+          <button class="tool-approval-choice" data-choice="approve"><span class="choice-num">1</span><span class="choice-label">Yes</span></button>
+          <button class="tool-approval-choice" data-choice="remember"><span class="choice-num">2</span><span class="choice-label">Yes, allow <span class="choice-tool-name">this tool</span> for <u>this session</u></span></button>
+          <button class="tool-approval-choice" data-choice="deny"><span class="choice-num">3</span><span class="choice-label">No</span></button>
+        </div>
+        <textarea id="tool-approval-reason" class="tool-approval-reason" placeholder="Tell the agent what to do instead" rows="1"></textarea>
+        <div class="tool-approval-hint">Esc to cancel · 1 / 2 / 3 to choose</div>
+        <!-- Legacy checkbox kept (hidden) so old code paths still read a value -->
+        <input id="chk-tool-remember" type="checkbox" class="hidden" />
+        <button id="btn-tool-approve" class="hidden"></button>
+        <button id="btn-tool-deny" class="hidden"></button>
       </div>
     </div>
 
@@ -861,6 +886,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       </div>
     </div>
 
+    <div id="chat-title-bar" class="hidden"><span id="chat-title-text"></span></div>
     <div id="messages">
       <div id="welcome-screen">
         <img class="welcome-logo" src="${wordmarkUri}" alt="Noteweave" />
@@ -921,10 +947,31 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           <span id="file-context" class="file-context hidden" title="Current file context"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13H8"/><path d="M16 17H8"/><path d="M16 13h-2"/></svg><span id="file-context-text"></span></span>
         </div>
         <div class="input-right-actions">
-          <!-- Mode selector hidden — only exploration agent for now -->
-          <div class="mode-select-wrap" style="display:none">
-            <button id="btn-mode" class="input-tool-btn mode-btn" title="Agent mode"><span class="mode-btn-label">Auto</span></button>
-            <div id="modes-panel" class="hidden"></div>
+          <div class="mode-select-wrap">
+            <button id="btn-mode" class="input-tool-btn mode-btn" title="Agent mode"><span class="mode-btn-icon"></span><span class="mode-btn-label">Auto</span></button>
+            <div id="modes-panel" class="hidden">
+              <div class="mode-item selected" data-mode="auto">
+                <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>
+                <div class="mode-content">
+                  <span class="mode-name">Auto</span>
+                  <span class="mode-desc">Agent chooses tools freely; may self-plan.</span>
+                </div>
+              </div>
+              <div class="mode-item" data-mode="ask">
+                <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/><circle cx="12" cy="12" r="10"/></svg></span>
+                <div class="mode-content">
+                  <span class="mode-name">Ask permission</span>
+                  <span class="mode-desc">Every tool call asks before running.</span>
+                </div>
+              </div>
+              <div class="mode-item" data-mode="plan">
+                <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 14h6"/><path d="M9 18h6"/></svg></span>
+                <div class="mode-content">
+                  <span class="mode-name">Plan mode</span>
+                  <span class="mode-desc">Agent writes a plan first, then executes.</span>
+                </div>
+              </div>
+            </div>
           </div>
           <button id="btn-send" title="Send (Enter)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
         </div>
