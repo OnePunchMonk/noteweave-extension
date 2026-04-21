@@ -35,8 +35,11 @@ def search_papers_tool(agent_name: str) -> Tool:
         if not query:
             return "Error: query is required."
 
+        # Only annotate source when user explicitly picked one — "all" is the
+        # default and shows up as uninteresting noise in the chat stream.
+        suffix = f" (source={source})" if source and source != "all" else ""
         await session.send_stream(
-            agent_name, f"\nSearching papers: \"{query}\" (source={source})...\n"
+            agent_name, f"\nSearching papers: \"{query}\"{suffix}...\n"
         )
 
         from services.search.s2_client import search as s2_search

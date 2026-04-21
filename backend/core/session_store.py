@@ -160,7 +160,8 @@ class SyncSessionStore:
 
         Returns list of {role: "user"|"assistant", content: str} dicts,
         most recent last. Only includes user messages and agent responses
-        (thoughts/streams), not actions/tool calls/system messages.
+        (thoughts/streams), not actions/tool calls/system messages. Used by
+        the chat-title generator which wants a clean prose summary.
         """
         raw = self.redis.lrange(buffer_key(self.session_id), 0, -1)
         turns: list[dict] = []
@@ -184,6 +185,92 @@ class SyncSessionStore:
 
         # Return only the last N turns to keep context manageable
         return turns[-max_turns:]
+
+    def load_full_transcript(self, max_events: int = 500) -> list[dict]:
+        """Load the complete per-session event trail from msg_buffer.
+
+        Unlike load_chat_history, this preserves tool calls, tool results,
+        agent handoffs, and action events in the order they happened. Used by
+        the disk-history exporter so reopening a saved chat shows the same
+        sequence the user saw live.
+
+        Returns a list of dicts with a stable shape that the webview can
+        render back into the chat pane without round-trips. Each entry has a
+        `role` field ("user" | "assistant" | "system" | "tool") and whatever
+        fields that role needs (text / tool / args / result / agent / etc.).
+        """
+        raw = self.redis.lrange(buffer_key(self.session_id), 0, -1)
+        events: list[dict] = []
+        # Collapse consecutive assistant stream/thought fragments so the
+        # transcript isn't cluttered by the per-chunk stream events, but KEEP
+        # tool calls/results inline between them.
+        last = None  # last appended event (for stream coalescing)
+        for item in raw:
+            try:
+                msg = json.loads(item)
+            except Exception:
+                continue
+            t = msg.get("type")
+            entry: dict | None = None
+            if t == "user_message":
+                entry = {"role": "user", "content": msg.get("text", "")}
+            elif t in ("thought", "stream"):
+                text = (msg.get("text") or "")
+                if not text:
+                    continue
+                if last is not None and last.get("role") == "assistant":
+                    last["content"] += text
+                    continue
+                entry = {"role": "assistant", "content": text, "agent": msg.get("agent", "")}
+            elif t == "action":
+                entry = {
+                    "role": "tool",
+                    "kind": "call",
+                    "tool": msg.get("tool", ""),
+                    "agent": msg.get("agent", ""),
+                    "args": msg.get("args", {}),
+                }
+            elif t == "tool_call":
+                entry = {
+                    "role": "tool",
+                    "kind": "call",
+                    "tool": msg.get("tool", ""),
+                    "agent": msg.get("agent", ""),
+                    "args": msg.get("args", ""),
+                }
+            elif t == "tool_result":
+                entry = {
+                    "role": "tool",
+                    "kind": "result",
+                    "tool": msg.get("tool", ""),
+                    "result": (msg.get("result") or "")[:4000],
+                }
+            elif t == "agent_switch":
+                entry = {
+                    "role": "system",
+                    "kind": "agent_switch",
+                    "agent": msg.get("agent", ""),
+                    "description": msg.get("description", ""),
+                }
+            elif t == "draft_section":
+                entry = {
+                    "role": "assistant",
+                    "kind": "draft_section",
+                    "section_key": msg.get("section_key", ""),
+                    "section_title": msg.get("section_title", ""),
+                    "content": (msg.get("content") or "")[:8000],
+                }
+            elif t == "error":
+                entry = {"role": "system", "kind": "error", "message": msg.get("message", "")}
+            elif t in ("done", "user_message", "ping", "reconnected", "restore_start",
+                       "restore_end", "session_snapshot", "chat_title", "permission_request"):
+                # Control / UI-only frames — skip for the transcript.
+                continue
+            if entry:
+                events.append(entry)
+                last = entry
+        # Return the tail so very long sessions don't bloat the on-disk file.
+        return events[-max_events:]
 
     def is_client_connected(self) -> bool:
         return self.redis.exists(client_connected_key(self.session_id)) > 0

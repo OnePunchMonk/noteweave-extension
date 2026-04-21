@@ -16,6 +16,19 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   private _webviewReady = false;
   private _pendingWebviewMessages: object[] = [];
 
+  // Client-side chat history writer. Replaces the old backend chat_export so
+  // transcripts are saved incrementally (not just on send_done), even across
+  // crashes and mid-pipeline session switches. State is per session_id so
+  // switching chats doesn't clobber the other one.
+  private _chatLog = new Map<string, {
+      title: string;
+      createdAt: string;
+      updatedAt: string;
+      messages: object[];
+  }>();
+  private _chatLogFlushTimer: NodeJS.Timeout | null = null;
+  private _chatLogDirtySessions = new Set<string>();
+
     constructor(private readonly context: vscode.ExtensionContext) {}
 
     private _postAuthState(authenticated: boolean): void {
@@ -139,6 +152,67 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         }
     }
 
+    // ── Client-side chat history helpers ─────────────────────────────────────
+
+    private _newChatEntry(): {
+        title: string;
+        createdAt: string;
+        updatedAt: string;
+        messages: object[];
+    } {
+        const now = new Date().toISOString();
+        return { title: '', createdAt: now, updatedAt: now, messages: [] };
+    }
+
+    private _scheduleChatLogFlush(sessionId: string, eager: boolean = false): void {
+        this._chatLogDirtySessions.add(sessionId);
+        // Coalesce: a burst of events gets one write 300ms later. If eager
+        // (title update), shorten to 50ms so the title appears fast.
+        const delay = eager ? 50 : 300;
+        if (this._chatLogFlushTimer) {
+            clearTimeout(this._chatLogFlushTimer);
+        }
+        this._chatLogFlushTimer = setTimeout(() => {
+            this._chatLogFlushTimer = null;
+            const sids = Array.from(this._chatLogDirtySessions);
+            this._chatLogDirtySessions.clear();
+            for (const sid of sids) {
+                this._flushChatLog(sid).catch(err => {
+                    console.error(`[NW] chat_log flush failed for ${sid}:`, err);
+                });
+            }
+        }, delay);
+    }
+
+    private async _flushChatLog(sessionId: string): Promise<void> {
+        const entry = this._chatLog.get(sessionId);
+        if (!entry || !entry.messages.length) { return; }
+        const wp = vscode.workspace.workspaceFolders?.[0]?.uri;
+        if (!wp) { return; }
+        const chatsDir = vscode.Uri.joinPath(wp, '.noteweave', 'chats');
+        const outFile = vscode.Uri.joinPath(chatsDir, `${sessionId}.json`);
+        // Ensure the directory exists (createDirectory is idempotent).
+        try { await vscode.workspace.fs.createDirectory(chatsDir); } catch { /* exists */ }
+        // If a file already exists on disk and is older than memory, keep the
+        // memory createdAt (we overwrite). If it exists and memory's createdAt
+        // is just-now (new session in this process), prefer the on-disk one.
+        let createdAt = entry.createdAt;
+        try {
+            const existing = await vscode.workspace.fs.readFile(outFile);
+            const parsed = JSON.parse(Buffer.from(existing).toString('utf-8'));
+            if (parsed && parsed.created_at) { createdAt = String(parsed.created_at); }
+        } catch { /* fine, first write */ }
+        const payload = {
+            session_id: sessionId,
+            title: entry.title,
+            created_at: createdAt,
+            updated_at: entry.updatedAt,
+            messages: entry.messages,
+        };
+        const bytes = Buffer.from(JSON.stringify(payload, null, 2), 'utf-8');
+        await vscode.workspace.fs.writeFile(outFile, bytes);
+    }
+
     resolveWebviewView(webviewView: vscode.WebviewView): void {
         this.view = webviewView;
       this._webviewReady = false;
@@ -247,10 +321,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 }
 
                 case 'list_chats_request': {
-                    // Scan workspace/.noteweave/chats/*.json and hand the
-                    // parsed summaries back to the webview. The backend writes
-                    // these via the write_file tool in send_done; this is the
-                    // read-path for the history panel.
+                    // History panel: merge (a) the persisted .noteweave/chats/
+                    // *.json files with (b) the in-memory transcript for any
+                    // active session. (b) lets the user see the *current* chat
+                    // in the history list even before the first debounced flush
+                    // has written it to disk.
                     try {
                         const wp = vscode.workspace.workspaceFolders?.[0]?.uri;
                         if (!wp) { this._postToWebview({ type: 'chats_list', chats: [] }); break; }
@@ -259,30 +334,44 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                         try {
                             entries = await vscode.workspace.fs.readDirectory(chatsDir);
                         } catch {
-                            // Directory doesn't exist yet (no chats saved). Fine.
-                            this._postToWebview({ type: 'chats_list', chats: [] });
-                            break;
+                            // Directory doesn't exist yet (no chats saved).
                         }
-                        const chats: Array<{
+                        type Chat = {
                             session_id: string;
                             title: string;
                             updated_at: string;
-                            messages: Array<{ role: string; content: string }>;
-                        }> = [];
+                            messages: Array<{ role?: string; type?: string; [k: string]: any }>;
+                        };
+                        const chats: Chat[] = [];
+                        const seen = new Set<string>();
                         for (const [name, kind] of entries) {
                             if (kind !== vscode.FileType.File || !name.endsWith('.json')) { continue; }
                             try {
                                 const bytes = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(chatsDir, name));
                                 const parsed = JSON.parse(Buffer.from(bytes).toString('utf-8'));
+                                const sid = String(parsed.session_id || name.replace(/\.json$/, ''));
                                 chats.push({
-                                    session_id: String(parsed.session_id || name.replace(/\.json$/, '')),
+                                    session_id: sid,
                                     title: String(parsed.title || ''),
                                     updated_at: String(parsed.updated_at || ''),
                                     messages: Array.isArray(parsed.messages) ? parsed.messages : [],
                                 });
+                                seen.add(sid);
                             } catch { /* skip corrupt file */ }
                         }
-                        // Newest first
+                        // Overlay / extend with in-memory state (the just-active
+                        // session that hasn't flushed yet wins over its disk copy).
+                        for (const [sid, inMem] of this._chatLog.entries()) {
+                            if (!inMem.messages.length) { continue; }
+                            const idx = chats.findIndex(c => c.session_id === sid);
+                            const entry: Chat = {
+                                session_id: sid,
+                                title: inMem.title,
+                                updated_at: inMem.updatedAt,
+                                messages: inMem.messages as any,
+                            };
+                            if (idx >= 0) { chats[idx] = entry; } else { chats.push(entry); }
+                        }
                         chats.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
                         this._postToWebview({ type: 'chats_list', chats });
                     } catch (e) {
@@ -327,6 +416,34 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 case 'new_session':
                     await this._resetSession();
                     break;
+
+                case 'chat_event': {
+                    // Webview reports a newly-rendered event; append it to the
+                    // per-session in-memory transcript and debounce a disk
+                    // write. We don't block the webview on the write.
+                    const sid = this._sessionId;
+                    if (!sid || !msg.event) { break; }
+                    const entry = this._chatLog.get(sid) || this._newChatEntry();
+                    entry.messages.push(msg.event);
+                    entry.updatedAt = new Date().toISOString();
+                    this._chatLog.set(sid, entry);
+                    this._scheduleChatLogFlush(sid);
+                    break;
+                }
+
+                case 'chat_title_set': {
+                    // Backend generated a title (or the user switched chats
+                    // into an existing one). Update the stored title and
+                    // flush so the title lands on disk fast.
+                    const sid = this._sessionId;
+                    if (!sid || !msg.title) { break; }
+                    const entry = this._chatLog.get(sid) || this._newChatEntry();
+                    entry.title = String(msg.title);
+                    entry.updatedAt = new Date().toISOString();
+                    this._chatLog.set(sid, entry);
+                    this._scheduleChatLogFlush(sid, /* eager */ true);
+                    break;
+                }
 
                 // User answers an ask_user question from an agent
                 case 'user_answer':

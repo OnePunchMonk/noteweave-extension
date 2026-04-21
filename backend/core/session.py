@@ -189,23 +189,14 @@ class RedisSession(BaseSession):
         # Generate a chat title off the first user↔agent exchange. Idempotent
         # (skips if title already set), fire-and-forget so pipeline completion
         # is never blocked on it. Any exception is swallowed inside the util.
+        # The title gets published as `{type: "chat_title", title}` — the
+        # client writes it to disk alongside the chat history it maintains.
         try:
             from utils.chat_title import generate_title_for_session
 
             await generate_title_for_session(self)
         except Exception as e:
             logger.debug("[worker:%s] chat title hook failed (non-fatal): %s",
-                         self.session_id, e)
-
-        # Mirror the transcript to workspace/.noteweave/chats/<sid>.json so the
-        # extension can list + reopen past chats from disk (Redis msg_buffer
-        # eventually evicts; the disk copy is the durable history). Best-effort.
-        try:
-            from utils.chat_export import export_session_to_disk
-
-            await export_session_to_disk(self)
-        except Exception as e:
-            logger.debug("[worker:%s] chat export hook failed (non-fatal): %s",
                          self.session_id, e)
 
     async def send_error(self, message: str) -> None:

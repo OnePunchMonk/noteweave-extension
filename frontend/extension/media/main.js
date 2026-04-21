@@ -260,6 +260,25 @@
             chatTitleText.textContent = t;
             chatTitleText.classList.remove('hidden');
         }
+        // Persist on disk — client-owned history (backend no longer writes).
+        // Skip while replaying a past session so we don't overwrite the file.
+        if (!viewingHistory) {
+            vscode.postMessage({ type: 'chat_title_set', title: t });
+        }
+    }
+
+    // ── Client-side chat history writer ──────────────────────────────────────
+    // Each time we render a meaningful event (user/agent/tool/switch/system),
+    // push into the in-memory `currentSessionMsgs` AND forward to the host so
+    // it can append to workspace/.noteweave/chats/<sid>.json. Replaces the
+    // old backend chat_export that only fired on send_done — now the file
+    // grows incrementally as the conversation unfolds.
+    function _pushSessionMsg(entry) {
+        const i = currentSessionMsgs.push(entry) - 1;
+        if (!viewingHistory) {
+            vscode.postMessage({ type: 'chat_event', event: entry });
+        }
+        return i;
     }
 
     function resetPipelineBar() {
@@ -418,18 +437,81 @@
         vscode.postMessage({ type: 'list_chats_request' });
     }
 
+    // Pick a readable preview string from the first user entry in the export.
+    function _firstUserText(messages) {
+        if (!Array.isArray(messages)) { return ''; }
+        for (const m of messages) {
+            if (!m) continue;
+            // New client-written shape: {type: 'user', text: '...'}
+            if (m.type === 'user' && m.text) { return m.text; }
+            // Legacy backend-export shape: {role: 'user', content: '...'}
+            if (m.role === 'user' && m.content) { return m.content; }
+        }
+        return '';
+    }
+
+    // Normalize a stored event to the renderable shape restoreSession expects.
+    // Handles two sources:
+    //   (a) Client-written (post-v0.2.9): already in webview shape
+    //       {type: 'user'|'agent'|'tool_call'|'tool_result'|'switch'|'system', ...}
+    //   (b) Backend-written (pre-v0.2.9 export): {role, content, kind, ...}
+    // Returns null to skip (empty fragments, unknown kinds).
+    function _diskEntryToRenderable(m) {
+        if (!m || typeof m !== 'object') { return null; }
+        // Path (a): already in webview shape — pass through almost as-is.
+        if (typeof m.type === 'string') {
+            if (m.type === 'user' || m.type === 'agent' || m.type === 'switch'
+                || m.type === 'system' || m.type === 'tool_call' || m.type === 'tool_result') {
+                return m;
+            }
+            return null;
+        }
+        // Path (b): translate the old backend role-based shape.
+        if (m.role === 'user') {
+            return { type: 'user', text: String(m.content || '') };
+        }
+        if (m.role === 'assistant') {
+            if (m.kind === 'draft_section' && m.content) {
+                const title = m.section_title ? `**${m.section_title}**\n\n` : '';
+                return { type: 'agent', agent: m.agent || 'assistant', text: title + m.content };
+            }
+            if (m.content) {
+                return { type: 'agent', agent: m.agent || 'assistant', text: String(m.content) };
+            }
+            return null;
+        }
+        if (m.role === 'tool') {
+            if (m.kind === 'call') {
+                const args = typeof m.args === 'string' ? m.args : JSON.stringify(m.args || {});
+                return { type: 'tool_call', tool: m.tool || 'tool', agent: m.agent || '', args };
+            }
+            if (m.kind === 'result') {
+                return { type: 'tool_result', tool: m.tool || 'tool', result: String(m.result || '') };
+            }
+            return null;
+        }
+        if (m.role === 'system') {
+            if (m.kind === 'agent_switch') {
+                return { type: 'switch', agent: m.agent || '', desc: m.description || '' };
+            }
+            if (m.kind === 'error') {
+                return { type: 'system', text: `⚠ ${m.message || 'error'}` };
+            }
+            return null;
+        }
+        return null;
+    }
+
     function _renderMergedHistory() {
         const legacy = loadHistory();
         const diskItems = _diskChats.map(c => ({
             _source: 'disk',
             _sessionId: c.session_id,
             date: c.updated_at || new Date().toISOString(),
-            preview: c.title || (c.messages && c.messages[0] && (c.messages[0].content || '')) || '(untitled)',
-            messages: (c.messages || []).map(m => (
-                m.role === 'user'
-                    ? { type: 'user', text: m.content }
-                    : { type: 'agent', agent: 'assistant', text: m.content }
-            )),
+            preview: c.title || _firstUserText(c.messages) || '(untitled)',
+            // Pass through the full event trail — restoreSession renders
+            // tool/system entries in addition to user/assistant.
+            messages: (c.messages || []).map(m => _diskEntryToRenderable(m)).filter(Boolean),
         }));
 
         // Dedupe: if a localStorage entry's preview matches a disk title, prefer disk.
@@ -481,14 +563,16 @@
         const msgs = Array.isArray(sess.messages) ? sess.messages : [];
         if (!msgs.length) { return null; }
         const lines = ['Prior conversation (summarize before replying, then answer the new user message below):\n'];
-        // Cap what we send to keep token cost bounded.
         const MAX_TURNS = 12;
         const MAX_CHARS_PER_TURN = 1500;
+        // Only user/assistant text is useful as LLM context — drop tool
+        // call/result entries. Messages at this point have already been
+        // normalized by _diskEntryToRenderable to the webview shape.
         const tail = msgs.slice(-MAX_TURNS);
         for (const m of tail) {
             const role = m.type === 'user' ? 'User' : (m.type === 'agent' ? 'Assistant' : null);
             if (!role) { continue; }
-            let c = String(m.text || '').trim();
+            let c = String(m.text || m.content || '').trim();
             if (!c) { continue; }
             if (c.length > MAX_CHARS_PER_TURN) { c = c.slice(0, MAX_CHARS_PER_TURN) + '…'; }
             lines.push(`${role}: ${c}`);
@@ -527,7 +611,9 @@
         }
         messagesEl.appendChild(banner);
 
-        // Replay stored messages
+        // Replay stored messages. Disk-backed chats carry the full event
+        // trail (user / agent / switch / tool_call / tool_result / system);
+        // legacy localStorage chats only have user/agent/switch/system.
         (sess.messages || []).forEach(m => {
             if (m.type === 'user') {
                 _appendUserMsgEl(m.text);
@@ -537,6 +623,10 @@
                 _appendAgentSwitchEl(m.agent, m.desc);
             } else if (m.type === 'system') {
                 _appendSystemMsgEl(m.text);
+            } else if (m.type === 'tool_call' && typeof appendToolCall === 'function') {
+                appendToolCall(m.agent, m.tool, m.args);
+            } else if (m.type === 'tool_result' && typeof appendToolResult === 'function') {
+                appendToolResult(m.tool, m.result);
             }
         });
 
@@ -1877,7 +1967,7 @@
             messagesEl.appendChild(div);
         }
         if (options.store !== false) {
-            currentSessionMsgs.push({ type: 'user', text: displayText });
+            _pushSessionMsg({ type: 'user', text: displayText });
         }
         scrollBottom();
     }
@@ -1942,7 +2032,7 @@
         _currentGroupContent = content;
         _currentSwitchRow   = row;
 
-        currentSessionMsgs.push({ type: 'switch', agent, desc: description });
+        _pushSessionMsg({ type: 'switch', agent, desc: description });
         scrollBottom();
     }
 
@@ -2008,7 +2098,7 @@
                     body.innerHTML = renderAssistantAnswer(finalText);
                     renderPendingKatex(body);
                     body.classList.add('formatted-answer');
-                    currentSessionMsgs.push({
+                    _pushSessionMsg({
                         type: 'agent',
                         agent: currentStreamMsg.dataset.agent || 'agent',
                         text: finalText,
@@ -2039,7 +2129,7 @@
             return;
         }
         _appendAgentMsgEl(agent, text);
-        currentSessionMsgs.push({ type: 'agent', agent, text });
+        _pushSessionMsg({ type: 'agent', agent, text });
         scrollBottom();
     }
 
@@ -2304,6 +2394,10 @@
         finalizeStream();
         resetNoteweaveEventDedup();
 
+        // Every tool call is persisted on disk so reopening a saved chat
+        // shows the full trail — even for tools we hide from the live UI.
+        _pushSessionMsg({ type: 'tool_call', tool, agent: _agent || '', args: argsJson });
+
         // Suppress tool calls that just duplicate the actual chat response
         const HIDDEN_TOOLS = ['chat', 'route_to_agent', 'ask_user', 'search_papers', 'search_datasets'];
         if (HIDDEN_TOOLS.includes(tool)) {
@@ -2333,6 +2427,12 @@
     }
 
     function appendToolResult(_tool, result) {
+        // Persist even when there is no active live tool card (the call may
+        // have been a hidden-tools-list entry). Tool name is preferred from
+        // the live block; fall back to the arg if provided.
+        const toolName = (_lastToolBlock && _lastToolBlock.getAttribute('data-tool')) || _tool || '';
+        _pushSessionMsg({ type: 'tool_result', tool: toolName, result: String(result || '') });
+
         if (!_lastToolBlock) { return; }
         const tool = _lastToolBlock.getAttribute('data-tool') || '';
         const argsJson = _lastToolBlock.dataset.argsJson || '';
@@ -2356,7 +2456,7 @@
                 <pre>${escapeHtml(content)}</pre>
             </div>`;
         _groupAppend(div);
-        currentSessionMsgs.push({ type: 'agent', agent: 'draft', text: `${title}\n${content}` });
+        _pushSessionMsg({ type: 'agent', agent: 'draft', text: `${title}\n${content}` });
         scrollBottom();
     }
 
@@ -2369,7 +2469,7 @@
                 rememberNoteweaveEvent(eventKey, element, _lastNoteweaveEventSessionIndex);
             }
         } else {
-            const sessionIndex = currentSessionMsgs.push({ type: 'system', text }) - 1;
+            const sessionIndex = _pushSessionMsg({ type: 'system', text });
             if (eventKey) {
                 rememberNoteweaveEvent(eventKey, element, sessionIndex);
             } else {
@@ -2417,7 +2517,7 @@
             <div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div>
             <div class="msg-body">completed</div>`;
         messagesEl.appendChild(div);
-        currentSessionMsgs.push({ type: 'system', text: 'completed' });
+        _pushSessionMsg({ type: 'system', text: 'completed' });
         scrollBottom();
     }
 
@@ -2449,7 +2549,7 @@
             requestLogin();
         });
         messagesEl.appendChild(div);
-        currentSessionMsgs.push({ type: 'system', text: text });
+        _pushSessionMsg({ type: 'system', text: text });
         scrollBottom();
     }
 
@@ -2460,7 +2560,7 @@
         div.className = 'msg error';
         div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
         messagesEl.appendChild(div);
-        currentSessionMsgs.push({ type: 'system', text: `[error] ${text}` });
+        _pushSessionMsg({ type: 'system', text: `[error] ${text}` });
         scrollBottom();
     }
 
