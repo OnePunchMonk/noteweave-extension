@@ -902,9 +902,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
               <span class="slash-text"><span class="slash-cmd">Explore</span><span class="slash-desc">Search, plan, read &amp; analyze papers</span></span>
               <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
             </div>
-            <div class="slash-item disabled" data-cmd="/execution" data-desc="Code, draft, and review — coming soon">
+            <div class="slash-item" data-cmd="/execution" data-desc="Code, experiments, and implementation (early)">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">Execution</span><span class="slash-desc">Code, draft &amp; review — coming soon</span></span>
+              <span class="slash-text"><span class="slash-cmd">Execution</span><span class="slash-desc">Code &amp; experiments (stub)</span></span>
               <span class="slash-check"></span>
             </div>
             <div class="slash-item hidden" data-cmd="/status" data-desc="Show current pipeline state">

@@ -203,7 +203,7 @@
 
     // ── Pipeline bar ──────────────────────────────────────────────────────────
     const AGENT_TO_STAGE = {
-        orchestrator: 'explore', exploration: 'explore',
+        orchestrator: 'explore', exploration: 'explore', execution: 'explore',
     };
     const STAGE_ORDER = ['explore'];
 
@@ -521,7 +521,7 @@
     const _savedState = vscode.getState() || {};
     // Whitelist persisted target_agent — older builds allowed planner/reviewer/etc.
     // If stale state still holds a defunct agent, snap back to auto.
-    const VALID_TARGET_AGENTS = new Set(['auto', 'exploration']);
+    const VALID_TARGET_AGENTS = new Set(['auto', 'exploration', 'execution']);
     let currentTargetAgent = VALID_TARGET_AGENTS.has(_savedState.targetAgent)
         ? _savedState.targetAgent
         : 'auto';
@@ -875,6 +875,9 @@
         inputEl.value = '';
         _selectedFiles = [];
         renderFileChips();
+        // Fresh dedup state for the new run so ask_user questions from a previous
+        // run with identical text are not silently swallowed.
+        _lastAskUserQuestion = '';
         sendBtn.disabled = true;
         setStatus('thinking', 'active');
         showTypingIndicator();
@@ -946,7 +949,8 @@
             });
             // Update placeholder text based on mode
             const placeholders = {
-                '/explore':  'Search papers, analyze, or plan research…',
+                '/explore':    'Search papers, analyze, or plan research…',
+                '/execution':  'Run experiments, code, or refine implementation…',
             };
             inputEl.placeholder = placeholders[cmd] || 'What do you want to research?';
         }
@@ -980,7 +984,8 @@
 
                 // For pipeline commands, set as current and map to agent
                 const agentMap = {
-                    '/explore': { agent: 'exploration', text: '' },
+                    '/explore':    { agent: 'exploration', text: '' },
+                    '/execution':  { agent: 'execution', text: '' },
                 };
                 const mapping = agentMap[cmd];
                 if (mapping) {
@@ -1372,6 +1377,8 @@
             case 'done':
                 hideTypingIndicator();
                 finalizeStream();
+                _lastAskUserQuestion = '';
+                _waitingForAnswer = false;
                 sendBtn.disabled = false;
                 setStatus('done', 'done');
                 setAgent('system');
@@ -1386,6 +1393,8 @@
             case 'error':
                 hideTypingIndicator();
                 finalizeStream();
+                _lastAskUserQuestion = '';
+                _waitingForAnswer = false;
                 sendBtn.disabled = false;
                 if (_isRestoring) {
                     console.warn('[NW] Suppressing replayed error during restore:', msg.message);

@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
+import WebSocket from 'ws';
 import { FileSystemBridge } from './FileSystemBridge';
 import { BftsRunner } from './BftsRunner';
 

@@ -144,7 +144,7 @@ def configure_logging(level: str = "INFO") -> None:
     root.addHandler(stdout_handler)
 
     # Quiet down chatty libraries — we don't need a log line for every httpx call.
-    for noisy in ("httpx", "httpcore", "urllib3", "asyncio", "openai._base_client"):
+    for noisy in ("httpx", "httpcore", "urllib3", "asyncio", "openai._base_client", "watchfiles"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
     structlog.configure(
