@@ -1,5 +1,5 @@
 """
-utils/llm_utils.py — Async LLM helpers for the NoteWeave backend.
+utils/llm_utils.py — Async LLM helpers for the Noteweave backend.
 
 Keys are read from os.environ (loaded from .env at startup via config.py).
 """

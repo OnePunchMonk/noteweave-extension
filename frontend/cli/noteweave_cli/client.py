@@ -1,5 +1,5 @@
 """
-client.py — HTTP + WebSocket client to the NoteWeave server.
+client.py — HTTP + WebSocket client to the Noteweave server.
 
 HTTP for: auth, health, simple chat (SSE)
 WebSocket for: full ReACT agent pipeline
@@ -24,8 +24,8 @@ from noteweave_cli.bfts_runner import BftsRunner
 from noteweave_cli.theme import PRIMARY, PRIMARY_LT, MUTED, SUCCESS, ERROR, CYAN, YELLOW
 
 
-class NoteWeaveClient:
-    """Client that talks to the NoteWeave server via HTTP + WS."""
+class NoteweaveClient:
+    """Client that talks to the Noteweave server via HTTP + WS."""
 
     def __init__(self, server_url: str, headers: dict, console: Console) -> None:
         self.server_url = server_url.rstrip("/")
@@ -308,7 +308,7 @@ class NoteWeaveClient:
             if found_stages:
                 lines.insert(1, f"**Prior work found:** {', '.join(found_stages)}\n")
             else:
-                lines.insert(1, "**Fresh workspace** — no prior NoteWeave context.\n")
+                lines.insert(1, "**Fresh workspace** — no prior Noteweave context.\n")
         else:
             lines.insert(1, "**Fresh workspace** — no .noteweave directory.\n")
 

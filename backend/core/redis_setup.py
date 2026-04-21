@@ -24,7 +24,7 @@ def configure_redis() -> None:
 
     try:
         # ── Memory ──
-        # 4GB cap. All NoteWeave keys have TTLs, so LRU eviction is safe.
+        # 4GB cap. All Noteweave keys have TTLs, so LRU eviction is safe.
         r.config_set("maxmemory", "4gb")
         r.config_set("maxmemory-policy", "allkeys-lru")
 

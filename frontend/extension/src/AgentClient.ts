@@ -4,7 +4,7 @@ import { FileSystemBridge } from './FileSystemBridge';
 import { BftsRunner } from './BftsRunner';
 
 /**
- * NoteWeave AgentClient — ReconnectingWSClient.
+ * Noteweave AgentClient — ReconnectingWSClient.
  *
  * This is the ONLY component that knows about connectivity. It reconnects with
  * exponential backoff. On every successful reconnect, the server sends a
@@ -294,7 +294,7 @@ export class AgentClient {
             if (foundStages.length > 0) {
                 lines.splice(1, 0, `**Prior work found:** ${foundStages.join(', ')}\n`);
             } else {
-                lines.splice(1, 0, '**Fresh workspace** — no prior NoteWeave context.\n');
+                lines.splice(1, 0, '**Fresh workspace** — no prior Noteweave context.\n');
             }
         } catch { /* non-critical */ }
         return lines.join('\n');

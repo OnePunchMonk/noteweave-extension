@@ -117,7 +117,7 @@ export function TokensCard({ tokens, sessionToken, onRefresh }: Props) {
               </p>
             )}
             <p className="text-xs text-muted-foreground">
-              Paste in VS Code: Settings → NoteWeave → Extension Token
+              Paste in VS Code: Settings → Noteweave → Extension Token
               <br />
               Or CLI: <code className="text-xs">noteweave login</code> → choose &quot;token&quot;
             </p>

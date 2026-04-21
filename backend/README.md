@@ -1,4 +1,4 @@
-# NoteWeave Backend
+# Noteweave Backend
 
 FastAPI server with Redis-backed sessions and RQ worker for running multi-agent research pipelines.
 

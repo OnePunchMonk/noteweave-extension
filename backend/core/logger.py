@@ -1,5 +1,5 @@
 """
-core/logger.py — Structured logging for the NoteWeave backend.
+core/logger.py — Structured logging for the Noteweave backend.
 
 Writes JSONL to disk (one event per line) so operators can triage customer
 issues with `lnav`, `jq`, or any JSON-aware viewer.

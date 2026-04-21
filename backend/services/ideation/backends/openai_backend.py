@@ -1,7 +1,7 @@
 """
 noteweave/backends/openai_backend.py
 ────────────────────────────────────
-OpenAI backend for NoteWeave close-source mode.
+OpenAI backend for Noteweave close-source mode.
 
 Used for:
   - Routing / orchestration

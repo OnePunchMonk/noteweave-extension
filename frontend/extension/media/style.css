@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   NoteWeave — Design System
+   Noteweave — Design System
    Font: Satoshi  |  Icons: Lucide (outlined)
    Spacing: 0, 1, 2, then multiples of 4 only
    Minimal flat design — no heavy borders, high contrast
@@ -479,6 +479,20 @@ body {
 .history-item.active { background: var(--primary-dim); }
 .history-item.active .history-item-preview { color: var(--primary-lt); }
 
+.history-item-badge {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--primary);
+    background: rgba(183, 93, 87, 0.12);
+    vertical-align: baseline;
+}
+
 /* ── Keys panel ─────────────────────────────────────────────────────────────── */
 #keys-panel {
     display: flex;
@@ -792,7 +806,7 @@ body {
     max-width: 180px;
 }
 
-/* agent message — now uses nw-response for NoteWeave responses */
+/* agent message — now uses nw-response for Noteweave responses */
 .msg.agent {
     padding: 8px 16px;
     display: flex;
@@ -800,7 +814,7 @@ body {
     gap: 2px;
 }
 
-/* NoteWeave response — natural chat bubble with logo */
+/* Noteweave response — natural chat bubble with logo */
 .msg.nw-response {
     padding: 10px 16px;
     display: flex;
@@ -877,7 +891,7 @@ body {
     word-break: break-word;
 }
 
-/* Main NoteWeave response text — prominent */
+/* Main Noteweave response text — prominent */
 .msg.nw-response .msg-body {
     font-size: 15px;
     line-height: 1.68;

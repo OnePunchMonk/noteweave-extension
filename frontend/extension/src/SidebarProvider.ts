@@ -246,6 +246,52 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     break;
                 }
 
+                case 'list_chats_request': {
+                    // Scan workspace/.noteweave/chats/*.json and hand the
+                    // parsed summaries back to the webview. The backend writes
+                    // these via the write_file tool in send_done; this is the
+                    // read-path for the history panel.
+                    try {
+                        const wp = vscode.workspace.workspaceFolders?.[0]?.uri;
+                        if (!wp) { this._postToWebview({ type: 'chats_list', chats: [] }); break; }
+                        const chatsDir = vscode.Uri.joinPath(wp, '.noteweave', 'chats');
+                        let entries: [string, vscode.FileType][] = [];
+                        try {
+                            entries = await vscode.workspace.fs.readDirectory(chatsDir);
+                        } catch {
+                            // Directory doesn't exist yet (no chats saved). Fine.
+                            this._postToWebview({ type: 'chats_list', chats: [] });
+                            break;
+                        }
+                        const chats: Array<{
+                            session_id: string;
+                            title: string;
+                            updated_at: string;
+                            messages: Array<{ role: string; content: string }>;
+                        }> = [];
+                        for (const [name, kind] of entries) {
+                            if (kind !== vscode.FileType.File || !name.endsWith('.json')) { continue; }
+                            try {
+                                const bytes = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(chatsDir, name));
+                                const parsed = JSON.parse(Buffer.from(bytes).toString('utf-8'));
+                                chats.push({
+                                    session_id: String(parsed.session_id || name.replace(/\.json$/, '')),
+                                    title: String(parsed.title || ''),
+                                    updated_at: String(parsed.updated_at || ''),
+                                    messages: Array.isArray(parsed.messages) ? parsed.messages : [],
+                                });
+                            } catch { /* skip corrupt file */ }
+                        }
+                        // Newest first
+                        chats.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+                        this._postToWebview({ type: 'chats_list', chats });
+                    } catch (e) {
+                        console.error('[NW] list_chats_request failed:', e);
+                        this._postToWebview({ type: 'chats_list', chats: [] });
+                    }
+                    break;
+                }
+
                 case 'approve':
                     this.client?.sendApproval('approve');
                     break;
@@ -335,11 +381,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 }
 
                 case 'voice_start':
-                    this._startVoiceRecording();
+                    await this._startVoiceRecording();
                     break;
 
                 case 'voice_stop':
-                    this._stopVoiceRecording();
+                    await this._stopVoiceRecording();
                     break;
 
                 case 'open_file': {
@@ -376,112 +422,168 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         });
     }
 
-    // ── Voice recording via system arecord/ffmpeg ────────────────────────────
+    // ── Voice: record WAV via arecord/ffmpeg, POST to /transcribe ────────────
+    //
+    // Uses Sarvam's batch STT (see backend/routes/transcribe.py). No live
+    // partials; flow is record → upload → poll → text. The batch endpoint has
+    // no 30s cap, so long recordings are fine (typical end-to-end latency is
+    // 5-15s).
 
     private _voiceProc: import('child_process').ChildProcess | null = null;
     private _voiceTmpPath: string = '';
 
-    private _startVoiceRecording(): void {
+    private async _startVoiceRecording(): Promise<void> {
         const os = require('os');
-        const path = require('path');
+        const nodePath = require('path');
         const cp = require('child_process');
-        const fs = require('fs');
 
-        this._voiceTmpPath = path.join(os.tmpdir(), `nw_voice_${Date.now()}.wav`);
-        console.log('[Voice] Starting recording to:', this._voiceTmpPath);
+        if (this._voiceProc) {
+            console.log('[Voice] already recording, ignoring start');
+            return;
+        }
 
-        // Try arecord (Linux ALSA), fall back to ffmpeg
+        this._voiceTmpPath = nodePath.join(os.tmpdir(), `nw_voice_${Date.now()}.wav`);
+        console.log('[Voice] Recording WAV to:', this._voiceTmpPath);
+
         try {
-            // arecord: 16kHz mono WAV (optimal for Whisper)
+            // arecord: 16kHz mono WAV.
             this._voiceProc = cp.spawn('arecord', [
-                '-f', 'S16_LE', '-r', '16000', '-c', '1', '-t', 'wav', this._voiceTmpPath,
+                '-f', 'S16_LE', '-r', '16000', '-c', '1', '-t', 'wav', '-q', this._voiceTmpPath,
             ]);
-            this._voiceProc!.stderr?.on('data', (d: Buffer) => console.log('[Voice] arecord stderr:', d.toString()));
+            this._voiceProc!.stderr?.on('data', (d: Buffer) => {
+                const s = d.toString();
+                if (/error|failed|cannot/i.test(s)) {
+                    console.log('[Voice] arecord stderr:', s.trim());
+                }
+            });
             this._voiceProc!.on('error', (err: Error) => {
-                console.log('[Voice] arecord failed, trying ffmpeg:', err.message);
+                console.log('[Voice] arecord error:', err.message, '— trying ffmpeg');
                 this._voiceProc = cp.spawn('ffmpeg', [
-                    '-y', '-f', 'pulse', '-i', 'default',
+                    '-loglevel', 'error', '-y', '-f', 'pulse', '-i', 'default',
                     '-ar', '16000', '-ac', '1', this._voiceTmpPath,
                 ]);
-                this._voiceProc!.stderr?.on('data', (d: Buffer) => console.log('[Voice] ffmpeg stderr:', d.toString()));
+                this._voiceProc!.stderr?.on('data', (d: Buffer) => console.log('[Voice] ffmpeg stderr:', d.toString().trim()));
+                this._voiceProc!.on('error', (e: Error) => {
+                    this._postToWebview({ type: 'voice_error', message: `No audio recorder: ${e.message}` });
+                });
             });
-            console.log('[Voice] arecord spawned, PID:', this._voiceProc!.pid);
-        } catch {
+            console.log('[Voice] recorder PID:', this._voiceProc!.pid);
+        } catch (e) {
             this._postToWebview({ type: 'voice_error', message: 'No audio recorder found' });
         }
     }
 
     private async _stopVoiceRecording(): Promise<void> {
         const fs = require('fs');
-        console.log('[Voice] Stopping recording, proc:', !!this._voiceProc, 'file:', this._voiceTmpPath);
+        console.log('[Voice] stop requested');
 
-        if (this._voiceProc) {
-            // SIGTERM is gentler than SIGINT — lets arecord flush properly
-            this._voiceProc.kill('SIGTERM');
-            // Wait for process to exit
-            await new Promise<void>(resolve => {
-                this._voiceProc!.on('exit', () => resolve());
-                setTimeout(resolve, 1500); // fallback timeout
-            });
-            this._voiceProc = null;
-        }
-
-        // Extra wait for file flush to disk
-        await new Promise(r => setTimeout(r, 500));
-
-        if (!this._voiceTmpPath || !fs.existsSync(this._voiceTmpPath)) {
-            this._postToWebview({ type: 'voice_error', message: 'Recording failed' });
+        if (!this._voiceProc) {
+            this._postToWebview({ type: 'voice_error', message: 'Recording not active' });
             return;
         }
 
-        const stat = fs.statSync(this._voiceTmpPath);
-        console.log('[Voice] File size:', stat.size, 'bytes');
+        // SIGTERM is gentler than SIGINT — lets arecord flush the WAV header.
+        try { this._voiceProc.kill('SIGTERM'); } catch {}
+        await new Promise<void>(resolve => {
+            this._voiceProc!.on('exit', () => resolve());
+            setTimeout(resolve, 1500);
+        });
+        this._voiceProc = null;
+
+        // Give the OS a moment to flush the file to disk.
+        await new Promise(r => setTimeout(r, 300));
+
+        const tmpPath = this._voiceTmpPath;
+        this._voiceTmpPath = '';
+        if (!tmpPath || !fs.existsSync(tmpPath)) {
+            this._postToWebview({ type: 'voice_error', message: 'Recording failed' });
+            return;
+        }
+        const stat = fs.statSync(tmpPath);
         if (stat.size < 5000) {
-            // Too short
-            fs.unlinkSync(this._voiceTmpPath);
+            try { fs.unlinkSync(tmpPath); } catch {}
             this._postToWebview({ type: 'voice_error', message: 'Recording too short' });
             return;
         }
 
-        // Send to backend /transcribe
+        // Quick peak/RMS scan so we can tell if arecord captured silence.
+        // WAV layout: 44-byte header, then s16le samples.
+        try {
+            const buf: Buffer = fs.readFileSync(tmpPath);
+            const samples = buf.length >= 44 ? (buf.length - 44) / 2 : 0;
+            let peak = 0;
+            let sumSq = 0;
+            for (let i = 44; i + 1 < buf.length; i += 2) {
+                const s = buf.readInt16LE(i);
+                const a = Math.abs(s);
+                if (a > peak) peak = a;
+                sumSq += s * s;
+            }
+            const rms = samples > 0 ? Math.sqrt(sumSq / samples) : 0;
+            console.log(`[Voice] wav bytes=${buf.length} samples=${samples} peak=${peak}/32767 rms=${rms.toFixed(0)}`);
+            // If the whole recording is essentially silence (peak < 400 ≈ -38dBFS,
+            // rms < 60), the mic is either muted or pointed at nothing.
+            if (peak < 400 && rms < 60) {
+                try { fs.unlinkSync(tmpPath); } catch {}
+                this._postToWebview({
+                    type: 'voice_error',
+                    message: 'Mic captured silence — check your microphone / input volume.',
+                });
+                return;
+            }
+        } catch (e) {
+            console.log('[Voice] peak scan failed (non-fatal):', e);
+        }
+
+        // Signal the webview we've started uploading + waiting for Sarvam.
+        this._postToWebview({ type: 'voice_uploading' });
+
+        // Upload to backend /transcribe. The endpoint is Sarvam-batch-backed,
+        // so the response can take 5-15s (or more for long audio).
         try {
             const config = vscode.workspace.getConfiguration('noteweave');
             const serverUrl = (config.get<string>('serverUrl', 'https://api.noteweave.io') || 'https://api.noteweave.io')
                 .replace('ws://', 'http://').replace('wss://', 'https://');
             const token = await this._getToken();
 
-            console.log('[Voice] Sending to:', `${serverUrl}/transcribe`);
-
-            const fileBuffer: Buffer = fs.readFileSync(this._voiceTmpPath);
+            const fileBuffer: Buffer = fs.readFileSync(tmpPath);
             const blob = new Blob([fileBuffer], { type: 'audio/wav' });
             const formData = new FormData();
             formData.set('file', blob, 'recording.wav');
 
+            console.log(`[Voice] POST ${serverUrl}/transcribe  bytes=${fileBuffer.length}`);
             const resp = await fetch(`${serverUrl}/transcribe`, {
                 method: 'POST',
                 headers: { 'Authorization': `Bearer ${token}` },
                 body: formData,
             });
-            console.log('[Voice] Response status:', resp.status);
+            console.log('[Voice] status:', resp.status);
 
+            let transcribed = false;
             if (resp.ok) {
                 const data = await resp.json() as { text?: string; language?: string; error?: string };
-                console.log('[Voice] Response data:', JSON.stringify(data));
                 if (data.text) {
+                    transcribed = true;
                     this._postToWebview({ type: 'voice_result', text: data.text });
                 } else {
                     this._postToWebview({ type: 'voice_error', message: data.error || 'No speech detected' });
                 }
             } else {
                 const body = await resp.text();
-                console.log('[Voice] Error response:', body);
+                console.log('[Voice] error body:', body.slice(0, 200));
                 this._postToWebview({ type: 'voice_error', message: `Transcription failed: ${resp.status}` });
+            }
+
+            // On success, clean up. On failure, keep the WAV so the user can
+            // inspect what the mic actually captured (path is logged above).
+            if (transcribed) {
+                try { fs.unlinkSync(tmpPath); } catch {}
+            } else {
+                console.log(`[Voice] kept recording for inspection: ${tmpPath}`);
             }
         } catch (err: any) {
             this._postToWebview({ type: 'voice_error', message: err.message || 'Transcription failed' });
-        } finally {
-            try { fs.unlinkSync(this._voiceTmpPath); } catch {}
-            this._voiceTmpPath = '';
+            console.log(`[Voice] kept recording for inspection: ${tmpPath}`);
         }
     }
 
@@ -512,23 +614,24 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             .replace('ws://', 'http://').replace('wss://', 'https://');
         const dashboardUrl: string = config.get('dashboardUrl', 'https://apps.noteweave.io');
 
-        // Show options: open dashboard or paste token
+        // Show options: open tokens page directly, or paste an existing token
         const choice = await vscode.window.showQuickPick(
             [
-                { label: '$(globe) Sign in on Noteweave', description: 'Opens dashboard in browser to sign in / sign up' },
+                { label: '$(globe) Open Tokens page on Noteweave', description: 'Sign in (if needed), then generate a token on the dashboard' },
                 { label: '$(key) Paste Extension Token', description: 'Already have a token? Paste it here' },
             ],
             { placeHolder: 'Connect to Noteweave' },
         );
         if (!choice) { return null; }
 
-        if (choice.label.includes('Sign in on Noteweave')) {
-            // Open dashboard in browser, then prompt for token
-            vscode.env.openExternal(vscode.Uri.parse(`${dashboardUrl}/login`));
+        if (choice.label.includes('Open Tokens page')) {
+            // Deep-link to the tokens page. If the user isn't signed in, the
+            // dashboard will send them through auth and return them here. This
+            // saves the "dashboard → overview → find tokens menu" hop.
+            vscode.env.openExternal(vscode.Uri.parse(`${dashboardUrl}/dashboard/tokens`));
             vscode.window.showInformationMessage(
-                'Sign in on the Noteweave dashboard, then generate an extension token and paste it here.',
+                'Generate an extension token on the Noteweave tokens page, then paste it here.',
             );
-            // Wait a moment then prompt for the token
             return this._promptForToken(serverUrl);
         }
 

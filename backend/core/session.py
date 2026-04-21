@@ -197,6 +197,17 @@ class RedisSession(BaseSession):
             logger.debug("[worker:%s] chat title hook failed (non-fatal): %s",
                          self.session_id, e)
 
+        # Mirror the transcript to workspace/.noteweave/chats/<sid>.json so the
+        # extension can list + reopen past chats from disk (Redis msg_buffer
+        # eventually evicts; the disk copy is the durable history). Best-effort.
+        try:
+            from utils.chat_export import export_session_to_disk
+
+            await export_session_to_disk(self)
+        except Exception as e:
+            logger.debug("[worker:%s] chat export hook failed (non-fatal): %s",
+                         self.session_id, e)
+
     async def send_error(self, message: str) -> None:
         logger.error("[worker:%s] Pipeline error: %s", self.session_id, message)
         self.store.update_runtime(status="error", last_error=message)
@@ -359,6 +370,8 @@ class WebSocketBridge:
         await self._get_redis()
         assert self.store is not None
         await self.store.initialize_session(self.user, "", "")
+        # Mark the user as "active now" — dashboard status pill reads this.
+        await self.store.touch_user_last_seen(self.user.get("user_id", ""))
         logger.info("[relay:%s] Redis state initialized", self.session_id)
 
     async def record_user_message(self, text: str, *, source: str = "message") -> None:
@@ -457,13 +470,17 @@ class WebSocketBridge:
     # ── Heartbeat: keep WS alive through proxies ──
 
     async def heartbeat(self, interval: int = 25) -> None:
-        """Ping every 25s. If WS is dead, exit silently."""
+        """Ping every 25s. If WS is dead, exit silently. Doubles as the
+        dashboard-status heartbeat: each ping refreshes user:*:last_seen so
+        the 60s active-window stays warm while the WS is healthy."""
         logger.debug("[relay:%s] Heartbeat started (interval=%ds)", self.session_id, interval)
         try:
             while True:
                 await asyncio.sleep(interval)
                 try:
                     await self.ws.send_text('{"type":"ping"}')
+                    if self.store is not None:
+                        await self.store.touch_user_last_seen(self.user.get("user_id", ""))
                 except (OSError, Exception):
                     logger.info("[relay:%s] Heartbeat failed — WS dead, stopping",
                                 self.session_id)
@@ -478,6 +495,10 @@ class WebSocketBridge:
         assert self.store is not None
         t = msg.get("type")
         logger.debug("[relay:%s] Routing client message type=%s", self.session_id, t)
+        # Any inbound client chatter means the extension is alive — refresh the
+        # dashboard status signal. Covers idle users who aren't getting pings
+        # but are actively typing.
+        await self.store.touch_user_last_seen(self.user.get("user_id", ""))
 
         if t == "workspace_path":
             await self.store.set_workspace_meta(

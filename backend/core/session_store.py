@@ -62,6 +62,19 @@ def instance_session_key(user_id: str, instance_id: str) -> str:
     return f"user:{user_id}:instance:{instance_id}:session"
 
 
+def user_last_seen_key(user_id: str) -> str:
+    """Per-user timestamp of last WS activity. Used by the dashboard to show
+    the "Plugin active on VS Code" pill. TTL-gated so it auto-expires."""
+    return f"user:{user_id}:last_seen"
+
+
+# Threshold (seconds) below which a user is considered "active now" — tuned to
+# slightly above the WS heartbeat interval (25s in session.py) so a single
+# missed ping doesn't flip the indicator.
+USER_LAST_SEEN_ACTIVE_WINDOW = 60
+USER_LAST_SEEN_TTL = 600  # 10 minutes — key self-expires after extended absence
+
+
 def default_runtime() -> dict[str, str]:
     return {
         "status": "connected",
@@ -230,6 +243,26 @@ class AsyncSessionStore:
 
     async def mark_client_connected(self) -> None:
         await self.redis.set(client_connected_key(self.session_id), "1", ex=SESSION_TTL)
+
+    async def touch_user_last_seen(self, user_id: str) -> None:
+        """Refresh the per-user 'last active' timestamp used by the dashboard
+        status pill. Called on WS connect, heartbeat, and incoming messages."""
+        if not user_id:
+            return
+        from datetime import datetime, timezone, timedelta
+        ist = timezone(timedelta(hours=5, minutes=30))
+        now_iso = datetime.now(ist).isoformat(timespec="seconds")
+        await self.redis.set(user_last_seen_key(user_id), now_iso, ex=USER_LAST_SEEN_TTL)
+
+    @staticmethod
+    async def get_user_last_seen(redis_client, user_id: str) -> str | None:
+        """Static because it has no session context — looked up by user."""
+        if not user_id:
+            return None
+        val = await redis_client.get(user_last_seen_key(user_id))
+        if val is None:
+            return None
+        return val if isinstance(val, str) else val.decode()
 
     async def set_workspace_meta(self, workspace_path: str | None = None, workspace_summary: str | None = None) -> None:
         mapping: dict[str, str] = {}

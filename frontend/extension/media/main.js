@@ -1,4 +1,4 @@
-// main.js — NoteWeave webview UI logic
+// main.js — Noteweave webview UI logic
 // Runs inside the VSCode webview (no Node.js, browser-like environment).
 // Communicates with the extension host via acquireVsCodeApi().
 
@@ -45,7 +45,23 @@
     });
 
     // ── Voice input (recording handled by extension host) ─────────────────
+    // Flow: webview click → host spawns arecord → host POSTs WAV to /transcribe
+    // (Sarvam batch API) → host posts voice_result | voice_error back.
+    //
+    // States: idle → recording → transcribing → idle (or error → idle).
+    //
+    // Flip VOICE_ENABLED to true to re-enable the mic UI + recording path.
+    // Disabled in v0.2.8 because Sarvam STT was hallucinating on laptop-mic
+    // captures (clipping + auto-gain produced junk audio → model pattern-
+    // matched to unrelated training phrases). Will come back once we wire
+    // a browser MediaRecorder / VAD path. Code kept intact below.
+    const VOICE_ENABLED = false;
+    if (!VOICE_ENABLED) {
+        btnMic?.style.setProperty('display', 'none');
+        voiceStatusEl?.style.setProperty('display', 'none');
+    }
     let _voiceState = 'idle';
+    let _voiceBaselineInput = '';  // input value before the user started dictating
 
     function setVoiceState(state, text = '') {
         _voiceState = state;
@@ -86,17 +102,20 @@
 
     function startVoiceRecording() {
         if (_voiceState !== 'idle') return;
+        // Remember the input content so we can cleanly append (on success) or
+        // restore (on error) after the recording round-trip.
+        _voiceBaselineInput = inputEl ? inputEl.value : '';
         setVoiceState('recording');
         vscode.postMessage({ type: 'voice_start' });
     }
 
     function stopVoiceRecording() {
         if (_voiceState !== 'recording') return;
-        setVoiceState('transcribing');
+        setVoiceState('transcribing', 'Uploading audio…');
         vscode.postMessage({ type: 'voice_stop' });
     }
 
-    if (btnMic) {
+    if (btnMic && VOICE_ENABLED) {
         btnMic.addEventListener('click', () => {
             if (_voiceState === 'recording') {
                 stopVoiceRecording();
@@ -189,7 +208,7 @@
     let currentSessionMsgs = [];    // messages in current live session (for saving)
     let viewingHistory     = false;  // true when showing a past session
     let _waitingForAnswer  = false;  // true when agent asked ask_user, next send = answer
-    let _typingIndicatorEl = null;   // transient typing indicator while NoteWeave is preparing a response
+    let _typingIndicatorEl = null;   // transient typing indicator while Noteweave is preparing a response
     let _lastAskUserQuestion = '';   // deduplicate consecutive ask_user questions
     let _lastThoughtDiv = null;      // track last thought div so we can remove it if ask_user follows
     let _forceOwnKeysMode = false;
@@ -388,16 +407,48 @@
         ].some(fragment => normalized.includes(fragment));
     }
 
+    // In-memory merge of chats from disk (authoritative) + localStorage (legacy).
+    // Keyed by session_id when available, else synthetic id for legacy entries.
+    let _diskChats = [];
+
     function renderHistoryList() {
-        const sessions = loadHistory();
+        historyList.innerHTML = '<div class="history-empty">Loading…</div>';
+        btnClearHist.classList.add('hidden');
+        // Ask the extension host to read .noteweave/chats/*.json from the workspace.
+        vscode.postMessage({ type: 'list_chats_request' });
+    }
+
+    function _renderMergedHistory() {
+        const legacy = loadHistory();
+        const diskItems = _diskChats.map(c => ({
+            _source: 'disk',
+            _sessionId: c.session_id,
+            date: c.updated_at || new Date().toISOString(),
+            preview: c.title || (c.messages && c.messages[0] && (c.messages[0].content || '')) || '(untitled)',
+            messages: (c.messages || []).map(m => (
+                m.role === 'user'
+                    ? { type: 'user', text: m.content }
+                    : { type: 'agent', agent: 'assistant', text: m.content }
+            )),
+        }));
+
+        // Dedupe: if a localStorage entry's preview matches a disk title, prefer disk.
+        const seen = new Set(diskItems.map(d => (d.preview || '').trim().toLowerCase()));
+        const legacyItems = legacy
+            .filter(s => !seen.has((s.preview || '').trim().toLowerCase()))
+            .map(s => ({ ...s, _source: 'local' }));
+
+        const sessions = [...diskItems, ...legacyItems]
+            .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
         historyList.innerHTML = '';
-        // Show/hide clear button based on whether there are sessions
         if (!sessions.length) {
             btnClearHist.classList.add('hidden');
             historyList.innerHTML = '<div class="history-empty">No previous sessions yet.</div>';
             return;
         }
-        btnClearHist.classList.remove('hidden');
+        // Clear button only clears the localStorage half — disk chats are user-owned files.
+        btnClearHist.classList.toggle('hidden', legacyItems.length === 0);
         sessions.forEach(sess => {
             const item = document.createElement('div');
             item.className = 'history-item';
@@ -405,15 +456,46 @@
                 month: 'short', day: 'numeric',
                 hour: '2-digit', minute: '2-digit',
             });
+            const badge = sess._source === 'disk'
+                ? '<span class="history-item-badge" title="Saved to .noteweave/chats">disk</span>'
+                : '';
             item.innerHTML = `
                 <div class="history-item-dot"></div>
                 <div class="history-item-body">
-                    <div class="history-item-date">${dateStr}</div>
+                    <div class="history-item-date">${dateStr}${badge}</div>
                     <div class="history-item-preview">${escapeHtml(sess.preview)}</div>
                 </div>`;
             item.addEventListener('click', () => restoreSession(sess, item));
             historyList.appendChild(item);
         });
+    }
+
+    // One-shot context prefix: when the user reopens a disk-backed chat, the
+    // FIRST message they send is prefixed with a compact transcript so the
+    // agent has continuity. Cleared after the first send. LocalStorage-only
+    // sessions stay read-only because we have no reliable way to reconstruct
+    // their agent state for continuation.
+    let _pendingContinuationContext = null;  // string or null
+
+    function _buildContinuationContext(sess) {
+        const msgs = Array.isArray(sess.messages) ? sess.messages : [];
+        if (!msgs.length) { return null; }
+        const lines = ['Prior conversation (summarize before replying, then answer the new user message below):\n'];
+        // Cap what we send to keep token cost bounded.
+        const MAX_TURNS = 12;
+        const MAX_CHARS_PER_TURN = 1500;
+        const tail = msgs.slice(-MAX_TURNS);
+        for (const m of tail) {
+            const role = m.type === 'user' ? 'User' : (m.type === 'agent' ? 'Assistant' : null);
+            if (!role) { continue; }
+            let c = String(m.text || '').trim();
+            if (!c) { continue; }
+            if (c.length > MAX_CHARS_PER_TURN) { c = c.slice(0, MAX_CHARS_PER_TURN) + '…'; }
+            lines.push(`${role}: ${c}`);
+        }
+        if (lines.length <= 1) { return null; }
+        lines.push('\n---\nNew user message:');
+        return lines.join('\n\n');
     }
 
     function restoreSession(sess, itemEl) {
@@ -422,7 +504,12 @@
         itemEl.classList.add('active');
         historyPanel.classList.add('hidden');
 
-        viewingHistory = true;
+        // Disk-backed chats (_source === 'disk') are *continuable*: we stash a
+        // transcript prefix that gets spliced into the user's next message so
+        // the agent retains context. LocalStorage-only legacy chats remain
+        // read-only — their agent state was never exported.
+        const continuable = sess._source === 'disk';
+        viewingHistory = !continuable;
         messagesEl.innerHTML = '';
 
         // Banner
@@ -431,8 +518,13 @@
         const dateStr = new Date(sess.date).toLocaleString(undefined, {
             month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
         });
-        banner.innerHTML = `Session from ${dateStr} — read only
-            <button class="history-banner-new" id="btn-new-session">+ New session</button>`;
+        if (continuable) {
+            banner.innerHTML = `Continuing session from ${dateStr} — type below to pick up where you left off.
+                <button class="history-banner-new" id="btn-new-session">+ New session</button>`;
+        } else {
+            banner.innerHTML = `Session from ${dateStr} — read only
+                <button class="history-banner-new" id="btn-new-session">+ New session</button>`;
+        }
         messagesEl.appendChild(banner);
 
         // Replay stored messages
@@ -450,13 +542,24 @@
 
         document.getElementById('btn-new-session')?.addEventListener('click', startNewSession);
         scrollBottom();
-        sendBtn.disabled = true;
-        inputEl.placeholder = 'Viewing history — click "+ New session" to start fresh.';
+
+        if (continuable) {
+            // Build the one-shot prefix, enable input, and restore title if any.
+            _pendingContinuationContext = _buildContinuationContext(sess);
+            if (sess.preview) { setChatTitle(sess.preview); }
+            sendBtn.disabled = false;
+            inputEl.placeholder = 'Continue this chat…';
+            setStatus('ready', 'connected');
+        } else {
+            sendBtn.disabled = true;
+            inputEl.placeholder = 'Viewing history — click "+ New session" to start fresh.';
+        }
     }
 
     function startNewSession() {
         vscode.postMessage({ type: 'new_session' });
         viewingHistory = false;
+        _pendingContinuationContext = null;
         messagesEl.innerHTML = '';
         currentSessionMsgs = [];
         resetNoteweaveEventDedup();
@@ -971,9 +1074,18 @@
         // Show file chips in the user message preview
         const attachedFiles = _selectedFiles.slice();
         appendUserMessage(text, { files: attachedFiles });
+        // If the user is continuing a reopened disk chat, prepend the stored
+        // transcript to the outgoing message ONCE so the agent has context.
+        // After this turn the session has its own Redis-backed history and we
+        // drop the prefix. The visible user bubble stays clean (text only).
+        let outgoingText = text;
+        if (_pendingContinuationContext) {
+            outgoingText = `${_pendingContinuationContext}\n\n${text}`;
+            _pendingContinuationContext = null;
+        }
         vscode.postMessage({
             type: 'userMessage',
-            text,
+            text: outgoingText,
             mode:          currentMode,
             effort:        currentEffort,
             target_agent:  currentTargetAgent,
@@ -1293,7 +1405,7 @@
                 if (thoughtText) {
                     const div = document.createElement('div');
                     div.className = 'msg nw-response';
-                    div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(thoughtText)}</div>`;
+                    div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(thoughtText)}</div>`;
                     renderPendingKatex(div);
                     _groupAppend(div);
                     _lastThoughtDiv = div;
@@ -1319,7 +1431,7 @@
                     // Show question prominently + enable input
                     const qDiv = document.createElement('div');
                     qDiv.className = 'msg nw-response';
-                    qDiv.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer"><div class="answer-content">${renderFormattedMessage(question)}</div></div>`;
+                    qDiv.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer"><div class="answer-content">${renderFormattedMessage(question)}</div></div>`;
                     renderPendingKatex(qDiv);
                     if (_currentGroupContent) {
                         _currentGroupContent.appendChild(qDiv);
@@ -1387,6 +1499,11 @@
 
             case 'permission_request':
                 showPermissionRequest(msg);
+                break;
+
+            case 'chats_list':
+                _diskChats = Array.isArray(msg.chats) ? msg.chats : [];
+                _renderMergedHistory();
                 break;
 
             case 'files_list':
@@ -1460,19 +1577,33 @@
                 appendSystemMessage('Session timed out after inactivity. Send a new message to reconnect.');
                 break;
 
+            case 'voice_uploading':
+                // Recording stopped; audio is being uploaded + processed by
+                // Sarvam's batch API. Typical wait: 5-15s depending on length.
+                setVoiceState('transcribing', 'Transcribing voice to text…');
+                break;
+
             case 'voice_result':
                 setVoiceState('idle');
-                if (msg.text) {
-                    inputEl.value += (inputEl.value ? ' ' : '') + msg.text;
-                    inputEl.focus();
+                if (msg.text && inputEl) {
+                    // Append to whatever was already in the input before the user
+                    // started dictating.
+                    inputEl.value = _voiceBaselineInput
+                        ? `${_voiceBaselineInput.replace(/\s+$/, '')} ${msg.text}`
+                        : msg.text;
                     inputEl.style.height = 'auto';
                     inputEl.style.height = inputEl.scrollHeight + 'px';
+                    inputEl.focus();
                     updateSendBtn();
                 }
                 break;
 
             case 'voice_error':
                 setVoiceState('error', msg.message || 'Voice input failed.');
+                if (inputEl) {
+                    inputEl.value = _voiceBaselineInput;
+                    updateSendBtn();
+                }
                 setTimeout(() => {
                     if (_voiceState === 'error') {
                         setVoiceState('idle');
@@ -1612,7 +1743,7 @@
         const div = document.createElement('div');
         div.className = 'msg nw-response nw-streaming nw-streaming-placeholder';
         div.dataset.agent = 'orchestrator';
-        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: ANSWER_STATUS_STEPS[0], streaming: true })}</div>`;
+        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: ANSWER_STATUS_STEPS[0], streaming: true })}</div>`;
         _groupAppend(div);
         currentStreamMsg = div;
         _typingIndicatorEl = div;
@@ -1845,7 +1976,7 @@
             currentStreamMsg = document.createElement('div');
             currentStreamMsg.className = 'msg nw-response nw-streaming nw-streaming-placeholder';
             currentStreamMsg.dataset.agent = agent;
-            currentStreamMsg.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: ANSWER_STATUS_STEPS[0], streaming: true })}</div>`;
+            currentStreamMsg.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: ANSWER_STATUS_STEPS[0], streaming: true })}</div>`;
             _groupAppend(currentStreamMsg);
             startAnswerStatusUpdates(currentStreamMsg);
         }
@@ -1919,7 +2050,7 @@
         resetNoteweaveEventDedup();
         const div = document.createElement('div');
         div.className = 'msg nw-response';
-        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(text)}</div>`;
+        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(text)}</div>`;
         renderPendingKatex(div);
         _groupAppend(div);
     }
@@ -2297,7 +2428,7 @@
         const shouldFormat = shouldFormatRichText(text);
         if (shouldFormat) {
             div.className = 'msg nw-response';
-            div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(text)}</div>`;
+            div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(text)}</div>`;
         } else {
             div.className = 'msg system';
             div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
@@ -2790,6 +2921,10 @@
         let normalized = String(text || '')
             .replace(/\r\n/g, '\n')
             .replace(/\r/g, '\n')
+            // Collapse any run of 2+ blank lines → exactly one blank line. LLMs
+            // often over-split paragraphs with \n\n\n\n which renders as huge
+            // gaps; one blank line is plenty of separation.
+            .replace(/\n{3,}/g, '\n\n')
             .trim();
 
         if (!normalized) {
@@ -2817,6 +2952,55 @@
             const id = _registerKatex(expr, false);
             return `\u0001K${id}\u0001`;
         });
+
+        // ── Renumber runs of "1." list items that were broken by blank lines ──
+        //
+        // LLMs frequently emit ordered lists as separate one-item lists
+        // (each item starts with "1." and is separated by a blank line), which
+        // Markdown renders as "1. ... 1. ... 1." instead of 1, 2, 3. We detect
+        // a run of such items at the same indent level (possibly with nested
+        // content between them) and rewrite the leading "1." → "2.", "3." etc.
+        //
+        // Heuristic: scan for standalone "<indent>1. text" lines where the
+        // next non-blank, same-indent top-level line is also "1. ...". Renumber
+        // those leaders. Also tolerates "1) ".
+        normalized = (function renumberBrokenLists(src) {
+            const rawLines = src.split('\n');
+            // Identify top-level numbered-list leaders (no leading indent
+            // beyond list's own level). Keep it simple: only rewrite runs that
+            // all share the same leading whitespace.
+            const leaderRe = /^(\s*)(\d+)([.)])\s+(.+)$/;
+            const leaderIdx = [];
+            for (let i = 0; i < rawLines.length; i++) {
+                const m = rawLines[i].match(leaderRe);
+                if (m) leaderIdx.push({ i, indent: m[1], num: m[2], sep: m[3], rest: m[4] });
+            }
+            // Group consecutive leaders (allowing any non-leader content
+            // between them — blank lines, sub-bullets, paragraphs) that share
+            // the same indent, then renumber if every leader in the group
+            // starts with "1" and there are 2+ of them.
+            const out = rawLines.slice();
+            let g = 0;
+            while (g < leaderIdx.length) {
+                let h = g;
+                while (
+                    h + 1 < leaderIdx.length
+                    && leaderIdx[h + 1].indent === leaderIdx[g].indent
+                ) h++;
+                const groupLen = h - g + 1;
+                if (groupLen >= 2) {
+                    const allOnes = leaderIdx.slice(g, h + 1).every(x => x.num === '1');
+                    if (allOnes) {
+                        for (let k = 0; k < groupLen; k++) {
+                            const L = leaderIdx[g + k];
+                            out[L.i] = `${L.indent}${k + 1}${L.sep} ${L.rest}`;
+                        }
+                    }
+                }
+                g = h + 1;
+            }
+            return out.join('\n');
+        })(normalized);
 
         const lines = normalized.split('\n');
         const BLOCK_START = /^(\s*)(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s?|-{3,}$|\*{3,}$|_{3,}$|<!--|\u0000CODE\d+\u0000)/;

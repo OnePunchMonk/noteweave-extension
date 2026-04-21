@@ -1,7 +1,7 @@
 """
 noteweave/backends/anthropic_backend.py
 ────────────────────────────────────────
-Anthropic backend for NoteWeave close-source mode.
+Anthropic backend for Noteweave close-source mode.
 
 Used exclusively for:
   - BFTS coding agent  (claude-sonnet-4-6)

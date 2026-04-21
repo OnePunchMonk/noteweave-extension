@@ -1,5 +1,5 @@
 """
-main.py — NoteWeave backend server.
+main.py — Noteweave backend server.
 
 All business logic, API keys, agents, and LLM calls live here.
 CLI and extension are thin clients that talk to this server.
@@ -45,7 +45,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="NoteWeave Backend",
+    title="Noteweave Backend",
     description="Research pipeline server — handles auth, LLM calls, agents, and search.",
     version="0.3.0",
     lifespan=lifespan,
@@ -67,7 +67,7 @@ async def basic_auth_for_browser(request: Request, call_next):
         if not auth.startswith("Basic "):
             return Response(
                 status_code=401,
-                headers={"WWW-Authenticate": 'Basic realm="NoteWeave API"'},
+                headers={"WWW-Authenticate": 'Basic realm="Noteweave API"'},
                 content="Unauthorized",
             )
         try:
@@ -79,7 +79,7 @@ async def basic_auth_for_browser(request: Request, call_next):
         except Exception:
             return Response(
                 status_code=401,
-                headers={"WWW-Authenticate": 'Basic realm="NoteWeave API"'},
+                headers={"WWW-Authenticate": 'Basic realm="Noteweave API"'},
                 content="Invalid credentials",
             )
     return await call_next(request)
@@ -144,7 +144,7 @@ def _stop_workers(procs):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="NoteWeave Backend Server")
+    parser = argparse.ArgumentParser(description="Noteweave Backend Server")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--local", action="store_const", const="local", dest="mode",
                        help="Run in local mode (port 7432)")
@@ -178,7 +178,7 @@ if __name__ == "__main__":
     worker_procs = _start_rq_workers(RQ_WORKER_COUNT)
     pids = [p.pid for p in worker_procs]
 
-    print(f"\n  NoteWeave Backend [{args.mode.upper()}] — http://{s.host}:{port}")
+    print(f"\n  Noteweave Backend [{args.mode.upper()}] — http://{s.host}:{port}")
     print(f"  Uvicorn: {'1 (reload)' if use_reload else str(UVICORN_WORKERS) + ' workers'}")
     print(f"  RQ Workers: {RQ_WORKER_COUNT} (PIDs: {pids})")
     print(f"  Redis: {s.redis_url}")

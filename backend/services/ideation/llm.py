@@ -1,7 +1,7 @@
 """
 noteweave/llm.py
 ────────────────
-Unified LLM helpers for NoteWeave.
+Unified LLM helpers for Noteweave.
 
 Backend is selected at CLI startup via NOTEWEAVE_BACKEND env var:
   NOTEWEAVE_BACKEND=opensource   →  Ollama (local, curl-based, existing path)

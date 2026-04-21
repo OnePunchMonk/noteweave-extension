@@ -101,6 +101,40 @@ async def get_my_activity(user: dict = Depends(require_auth)):
     return {"activity": activity}
 
 
+# ── Extension status (live WS presence) ──────────────────────────────────────
+
+@router.get("/me/extension-status")
+async def get_my_extension_status(user: dict = Depends(require_auth)):
+    """Has this user's VS Code extension been active within the last ~60s?
+
+    Read-only Redis lookup. Returns:
+      {
+        "connected": bool,        # last_seen within USER_LAST_SEEN_ACTIVE_WINDOW
+        "last_seen": "<ISO 8601>" | null,
+      }
+    Dashboard polls every 30s and colours the status pill accordingly.
+    """
+    from core.redis_client import get_redis
+    from core.session_store import (
+        AsyncSessionStore,
+        USER_LAST_SEEN_ACTIVE_WINDOW,
+    )
+    from datetime import datetime, timedelta, timezone
+
+    redis = await get_redis()
+    last_seen = await AsyncSessionStore.get_user_last_seen(redis, user["user_id"])
+    connected = False
+    if last_seen:
+        try:
+            dt = datetime.fromisoformat(last_seen)
+            now = datetime.now(dt.tzinfo or timezone.utc)
+            connected = (now - dt) <= timedelta(seconds=USER_LAST_SEEN_ACTIVE_WINDOW)
+        except Exception:
+            # Malformed timestamp — treat as offline, don't crash the dashboard.
+            connected = False
+    return {"connected": connected, "last_seen": last_seen}
+
+
 # ── Update Profile ────────────────────────────────────────────────────────────
 
 class UpdateProfileRequest(BaseModel):

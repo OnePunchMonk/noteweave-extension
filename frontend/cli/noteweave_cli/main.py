@@ -1,5 +1,5 @@
 """
-NoteWeave CLI — Terminal client.
+Noteweave CLI — Terminal client.
 
 HTTP for: auth, health, chat (SSE streaming)
 WebSocket for: full ReACT agent pipeline
@@ -57,7 +57,7 @@ WEBSITE = "https://www.noteweave.io"
 
 
 def cli_main() -> None:
-    parser = argparse.ArgumentParser(prog="noteweave", description="NoteWeave CLI")
+    parser = argparse.ArgumentParser(prog="noteweave", description="Noteweave CLI")
     # Dev-only flags — hidden from --help
     parser.add_argument("--local", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--server", default=None, help=argparse.SUPPRESS)
@@ -98,8 +98,8 @@ async def _repl(env: dict) -> None:
 
     print_welcome(console, user_email=user_email, plan=user_plan)
 
-    from noteweave_cli.client import NoteWeaveClient
-    client = NoteWeaveClient(server, headers, console)
+    from noteweave_cli.client import NoteweaveClient
+    client = NoteweaveClient(server, headers, console)
 
     if client.health() == "unreachable":
         console.print(f"[{ERROR}]Server not reachable. Check your connection.[/]")
@@ -153,7 +153,7 @@ async def _repl(env: dict) -> None:
             from noteweave_cli.auth import login as do_login
             if do_login(server, dashboard):
                 headers = auth_headers()
-                client = NoteWeaveClient(server, headers, console)
+                client = NoteweaveClient(server, headers, console)
                 console.print(f"[{SUCCESS}]Logged in.[/]")
             continue
 
@@ -313,7 +313,7 @@ def _setup_workspace() -> str:
             return saved
 
     console.print(f"\n[bold {CREAM}]Workspace Setup[/]")
-    console.print(f"[{MUTED}]Where should NoteWeave store research files?[/]\n")
+    console.print(f"[{MUTED}]Where should Noteweave store research files?[/]\n")
     console.print(f"  [bold]1.[/] Use current directory: [{CYAN}]{os.getcwd()}[/]")
     console.print(f"  [bold]2.[/] Create new workspace")
     console.print(f"  [bold]3.[/] Enter custom path\n")
@@ -351,7 +351,7 @@ def _scan_workspace(workspace: str) -> None:
     console.print(f"\n[bold {CREAM}]Workspace:[/] [{CYAN}]{workspace}[/]")
 
     if has_context:
-        console.print(f"[{SUCCESS}]Prior NoteWeave work found:[/]")
+        console.print(f"[{SUCCESS}]Prior Noteweave work found:[/]")
         stages = {"exploration": "~", "execution": "#"}
         for stage, icon in stages.items():
             ctx_file = os.path.join(nw_dir, f"context_{stage}.md")
