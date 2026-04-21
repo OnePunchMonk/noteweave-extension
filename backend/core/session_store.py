@@ -140,17 +140,28 @@ class SyncSessionStore:
         self.set_pending()
 
     def append_event(self, msg: dict, publish_live: bool = True) -> None:
-        payload = json.dumps(msg)
+        # rpush the *clean* payload first (durable in buffer even if publish
+        # fails). Then publish a *stamped* variant carrying `_buffer_index`
+        # so `relay_from_pubsub` can skip pubsub messages whose slot has
+        # already been delivered via replay_missed (kills the reconnect
+        # double-delivery).
+        base_payload = json.dumps(msg)
         pipe = self.redis.pipeline()
-        # IMPORTANT: rpush BEFORE publish — message must be durable in buffer
-        # before the live relay tries to forward it. If WS drops between
-        # publish and rpush, replay_missed would miss the message.
-        pipe.rpush(buffer_key(self.session_id), payload)
+        pipe.rpush(buffer_key(self.session_id), base_payload)
         pipe.ltrim(buffer_key(self.session_id), -5000, -1)
         pipe.expire(buffer_key(self.session_id), SESSION_TTL)
-        if publish_live:
-            pipe.publish(f"channel:session:{self.session_id}", payload)
-        pipe.execute()
+        results = pipe.execute()
+        # rpush returns the new length of the list; the buffer index of the
+        # just-pushed message is (length - 1). We expose it 1-based (= length)
+        # to match how the frontend's `last_index` counter accumulates.
+        new_length = int(results[0]) if results else 0
+        if publish_live and new_length > 0:
+            stamped = dict(msg)
+            stamped["_buffer_index"] = new_length
+            self.redis.publish(
+                f"channel:session:{self.session_id}",
+                json.dumps(stamped),
+            )
 
     def append_user_message(self, text: str, source: str) -> None:
         self.append_event({"type": "user_message", "text": text, "source": source}, publish_live=False)
@@ -389,16 +400,26 @@ class AsyncSessionStore:
         await self.set_pending()
 
     async def append_event(self, msg: dict, publish_live: bool = True) -> None:
-        """Async mirror of SyncSessionStore.append_event."""
-        payload = json.dumps(msg)
+        """Async mirror of SyncSessionStore.append_event.
+
+        Stamps the published copy with `_buffer_index` (1-based slot number)
+        so the relay can drop pubsub messages whose buffer slot has already
+        been delivered via replay_missed.
+        """
+        base_payload = json.dumps(msg)
         pipe = self.redis.pipeline()
-        # rpush BEFORE publish — see SyncSessionStore.append_event for rationale
-        pipe.rpush(buffer_key(self.session_id), payload)
+        pipe.rpush(buffer_key(self.session_id), base_payload)
         pipe.ltrim(buffer_key(self.session_id), -5000, -1)
         pipe.expire(buffer_key(self.session_id), SESSION_TTL)
-        if publish_live:
-            pipe.publish(f"channel:session:{self.session_id}", payload)
-        await pipe.execute()
+        results = await pipe.execute()
+        new_length = int(results[0]) if results else 0
+        if publish_live and new_length > 0:
+            stamped = dict(msg)
+            stamped["_buffer_index"] = new_length
+            await self.redis.publish(
+                f"channel:session:{self.session_id}",
+                json.dumps(stamped),
+            )
 
     async def append_user_message(self, text: str, source: str) -> None:
         await self.append_event(
