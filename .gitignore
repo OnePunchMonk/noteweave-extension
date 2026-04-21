@@ -33,6 +33,9 @@ Thumbs.db
 # Graphify
 graphify-out/cache/
 
+# Local agent / IDE scratch (repo root only; extension ships .noteweave under frontend/)
+/.noteweave/
+
 # Misc
 *.log
 *.tmp
