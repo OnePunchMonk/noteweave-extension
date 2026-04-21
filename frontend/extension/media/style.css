@@ -824,14 +824,15 @@ body {
     position: relative;
 }
 
-/* Status-only streaming card: center logo with spinner + label stack */
+/* Placeholder class toggled when the first token arrives — keep layout identical
+   to a normal NW row so removing it does not reflow (no logo jump). */
 .msg.nw-response.nw-streaming-placeholder {
-    align-items: center;
+    align-items: flex-start;
 }
 
 .msg.nw-response.nw-streaming-placeholder .nw-response-logo {
-    padding-top: 0;
-    align-self: center;
+    padding-top: 2px;
+    align-self: flex-start;
 }
 
 /* Vertical timeline line — runs full height of each NW response */
@@ -932,13 +933,67 @@ body {
     gap: 4px;
 }
 
-/* Streaming status: small spinner above compact label (Analysing… / Pondering… / …) */
+/* Streaming wait row: spinner + playful rotating line until the reply is final */
 .answer-status-stack {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 5px;
     margin-bottom: 2px;
+}
+
+.answer-status-stack.nw-streaming-wait {
+    transition: opacity 0.35s ease, transform 0.35s ease;
+}
+
+/* In-stream agent thought (same bubble as the streaming reply) */
+.nw-stream-thought {
+    margin: 0 0 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+}
+
+.nw-stream-thought .nw-thought-body {
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--muted);
+}
+
+.nw-thought-persist {
+    margin: 0 0 14px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--muted);
+}
+
+.answer-status-pill.nw-goofy-pill {
+    font-style: italic;
+    letter-spacing: 0.02em;
+    animation: nwGoofyBob 2.6s ease-in-out infinite;
+}
+
+@keyframes nwGoofyBob {
+    0%, 100% {
+        opacity: 0.78;
+        transform: translateY(0);
+    }
+    50% {
+        opacity: 1;
+        transform: translateY(-1px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .answer-status-pill.nw-goofy-pill {
+        animation: none;
+        opacity: 0.92;
+    }
 }
 
 /* Highlight pulse: solid core + expanding soft ring (replaces rotating stroke) */
@@ -1007,6 +1062,9 @@ body {
     color: var(--success);
     letter-spacing: 0.03em;
     line-height: 1.35;
+}
+
+.answer-status-pill:not(.nw-goofy-pill) {
     animation: statusFade 1.6s ease-in-out infinite;
 }
 

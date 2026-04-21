@@ -216,9 +216,20 @@
     let _lastNoteweaveEventEl = null;
     let _lastNoteweaveEventSessionIndex = -1;
     let _pendingNoteweaveEventKey = null;
-    const ANSWER_STATUS_STEPS = ['Analysing…', 'Pondering…', 'Connecting ideas…', 'Drafting response…'];
+    /** Playful rotating lines shown while the assistant reply is still streaming in */
+    const STREAMING_WAIT_PHRASES = [
+        'Bla bli blu…',
+        'Noteweave go burrrrr…',
+        'Reticulating splines (for science)…',
+        'Consulting the tiny paper elves…',
+        'Teaching neurons to behave…',
+        'One sec — polishing the thoughts…',
+        'Loading extra brain RAM…',
+        'Shhh, the PDFs are whispering…',
+    ];
     let _answerStatusInterval = null;
     let _answerStatusIndex = 0;
+    let _scrollBottomRaf = null;
 
     // ── Pipeline bar ──────────────────────────────────────────────────────────
     const AGENT_TO_STAGE = {
@@ -1464,14 +1475,10 @@
                 break;
 
             case 'stream':
-                hideTypingIndicator();
                 appendStream(msg.agent, msg.text);
                 break;
 
             case 'thought': {
-                hideTypingIndicator();
-                finalizeStream();
-
                 // Extract Thought and Action lines
                 const lines = (msg.text || '').split('\n');
                 let thoughtText = '';
@@ -1493,15 +1500,23 @@
                 if (actionText === 'ask_user') { break; }
 
                 if (thoughtText) {
-                    const div = document.createElement('div');
-                    div.className = 'msg nw-response';
-                    div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(thoughtText)}</div>`;
-                    renderPendingKatex(div);
-                    _groupAppend(div);
-                    _lastThoughtDiv = div;
+                    // Keep the waiting / streaming shell: inject thought into the same card
+                    // the stream will fill, instead of finalizeStream() nuking an empty bubble.
+                    if (currentStreamMsg && _isStreamLiveEmpty(currentStreamMsg)) {
+                        injectThoughtIntoStreamCard(thoughtText);
+                    } else {
+                        hideTypingIndicator();
+                        finalizeStream();
+                        const div = document.createElement('div');
+                        div.className = 'msg nw-response';
+                        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(thoughtText)}</div>`;
+                        renderPendingKatex(div);
+                        _groupAppend(div);
+                        _lastThoughtDiv = div;
+                    }
                 }
 
-                scrollToBottom();
+                scrollBottom({ instant: true });
                 break;
             }
 
@@ -1541,7 +1556,7 @@
                     const argsStr = typeof msg.args === 'string' ? msg.args : JSON.stringify(msg.args || {});
                     appendToolCall(msg.agent || '', msg.tool, argsStr);
                 }
-                scrollToBottom();
+                scrollBottom();
                 break;
             }
 
@@ -1777,7 +1792,7 @@
     }
 
     function getNextAnswerStatus() {
-        const value = ANSWER_STATUS_STEPS[_answerStatusIndex % ANSWER_STATUS_STEPS.length];
+        const value = STREAMING_WAIT_PHRASES[_answerStatusIndex % STREAMING_WAIT_PHRASES.length];
         _answerStatusIndex += 1;
         return value;
     }
@@ -1788,7 +1803,7 @@
         }
         const label = root.querySelector('.answer-status-pill');
         if (label) {
-            label.textContent = statusText || 'Thinking…';
+            label.textContent = statusText || STREAMING_WAIT_PHRASES[0];
         }
     }
 
@@ -1797,17 +1812,18 @@
             clearInterval(_answerStatusInterval);
             _answerStatusInterval = null;
         }
-        if (currentStreamMsg) {
-            setAnswerCardStatus(currentStreamMsg, finalStatus || 'Answer ready');
+        if (currentStreamMsg && typeof finalStatus === 'string' && finalStatus.length > 0) {
+            setAnswerCardStatus(currentStreamMsg, finalStatus);
         }
     }
 
     function startAnswerStatusUpdates(root) {
         stopAnswerStatusUpdates();
+        _answerStatusIndex = 0;
         setAnswerCardStatus(root, getNextAnswerStatus());
         _answerStatusInterval = setInterval(() => {
             setAnswerCardStatus(root, getNextAnswerStatus());
-        }, 1600);
+        }, 2200);
     }
 
     // ── DOM helpers ───────────────────────────────────────────────────────────
@@ -1821,11 +1837,9 @@
         if (w) { w.remove(); }
     }
 
-    // Show the animated pill (Analysing… / Pondering… / …) immediately on
-    // user send, instead of the legacy 3-dot indicator. The streaming card
-    // this creates is also `currentStreamMsg`, so when the real answer text
-    // starts arriving via appendStream, it flows into the same container
-    // without a jarring swap.
+    // Streaming placeholder card: same DOM node is adopted by appendStream on
+    // first token — do not call hideTypingIndicator() before appendStream or
+    // the empty card is removed and recreated (visible flash).
     function showTypingIndicator() {
         hideWelcome();
         if (currentStreamMsg) { return; }
@@ -1833,7 +1847,7 @@
         const div = document.createElement('div');
         div.className = 'msg nw-response nw-streaming nw-streaming-placeholder';
         div.dataset.agent = 'orchestrator';
-        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: ANSWER_STATUS_STEPS[0], streaming: true })}</div>`;
+        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: STREAMING_WAIT_PHRASES[0], streaming: true })}</div>`;
         _groupAppend(div);
         currentStreamMsg = div;
         _typingIndicatorEl = div;
@@ -1842,20 +1856,45 @@
     }
 
     function hideTypingIndicator() {
-        // Only remove the placeholder if it never got real content.
-        // If appendStream has already written text into it, keep it —
-        // that's now the real streaming message.
-        if (_typingIndicatorEl) {
-            const content = _typingIndicatorEl.querySelector('.answer-content');
-            if (content && !content.textContent.trim()) {
-                stopAnswerStatusUpdates();
-                _typingIndicatorEl.remove();
-                if (currentStreamMsg === _typingIndicatorEl) {
-                    currentStreamMsg = null;
-                }
-            }
-            _typingIndicatorEl = null;
+        // Never remove the streaming card from here — that caused millisecond flashes
+        // when `thought` / `session_snapshot` / etc. ran before the first stream token.
+        // Cleanup is finalizeStream() or explicit error paths only.
+        _typingIndicatorEl = null;
+    }
+
+    function _streamLiveContentEl(root) {
+        return root?.querySelector('.answer-content-live') || null;
+    }
+
+    function _isStreamLiveEmpty(root) {
+        const live = _streamLiveContentEl(root);
+        return !!live && !live.textContent.trim();
+    }
+
+    /** Renders agent "Thought:" into the active streaming row (same bubble as the reply). */
+    function injectThoughtIntoStreamCard(thoughtText) {
+        if (!currentStreamMsg || !thoughtText) {
+            return;
         }
+        const body = currentStreamMsg.querySelector('.msg-body');
+        if (!body) {
+            return;
+        }
+        let slot = body.querySelector('.nw-stream-thought');
+        if (!slot) {
+            slot = document.createElement('div');
+            slot.className = 'nw-stream-thought';
+            const live = _streamLiveContentEl(currentStreamMsg);
+            if (live) {
+                body.insertBefore(slot, live);
+            } else {
+                body.appendChild(slot);
+            }
+        }
+        const innerHtml = renderFormattedMessage(thoughtText.trim(), { collapsibleHeadings: false });
+        slot.innerHTML = `<div class="nw-thought-body">${innerHtml}</div>`;
+        renderPendingKatex(slot);
+        _lastThoughtDiv = slot;
     }
 
     function resetNoteweaveEventDedup() {
@@ -2062,51 +2101,118 @@
             currentStreamMsg.dataset.agent = agent;
             _typingIndicatorEl = null;   // stop treating it as a placeholder
         } else if (!currentStreamMsg || currentStreamMsg.dataset.agent !== agent) {
-            finalizeStream();
+            let rescuedThoughtBodyHtml = '';
+            if (currentStreamMsg && currentStreamMsg.dataset.agent !== agent && _isStreamLiveEmpty(currentStreamMsg)) {
+                const tb = currentStreamMsg.querySelector('.nw-stream-thought .nw-thought-body');
+                if (tb) {
+                    rescuedThoughtBodyHtml = tb.innerHTML;
+                }
+            }
+            finalizeStream({ discardEmptyShell: true });
             currentStreamMsg = document.createElement('div');
             currentStreamMsg.className = 'msg nw-response nw-streaming nw-streaming-placeholder';
             currentStreamMsg.dataset.agent = agent;
-            currentStreamMsg.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: ANSWER_STATUS_STEPS[0], streaming: true })}</div>`;
+            currentStreamMsg.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: STREAMING_WAIT_PHRASES[0], streaming: true })}</div>`;
             _groupAppend(currentStreamMsg);
             startAnswerStatusUpdates(currentStreamMsg);
+            if (rescuedThoughtBodyHtml) {
+                const newBody = currentStreamMsg.querySelector('.msg-body');
+                const liveEl = _streamLiveContentEl(currentStreamMsg);
+                if (newBody && liveEl) {
+                    const slot = document.createElement('div');
+                    slot.className = 'nw-stream-thought';
+                    slot.innerHTML = `<div class="nw-thought-body">${rescuedThoughtBodyHtml}</div>`;
+                    newBody.insertBefore(slot, liveEl);
+                    renderPendingKatex(slot);
+                    _lastThoughtDiv = slot;
+                }
+            }
         }
-        const contentEl = currentStreamMsg.querySelector('.answer-content');
+        const contentEl = _streamLiveContentEl(currentStreamMsg) || currentStreamMsg.querySelector('.answer-content');
         if (contentEl) {
             contentEl.textContent += text;
             if (String(text || '').trim().length > 0) {
                 currentStreamMsg.classList.remove('nw-streaming-placeholder');
             }
         }
-        scrollBottom();
+        scrollBottom({ instant: true });
     }
 
-    function finalizeStream() {
-        if (currentStreamMsg) {
-            const body = currentStreamMsg.querySelector('.msg-body');
-            if (body) {
-                stopAnswerStatusUpdates();
+    function finalizeStream(options) {
+        const opts = options || {};
+        const discardEmptyShell = !!opts.discardEmptyShell;
+
+        if (!currentStreamMsg) {
+            if (_currentSwitchRow) { _currentSwitchRow.classList.remove('streaming'); }
+            return;
+        }
+        const body = currentStreamMsg.querySelector('.msg-body');
+        if (!body) {
+            currentStreamMsg = null;
+            if (_currentSwitchRow) { _currentSwitchRow.classList.remove('streaming'); }
+            return;
+        }
+
+        const liveContent = _streamLiveContentEl(currentStreamMsg);
+        const streamRaw = liveContent?.textContent || '';
+        const streamTrim = streamRaw.trim();
+        const thoughtSlot = currentStreamMsg.querySelector('.nw-stream-thought');
+        const thoughtTrim = thoughtSlot?.textContent.trim() || '';
+
+        // No streamed tokens yet
+        if (!streamTrim) {
+            stopAnswerStatusUpdates();
+            if (thoughtTrim && !discardEmptyShell) {
+                // Thought-only turn (no model tokens) — commit without flashing a second shell
                 body.classList.remove('streaming', 'streaming-answer');
                 currentStreamMsg.classList.remove('nw-streaming', 'nw-streaming-placeholder');
-                const liveContent = currentStreamMsg.querySelector('.answer-content');
-                const finalText = liveContent?.textContent || '';
-                if (shouldSuppressNoteweaveStatusText(finalText)) {
+                if (shouldSuppressNoteweaveStatusText(thoughtTrim)) {
                     currentStreamMsg.remove();
-                } else if (_isSearchStatus(finalText)) {
-                    // Silently suppress search status messages
+                } else if (_isSearchStatus(thoughtTrim)) {
                     currentStreamMsg.remove();
                 } else {
-                    body.innerHTML = renderAssistantAnswer(finalText);
+                    body.innerHTML = `<div class="answer-content">${thoughtSlot.innerHTML}</div>`;
                     renderPendingKatex(body);
                     body.classList.add('formatted-answer');
                     _pushSessionMsg({
                         type: 'agent',
                         agent: currentStreamMsg.dataset.agent || 'agent',
-                        text: finalText,
+                        text: thoughtTrim,
                     });
                 }
+            } else {
+                currentStreamMsg.remove();
             }
             currentStreamMsg = null;
+            if (_currentSwitchRow) { _currentSwitchRow.classList.remove('streaming'); }
+            return;
         }
+
+        stopAnswerStatusUpdates();
+        body.classList.remove('streaming', 'streaming-answer');
+        currentStreamMsg.classList.remove('nw-streaming', 'nw-streaming-placeholder');
+
+        if (shouldSuppressNoteweaveStatusText(streamRaw)) {
+            currentStreamMsg.remove();
+        } else if (_isSearchStatus(streamRaw)) {
+            currentStreamMsg.remove();
+        } else {
+            let sessionText = streamRaw;
+            let inner = renderAssistantAnswer(streamRaw);
+            if (thoughtTrim) {
+                sessionText = `${thoughtTrim}\n\n${streamRaw.trim()}`;
+                inner = `<div class="nw-thought-persist">${thoughtSlot.innerHTML}</div>${inner}`;
+            }
+            body.innerHTML = inner;
+            renderPendingKatex(body);
+            body.classList.add('formatted-answer');
+            currentSessionMsgs.push({
+                type: 'agent',
+                agent: currentStreamMsg.dataset.agent || 'agent',
+                text: sessionText,
+            });
+        }
+        currentStreamMsg = null;
         if (_currentSwitchRow) { _currentSwitchRow.classList.remove('streaming'); }
     }
 
@@ -2605,11 +2711,16 @@
         scrollBottom();
     }
 
-    function scrollBottom() {
-        requestAnimationFrame(() => {
+    function scrollBottom(opts) {
+        const instant = !!(opts && opts.instant);
+        if (_scrollBottomRaf) {
+            cancelAnimationFrame(_scrollBottomRaf);
+        }
+        _scrollBottomRaf = requestAnimationFrame(() => {
+            _scrollBottomRaf = null;
             messagesEl.scrollTo({
                 top: messagesEl.scrollHeight,
-                behavior: 'smooth'
+                behavior: instant ? 'auto' : 'smooth',
             });
         });
     }
@@ -2970,7 +3081,7 @@
         const bodyHtml = renderFormattedMessage(extracted.content, { collapsibleHeadings: false });
         const contentClass = opts.streaming ? 'answer-content answer-content-live' : 'answer-content';
         const statusHtml = opts.streaming
-            ? `<div class="answer-status-stack" aria-live="polite"><span class="answer-status-spinner" aria-hidden="true"></span><div class="answer-status-pill">${escapeHtml(opts.statusText || 'Thinking…')}</div></div>`
+            ? `<div class="answer-status-stack nw-streaming-wait" aria-live="polite"><span class="answer-status-spinner" aria-hidden="true"></span><div class="answer-status-pill nw-goofy-pill">${escapeHtml(opts.statusText || STREAMING_WAIT_PHRASES[0])}</div></div>`
             : '';
         return `${statusHtml}<div class="${contentClass}">${bodyHtml}</div>`;
     }
