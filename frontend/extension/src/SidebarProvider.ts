@@ -339,6 +339,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                         type Chat = {
                             session_id: string;
                             title: string;
+                            created_at: string;
                             updated_at: string;
                             messages: Array<{ role?: string; type?: string; [k: string]: any }>;
                         };
@@ -353,6 +354,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                                 chats.push({
                                     session_id: sid,
                                     title: String(parsed.title || ''),
+                                    created_at: String(parsed.created_at || ''),
                                     updated_at: String(parsed.updated_at || ''),
                                     messages: Array.isArray(parsed.messages) ? parsed.messages : [],
                                 });
@@ -367,12 +369,24 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                             const entry: Chat = {
                                 session_id: sid,
                                 title: inMem.title,
+                                created_at: inMem.createdAt,
                                 updated_at: inMem.updatedAt,
                                 messages: inMem.messages as any,
                             };
                             if (idx >= 0) { chats[idx] = entry; } else { chats.push(entry); }
                         }
-                        chats.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+                        // Sort newest-first using a fallback ladder:
+                        // updated_at → created_at → ms embedded in session id (ext_<ms>) → 0.
+                        // Falling back to Date.now() would make stale chats float to the top.
+                        const sortKey = (c: Chat): number => {
+                            const u = Date.parse(c.updated_at);
+                            if (!Number.isNaN(u)) { return u; }
+                            const cr = Date.parse(c.created_at);
+                            if (!Number.isNaN(cr)) { return cr; }
+                            const m = /^ext_(\d+)$/.exec(c.session_id);
+                            return m ? Number(m[1]) : 0;
+                        };
+                        chats.sort((a, b) => sortKey(b) - sortKey(a));
                         this._postToWebview({ type: 'chats_list', chats });
                     } catch (e) {
                         console.error('[NW] list_chats_request failed:', e);

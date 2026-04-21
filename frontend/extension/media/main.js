@@ -247,7 +247,7 @@
     // ── Chat title (top header, left of actions) ─────────────────────────────
     const chatTitleText = document.getElementById('chat-title-text');
 
-    function setChatTitle(title) {
+    function setChatTitle(title, { persist = true } = {}) {
         const t = (title || '').toString().trim();
         if (!t) {
             if (chatTitleText) {
@@ -262,7 +262,10 @@
         }
         // Persist on disk — client-owned history (backend no longer writes).
         // Skip while replaying a past session so we don't overwrite the file.
-        if (!viewingHistory) {
+        // `persist: false` is also used when previewing a restored chat's
+        // title in the header before the host has switched _sessionId, which
+        // would otherwise overwrite the *current* session's title on disk.
+        if (persist && !viewingHistory) {
             vscode.postMessage({ type: 'chat_title_set', title: t });
         }
     }
@@ -303,17 +306,12 @@
         try { localStorage.setItem(HISTORY_KEY, JSON.stringify(sessions)); } catch {}
     }
 
-    function recordSession(preview) {
-        if (!currentSessionMsgs.length) { return; }
-        const sessions = loadHistory();
-        sessions.unshift({
-            id:       Date.now(),
-            date:     new Date().toISOString(),
-            preview:  preview || '(no preview)',
-            messages: currentSessionMsgs.slice(),
-        });
-        if (sessions.length > MAX_HISTORY) { sessions.length = MAX_HISTORY; }
-        saveHistory(sessions);
+    function recordSession(_preview) {
+        // No-op: disk (.noteweave/chats/*.json) is now authoritative for
+        // session history. Writing to localStorage too produced duplicate
+        // entries in the history panel — the disk copy used the LLM-generated
+        // title and the localStorage copy used the first user message, so
+        // preview-based dedupe couldn't match them.
         currentSessionMsgs = [];
     }
 
@@ -437,6 +435,34 @@
         vscode.postMessage({ type: 'list_chats_request' });
     }
 
+    // Streamed text often concatenates chunks without the blank lines markdown
+    // needs. On re-render (history replay), each "N. " line without a blank
+    // line before it starts a NEW <ol start="1">, so a 12-item list renders as
+    // "1, 1, 1, 1" instead of "1..12". Inject a blank line before any ordered-
+    // list item that follows a non-list / non-blank line so markdown-it sees a
+    // single list. Harmless on text that was already well-formed.
+    function _normalizeStoredMarkdown(text) {
+        if (!text || typeof text !== 'string') { return text || ''; }
+        const lines = text.split('\n');
+        const out = [];
+        const orderedItem = /^\s*\d+\.\s+\S/;
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            if (i > 0 && orderedItem.test(line)) {
+                const prev = lines[i - 1];
+                const prevIsBlank = prev.trim() === '';
+                const prevIsOrdered = orderedItem.test(prev);
+                // Continuation lines of the previous list item (indented) are fine.
+                const prevIsIndented = /^\s{2,}\S/.test(prev);
+                if (!prevIsBlank && !prevIsOrdered && !prevIsIndented) {
+                    out.push('');
+                }
+            }
+            out.push(line);
+        }
+        return out.join('\n');
+    }
+
     // Pick a readable preview string from the first user entry in the export.
     function _firstUserText(messages) {
         if (!Array.isArray(messages)) { return ''; }
@@ -461,7 +487,8 @@
         // Path (a): already in webview shape — pass through almost as-is.
         if (typeof m.type === 'string') {
             if (m.type === 'user' || m.type === 'agent' || m.type === 'switch'
-                || m.type === 'system' || m.type === 'tool_call' || m.type === 'tool_result') {
+                || m.type === 'system' || m.type === 'tool_call' || m.type === 'tool_result'
+                || m.type === 'plan' || m.type === 'plan_update' || m.type === 'thought') {
                 return m;
             }
             return null;
@@ -502,12 +529,26 @@
         return null;
     }
 
+    // Best-effort timestamp for sorting/display. Falls back through
+    // updated_at → created_at → ms embedded in the session id (ext_<ms>) → 0.
+    // Never falls back to "now" — that would float stale entries to the top.
+    function _sessionTimestamp(s) {
+        const u = Date.parse(s.updated_at || '');
+        if (!Number.isNaN(u)) { return u; }
+        const c = Date.parse(s.created_at || '');
+        if (!Number.isNaN(c)) { return c; }
+        const m = /^ext_(\d+)$/.exec(s.session_id || '');
+        if (m) { return Number(m[1]); }
+        const d = Date.parse(s.date || '');
+        return Number.isNaN(d) ? 0 : d;
+    }
+
     function _renderMergedHistory() {
         const legacy = loadHistory();
         const diskItems = _diskChats.map(c => ({
             _source: 'disk',
             _sessionId: c.session_id,
-            date: c.updated_at || new Date().toISOString(),
+            _ts: _sessionTimestamp(c),
             preview: c.title || _firstUserText(c.messages) || '(untitled)',
             // Pass through the full event trail — restoreSession renders
             // tool/system entries in addition to user/assistant.
@@ -518,10 +559,10 @@
         const seen = new Set(diskItems.map(d => (d.preview || '').trim().toLowerCase()));
         const legacyItems = legacy
             .filter(s => !seen.has((s.preview || '').trim().toLowerCase()))
-            .map(s => ({ ...s, _source: 'local' }));
+            .map(s => ({ ...s, _source: 'local', _ts: _sessionTimestamp(s) }));
 
         const sessions = [...diskItems, ...legacyItems]
-            .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+            .sort((a, b) => b._ts - a._ts);
 
         historyList.innerHTML = '';
         if (!sessions.length) {
@@ -534,10 +575,12 @@
         sessions.forEach(sess => {
             const item = document.createElement('div');
             item.className = 'history-item';
-            const dateStr = new Date(sess.date).toLocaleString(undefined, {
-                month: 'short', day: 'numeric',
-                hour: '2-digit', minute: '2-digit',
-            });
+            const dateStr = sess._ts
+                ? new Date(sess._ts).toLocaleString(undefined, {
+                    month: 'short', day: 'numeric',
+                    hour: '2-digit', minute: '2-digit',
+                })
+                : '—';
             const badge = sess._source === 'disk'
                 ? '<span class="history-item-badge" title="Saved to .noteweave/chats">disk</span>'
                 : '';
@@ -599,9 +642,12 @@
         // Banner
         const banner = document.createElement('div');
         banner.className = 'history-banner';
-        const dateStr = new Date(sess.date).toLocaleString(undefined, {
-            month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-        });
+        const ts = sess._ts || _sessionTimestamp(sess);
+        const dateStr = ts
+            ? new Date(ts).toLocaleString(undefined, {
+                month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+            })
+            : '—';
         if (continuable) {
             banner.innerHTML = `Continuing session from ${dateStr} — type below to pick up where you left off.
                 <button class="history-banner-new" id="btn-new-session">+ New session</button>`;
@@ -618,7 +664,7 @@
             if (m.type === 'user') {
                 _appendUserMsgEl(m.text);
             } else if (m.type === 'agent') {
-                _appendAgentMsgEl(m.agent, m.text);
+                _appendAgentMsgEl(m.agent, _normalizeStoredMarkdown(m.text));
             } else if (m.type === 'switch') {
                 _appendAgentSwitchEl(m.agent, m.desc);
             } else if (m.type === 'system') {
@@ -627,6 +673,14 @@
                 appendToolCall(m.agent, m.tool, m.args);
             } else if (m.type === 'tool_result' && typeof appendToolResult === 'function') {
                 appendToolResult(m.tool, m.result);
+            } else if (m.type === 'plan') {
+                renderPlanChecklist(m.args || {});
+            } else if (m.type === 'plan_update') {
+                applyPlanUpdate(m.args || {});
+            } else if (m.type === 'thought' && m.text) {
+                // Replay a saved thought by reusing the agent renderer — thoughts
+                // live in the same nw-response card style as final answers.
+                _appendAgentMsgEl(m.agent || 'agent', _normalizeStoredMarkdown(m.text));
             }
         });
 
@@ -635,8 +689,11 @@
 
         if (continuable) {
             // Build the one-shot prefix, enable input, and restore title if any.
+            // Display-only — the host's _sessionId still points at the current
+            // chat, so persisting this title would overwrite *that* chat's
+            // title on disk.
             _pendingContinuationContext = _buildContinuationContext(sess);
-            if (sess.preview) { setChatTitle(sess.preview); }
+            if (sess.preview) { setChatTitle(sess.preview, { persist: false }); }
             sendBtn.disabled = false;
             inputEl.placeholder = 'Continue this chat…';
             setStatus('ready', 'connected');
@@ -1499,6 +1556,7 @@
                     renderPendingKatex(div);
                     _groupAppend(div);
                     _lastThoughtDiv = div;
+                    _pushSessionMsg({ type: 'thought', agent: msg.agent || '', text: thoughtText });
                 }
 
                 scrollToBottom();
@@ -1534,8 +1592,10 @@
                     _waitingForAnswer = true;
                 } else if (msg.tool === 'plan') {
                     renderPlanChecklist(msg.args || {});
+                    _pushSessionMsg({ type: 'plan', args: msg.args || {} });
                 } else if (msg.tool === 'plan_update') {
                     applyPlanUpdate(msg.args || {});
+                    _pushSessionMsg({ type: 'plan_update', args: msg.args || {} });
                 } else {
                     // Tool call — render with IN/OUT card style
                     const argsStr = typeof msg.args === 'string' ? msg.args : JSON.stringify(msg.args || {});
@@ -1651,9 +1711,12 @@
                     setStatus('ready', 'connected');
                     sendBtn.disabled = false;
                 } else if (msg.state === 'reconnecting') {
-                    // Transient drop — subtle indicator, don't alarm user
+                    // Finalize any in-flight stream so its partial text lands
+                    // on disk even if the reconnect drops subsequent chunks.
+                    finalizeStream();
                     setStatus('reconnecting', 'reconnecting\u2026');
                 } else {
+                    finalizeStream();
                     setStatus('offline', 'disconnected');
                 }
                 break;
