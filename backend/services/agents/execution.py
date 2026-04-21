@@ -5,10 +5,10 @@ LangGraph / langchain_core are imported only when a run starts, so the module
 and ExecutionAgent class always load in the RQ worker even if those wheels are
 not installed in that interpreter (we fail at run() with a clear error).
 
-The graph drives four stages (retrieval -> process -> train -> evaluate) using
-GPT (via utils/llm_utils.py) for planning + code, and the extension's
-client-side tools (write_file, bash, read_file, list_files, ask_user) to
-actually run things on the user's machine.
+The graph drives retrieval → process → train → evaluate using GPT for planning
+and codegen, client-side tools for execution, and `DebugLoop` for interactive
+debugging when a stage script fails. Progress is persisted under
+`.noteweave/execution_progress.json` for resume after halts.
 """
 from __future__ import annotations
 
@@ -22,11 +22,10 @@ from typing import TypedDict
 from pydantic import BaseModel, Field
 
 from core.logger import get_logger
+from services.agents.debug_loop import DebugLoop
 from services.agents.prompts.execution import (
     CONTEXT_FILTER_SYSTEM,
     CONTEXT_FILTER_USER_TEMPLATE,
-    FIXER_SYSTEM,
-    FIXER_USER_TEMPLATE,
     PLANNER_SYSTEM,
     PLANNER_USER_TEMPLATE,
     REPORT_SYSTEM,
@@ -50,6 +49,14 @@ log = get_logger(__name__)
 
 CODE_DIR = "experiment"
 DATA_DIR = "data"
+PROGRESS_FILE = ".noteweave/execution_progress.json"
+EXEC_TRACK_STAGES = ("retrieval", "process_data", "train", "evaluate")
+
+# Maximum patch/retry cycles when a stage exits 0 but its result JSON
+# does not match the schema required by STAGE_SYSTEM.
+ARTIFACT_VERIFY_MAX_CYCLES = 3
+ARTIFACT_REQUIRED_KEYS = ("stage", "status", "metrics", "notes")
+ARTIFACT_NUMERIC_STAGES = ("train", "evaluate")
 
 
 # ── Spec returned by the planner LLM ─────────────────────────────────────────
@@ -112,6 +119,9 @@ class ExecutionState(TypedDict, total=False):
     artifacts: dict
     errors: list
     fatal: bool
+    # Progress tracking (persisted to .noteweave/execution_progress.json)
+    stage_progress: dict   # stage -> StageStatus dict
+    resume_from: str       # if set, skip completed stages up to this one
 
 
 # ── Bash safety ──────────────────────────────────────────────────────────────
@@ -158,6 +168,67 @@ def _tail(text: str, n: int = 2000) -> str:
     return "…\n" + s[-n:]
 
 
+def _fresh_stage_progress() -> dict[str, dict]:
+    def pend() -> dict:
+        return {
+            "status": "pending",
+            "start_time": None,
+            "end_time": None,
+            "exit_code": None,
+            "attempts": 0,
+            "error_summary": "",
+        }
+
+    return {s: pend() for s in EXEC_TRACK_STAGES}
+
+
+def _format_progress_table(stage_progress: dict) -> str:
+    lines = [
+        "| Stage | Status | Duration | Attempts | Notes |",
+        "|---|---|:---:|---:|---|",
+    ]
+    sym = {"pending": "○", "running": "▶", "done": "✓", "failed": "✗", "skipped": "—"}
+    for name in EXEC_TRACK_STAGES:
+        st = stage_progress.get(name, {})
+        status = st.get("status", "pending")
+        attempts = int(st.get("attempts", 0))
+        err = (st.get("error_summary") or "")[:80].replace("|", "\\|")
+        s_t, e_t = st.get("start_time"), st.get("end_time")
+        dur = "—"
+        if s_t is not None and e_t is not None:
+            dur = f"{float(e_t) - float(s_t):.1f}s"
+        elif s_t is not None:
+            dur = "…"
+        ecx = st.get("exit_code")
+        note = err or ("" if ecx is None else f"exit {ecx}")
+        lines.append(
+            f"| {name} | {sym.get(status, status)} {status} | {dur} | {attempts} | {note} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _execution_progress_payload(state: ExecutionState) -> dict:
+    return {
+        "overall_status": "in_progress",
+        "task": state.get("task", ""),
+        "spec": state.get("spec", {}),
+        "run_script": state.get("run_script", ""),
+        "retrieval_cmd": state.get("retrieval_cmd", ""),
+        "generated_code": state.get("generated_code", {}),
+        "artifacts": state.get("artifacts", {}),
+        "stages": state.get("stage_progress") or _fresh_stage_progress(),
+    }
+
+
+def _resume_stage_from_stages(stages: dict) -> str | None:
+    """First stage that is not `done` — where execution should resume."""
+    for name in EXEC_TRACK_STAGES:
+        st = stages.get(name) or {}
+        if st.get("status") != "done":
+            return name
+    return None
+
+
 def _build_run_script(workspace: str, retrieval_cmd: str) -> str:
     """Return a ready-to-run bash script that mirrors the LangGraph execution order."""
     safe_ws = workspace.replace("'", "'\\''")
@@ -199,7 +270,6 @@ class ExecutionAgent:
     name = "execution"
 
     STAGES_WITH_CODE = ("process_data", "train", "evaluate")
-    MAX_RETRIES = 2
     BASH_TIMEOUT_S = 600  # upper bound; client caps each exec at its own limit
 
     def __init__(self, session) -> None:
@@ -238,6 +308,8 @@ class ExecutionAgent:
             "artifacts": {},
             "errors": [],
             "fatal": False,
+            "stage_progress": _fresh_stage_progress(),
+            "resume_from": "",
         }
 
         try:
@@ -286,7 +358,17 @@ class ExecutionAgent:
         g.add_node("report", self._n_report)
 
         g.add_edge(START, "load_context")
-        g.add_edge("load_context", "filter_context")
+        g.add_conditional_edges(
+            "load_context",
+            self._route_after_load_context,
+            {
+                "normal": "filter_context",
+                "retrieval": "retrieval",
+                "execute_process_data": "execute_process_data",
+                "execute_train": "execute_train",
+                "execute_evaluate": "execute_evaluate",
+            },
+        )
         g.add_edge("filter_context", "planner")
         g.add_conditional_edges(
             "planner",
@@ -324,6 +406,71 @@ class ExecutionAgent:
 
     def _route_after_stage(self, state: ExecutionState) -> str:
         return "abort" if state.get("fatal") else "continue"
+
+    def _route_after_load_context(self, state: ExecutionState) -> str:
+        rf = (state.get("resume_from") or "").strip()
+        if not rf:
+            return "normal"
+        if rf == "retrieval":
+            return "retrieval"
+        if rf == "process_data":
+            return "execute_process_data"
+        if rf == "train":
+            return "execute_train"
+        if rf == "evaluate":
+            return "execute_evaluate"
+        return "normal"
+
+    async def _persist_execution_progress_from_state(self, state: ExecutionState) -> None:
+        try:
+            await self._write_file(
+                PROGRESS_FILE,
+                json.dumps(_execution_progress_payload(state), indent=2),
+            )
+        except Exception as exc:
+            log.warning("execution.progress.persist_failed", error=repr(exc))
+
+    async def _mark_execution_stage(
+        self,
+        state: ExecutionState,
+        stage: str,
+        status: str,
+        *,
+        exit_code: int | None = None,
+        error_summary: str = "",
+    ) -> dict:
+        sp = dict(state.get("stage_progress") or _fresh_stage_progress())
+        base = _fresh_stage_progress()[stage]
+        cur = dict(sp.get(stage, base))
+        now = time.monotonic()
+        if status == "running":
+            cur["status"] = "running"
+            cur["start_time"] = now
+            cur["attempts"] = int(cur.get("attempts", 0)) + 1
+        elif status == "done":
+            cur["status"] = "done"
+            cur["end_time"] = now
+            if exit_code is not None:
+                cur["exit_code"] = exit_code
+            cur["error_summary"] = error_summary
+        elif status == "failed":
+            cur["status"] = "failed"
+            cur["end_time"] = now
+            if exit_code is not None:
+                cur["exit_code"] = exit_code
+            cur["error_summary"] = error_summary or f"exit {exit_code}"
+        elif status == "skipped":
+            cur["status"] = "skipped"
+            cur["end_time"] = now
+        sp[stage] = cur
+        merged: ExecutionState = {**state, "stage_progress": sp}
+        await self._persist_execution_progress_from_state(merged)
+        await self.session.send_stream(
+            self.name,
+            "**Execution progress**:\n" + _format_progress_table(sp) + "\n",
+        )
+        log.info("execution.progress.stage", stage=stage, status=status)
+        return {"stage_progress": sp}
 
     # ── nodes ────────────────────────────────────────────────────────────────
 
@@ -373,7 +520,54 @@ class ExecutionAgent:
         else:
             log.warning("execution.prep.blocked", reason=reason)
 
-        return {"plan_md": plan_md, "extra_md": extra}
+        out: dict = {"plan_md": plan_md, "extra_md": extra}
+
+        raw_prog = await self._read_file(PROGRESS_FILE, limit=48000)
+        if raw_prog and not raw_prog.startswith("(file"):
+            try:
+                pdata = json.loads(raw_prog)
+            except Exception:
+                pdata = None
+            if isinstance(pdata, dict) and pdata.get("overall_status") == "in_progress":
+                stages = pdata.get("stages") or {}
+                halted = _resume_stage_from_stages(stages)
+                if halted:
+                    await self.session.send_stream(
+                        self.name,
+                        f"A previous execution halted mid-run (next incomplete stage: `{halted}`).\n"
+                        "Reply **`resume`** to continue from there, or **`restart`** to discard "
+                        "saved progress and start a fresh planning run.\n",
+                    )
+                    await self.session.send_action(
+                        self.name,
+                        "ask_user",
+                        {"question": "Resume previous execution or restart?", "kind": "free"},
+                    )
+                    ans = (await self.session.wait_user_answer(timeout=900) or "").strip().lower()
+                    if ans in {"resume", "continue", "yes", "y", "ok", "go"}:
+                        spec = pdata.get("spec") or {}
+                        flow_val = spec.get("flow", "") if isinstance(spec, dict) else ""
+                        out.update(
+                            {
+                                "resume_from": halted,
+                                "spec": spec,
+                                "flow": flow_val or state.get("flow", ""),
+                                "generated_code": pdata.get("generated_code") or {},
+                                "retrieval_cmd": pdata.get("retrieval_cmd", ""),
+                                "run_script": pdata.get("run_script", ""),
+                                "artifacts": pdata.get("artifacts", {}),
+                                "stage_progress": stages or _fresh_stage_progress(),
+                                "approved": True,
+                            }
+                        )
+                        log.info("execution.progress.resume", resume_from=halted)
+                    else:
+                        await self._write_file(
+                            PROGRESS_FILE, json.dumps({"overall_status": "none"})
+                        )
+                        log.info("execution.progress.restart_or_unknown", answer_preview=ans[:40])
+
+        return out
 
     async def _n_filter_context(self, state: ExecutionState) -> dict:
         """Quiet per-query relevance filter.
@@ -636,6 +830,14 @@ class ExecutionAgent:
             f"---\n\n**Shell script** saved to `{CODE_DIR}/run_all.sh`:\n"
             f"```bash\n{run_script}\n```\n\n",
         )
+        merged: ExecutionState = {
+            **state,
+            "generated_code": generated_code,
+            "retrieval_cmd": retrieval_cmd_raw,
+            "run_script": run_script,
+            "stage_progress": state.get("stage_progress") or _fresh_stage_progress(),
+        }
+        await self._persist_execution_progress_from_state(merged)
         return {
             "generated_code": generated_code,
             "retrieval_cmd": retrieval_cmd_raw,
@@ -674,6 +876,8 @@ class ExecutionAgent:
         cmd = state.get("retrieval_cmd") or ""
         if not cmd:
             return self._fail(state, "retrieval", "No retrieval command was generated.")
+        up_run = await self._mark_execution_stage(state, "retrieval", "running")
+        state = {**state, **up_run}
         await self.session.send_stream(self.name, f"\n### Retrieval\n`$ {cmd}`\n")
         result = await self._bash(cmd)
         exit_code = result.get("exit_code", 0)
@@ -691,13 +895,24 @@ class ExecutionAgent:
             await self.session.send_stream(
                 self.name, f"Retrieval exited {exit_code}. stderr:\n```\n{stderr_tail}\n```\n"
             )
-            return self._fail(
+            up_fail = await self._mark_execution_stage(
                 state,
                 "retrieval",
-                f"Retrieval exited {exit_code}: {stderr_tail[:400]}",
+                "failed",
+                exit_code=exit_code,
+                error_summary=stderr_tail[:200],
             )
+            return {
+                **self._fail(
+                    state,
+                    "retrieval",
+                    f"Retrieval exited {exit_code}: {stderr_tail[:400]}",
+                ),
+                **up_fail,
+            }
         await self.session.send_stream(self.name, f"Retrieval done (exit 0).\n")
-        return self._record_artifact(state, "retrieval", cmd, result)
+        up_done = await self._mark_execution_stage(state, "retrieval", "done", exit_code=0)
+        return {**self._record_artifact(state, "retrieval", cmd, result), **up_done}
 
     async def _n_execute_process_data(self, state: ExecutionState) -> dict:
         return await self._execute_stage(state, "process_data")
@@ -715,6 +930,17 @@ class ExecutionAgent:
             artifact_count=len(state.get("artifacts") or {}),
             error_count=len(state.get("errors") or []),
         )
+        try:
+            await self._write_file(
+                PROGRESS_FILE, json.dumps({"overall_status": "done"}, indent=2)
+            )
+            for st in self.STAGES_WITH_CODE:
+                await self._write_file(
+                    f".noteweave/debug_{st}.json",
+                    json.dumps({"status": "cleared", "stage": st}),
+                )
+        except Exception as exc:
+            log.warning("execution.progress.cleanup_failed", error=repr(exc))
         spec = state.get("spec", {})
         artifacts = state.get("artifacts", {})
         errors = state.get("errors", [])
@@ -723,9 +949,15 @@ class ExecutionAgent:
             "\n".join(f"- {name}: {reason}" for name, reason in discarded.items())
             or "(none)"
         )
+        results_files_block = await self._read_experiment_results_block()
+        await self.session.send_stream(
+            self.name,
+            "\n## On-disk result files (experiment/)\n\n" + results_files_block + "\n\n",
+        )
         user = REPORT_USER_TEMPLATE.format(
             spec_json=json.dumps(spec, indent=2),
             discarded_block=discarded_block,
+            results_files_block=results_files_block,
             artifacts_block=_fmt_artifacts_block(artifacts),
             errors_block="\n".join(f"- {e}" for e in errors) or "(none)",
         )
@@ -797,8 +1029,87 @@ class ExecutionAgent:
         )
         return code
 
+    async def _verify_stage_artifacts(
+        self, stage: str, spec: dict
+    ) -> tuple[bool, str]:
+        """Check the result JSON(s) the stage was supposed to write.
+
+        Returns (True, "") when the on-disk files match the schema required by
+        STAGE_SYSTEM, otherwise (False, reason) describing what's missing. The
+        reason is fed to DebugLoop so the patcher knows exactly what to fix.
+        """
+        stage_path = f"{CODE_DIR}/results_{stage}.json"
+        raw = await self._read_file(stage_path, limit=24000)
+        if not raw or raw.startswith("(file"):
+            return False, f"`{stage_path}` was not written by the stage."
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            return False, f"`{stage_path}` is not valid JSON: {exc}"
+        if not isinstance(data, dict):
+            return False, f"`{stage_path}` must be a JSON object (got {type(data).__name__})."
+
+        missing = [k for k in ARTIFACT_REQUIRED_KEYS if k not in data]
+        if missing:
+            return False, (
+                f"`{stage_path}` is missing required keys {missing}. "
+                f"Current contents: {raw.strip()[:300]}"
+            )
+        metrics = data.get("metrics")
+        if not isinstance(metrics, dict):
+            return False, (
+                f"`{stage_path}` field `metrics` must be an object, "
+                f"got {type(metrics).__name__}."
+            )
+        if stage in ARTIFACT_NUMERIC_STAGES:
+            has_numeric = any(
+                isinstance(v, (int, float)) and not isinstance(v, bool)
+                for v in metrics.values()
+            )
+            if not has_numeric:
+                return False, (
+                    f"`{stage_path}` field `metrics` has no numeric values. "
+                    f"Current: {json.dumps(metrics)[:300]}. "
+                    f"Stage `{stage}` must report at least one numeric score."
+                )
+
+        if stage == "evaluate":
+            canon_path = f"{CODE_DIR}/results.json"
+            raw2 = await self._read_file(canon_path, limit=24000)
+            if not raw2 or raw2.startswith("(file"):
+                return False, (
+                    f"`{canon_path}` was not written by the evaluate stage "
+                    "(required canonical run summary)."
+                )
+            try:
+                data2 = json.loads(raw2)
+            except json.JSONDecodeError as exc:
+                return False, f"`{canon_path}` is not valid JSON: {exc}"
+            if not isinstance(data2, dict):
+                return False, f"`{canon_path}` must be a JSON object."
+            has_numeric = any(
+                isinstance(v, (int, float)) and not isinstance(v, bool)
+                for v in data2.values()
+            )
+            if not has_numeric:
+                metric_name = (spec.get("metric") or "").strip() or "the primary metric"
+                return False, (
+                    f"`{canon_path}` has no numeric metric values. "
+                    f"It must include a numeric value for {metric_name!r} and `metric_name`. "
+                    f"Current contents: {raw2.strip()[:300]}"
+                )
+
+        return True, ""
+
     async def _execute_stage(self, state: ExecutionState, stage: str) -> dict:
-        """Run the already-written stage file; fix on error up to MAX_RETRIES."""
+        """Run the already-written stage file; on failure hand off to DebugLoop.
+
+        After a successful (exit 0) run, verify the stage wrote its
+        `results_<stage>.json` (plus `results.json` for evaluate) matching the
+        schema STAGE_SYSTEM demands. If verification fails, re-invoke DebugLoop
+        with a synthesised ArtifactVerificationError so the patcher fills in
+        the missing metric fields.
+        """
         log.info("execution.node.start", node=f"execute_{stage}")
         path = f"{CODE_DIR}/{stage}.py"
         cmd = _wrap_cd(f"python {path}", state["workspace"])
@@ -806,7 +1117,11 @@ class ExecutionAgent:
         ok, reason = _is_safe_bash(cmd)
         if not ok:
             log.warning("execution.stage.unsafe", stage=stage, reason=reason)
-            return self._fail(state, stage, reason)
+            up = await self._mark_execution_stage(state, stage, "failed", error_summary=reason)
+            return {**self._fail(state, stage, reason), **up}
+
+        up_run = await self._mark_execution_stage(state, stage, "running")
+        state = {**state, **up_run}
 
         await self.session.send_stream(self.name, f"\n### Running `{stage}`\n`$ python {path}`\n")
         log.info("execution.stage.run", stage=stage, attempt=0)
@@ -814,49 +1129,92 @@ class ExecutionAgent:
 
         code = state.get("generated_code", {}).get(stage, "")
 
-        for attempt in range(1, self.MAX_RETRIES + 1):
-            if result.get("exit_code", 0) == 0:
-                break
-            stdout_tail = _tail(result.get("stdout", ""), 1500)
-            stderr_tail = _tail(result.get("stderr", ""), 1500)
-            log.warning(
-                "execution.stage.retry",
-                stage=stage,
-                attempt=attempt,
-                exit_code=result.get("exit_code"),
-                stderr_tail=stderr_tail[:400],
-            )
+        if result.get("exit_code", 0) != 0:
             await self.session.send_stream(
                 self.name,
-                f"Exit {result.get('exit_code')} — asking GPT to fix (attempt {attempt}/{self.MAX_RETRIES})…\n"
-                f"```\n{stderr_tail[:600]}\n```\n",
+                f"`{stage}` failed (exit {result.get('exit_code')}). Starting interactive debug…\n",
             )
-            fixer_user = FIXER_USER_TEMPLATE.format(
-                stage=stage,
-                code_dir=CODE_DIR,
-                prev_code=code,
-                stdout_tail=stdout_tail,
-                stderr_tail=stderr_tail,
+            dbg = DebugLoop(
+                self.session,
+                stage,
+                code,
+                path,
+                cmd,
+                state["workspace"],
             )
-            try:
-                fixed_text, _ = await llm_response(
-                    prompt=fixer_user, system=FIXER_SYSTEM, temperature=0.2
-                )
-            except Exception as exc:
-                log.error("execution.stage.fixer_failed", stage=stage, error=repr(exc))
-                return self._fail(state, stage, f"Fixer LLM failed: {exc}")
-            code = _strip_fences(fixed_text) or code
+            dbg_result = await dbg.run(
+                result.get("stdout", ""),
+                result.get("stderr", ""),
+                result.get("exit_code", 1),
+            )
+            code = dbg_result.final_code
+            cmd = dbg_result.final_cmd
+            result = dbg_result.bash_result
 
-            # Show the patched code so user can see what changed
-            fixed_preview = "\n".join(code.splitlines()[:40])
-            await self.session.send_stream(
-                self.name,
-                f"Fixed `{path}` (attempt {attempt}):\n"
-                f"```python\n{fixed_preview}\n{'…' if len(code.splitlines()) > 40 else ''}\n```\n",
-            )
-            await self._write_file(path, code)
-            log.info("execution.stage.run", stage=stage, attempt=attempt)
-            result = await self._bash(cmd)
+        # Artifact-schema verification — runs only when the stage exited 0.
+        # A stage can exit 0 yet emit `{"success": true}` (or nothing) to the
+        # result JSON, so the schema check is what makes metrics reliable.
+        artifact_reason = ""
+        if result.get("exit_code", 0) == 0:
+            for cycle in range(ARTIFACT_VERIFY_MAX_CYCLES):
+                ok_art, artifact_reason = await self._verify_stage_artifacts(
+                    stage, state.get("spec") or {}
+                )
+                if ok_art:
+                    artifact_reason = ""
+                    break
+                log.warning(
+                    "execution.stage.artifact_check_failed",
+                    stage=stage,
+                    cycle=cycle + 1,
+                    reason=artifact_reason[:300],
+                )
+                await self.session.send_stream(
+                    self.name,
+                    f"`{stage}` exited 0 but artifact check failed "
+                    f"(cycle {cycle + 1}/{ARTIFACT_VERIFY_MAX_CYCLES}):\n"
+                    f"> {artifact_reason}\n"
+                    f"Re-invoking debug loop to patch the stage.\n",
+                )
+
+                # Re-read from disk so we patch the latest version (the first
+                # run or a prior debug cycle may have rewritten the file).
+                disk_code = await self._read_file(path, limit=60000)
+                if disk_code and not disk_code.startswith("(file"):
+                    code = disk_code
+
+                synthetic_stderr = _artifact_failure_stderr(
+                    stage, artifact_reason, state.get("spec") or {}
+                )
+                dbg = DebugLoop(
+                    self.session, stage, code, path, cmd, state["workspace"],
+                )
+                dbg_result = await dbg.run(
+                    result.get("stdout", ""), synthetic_stderr, 2
+                )
+                code = dbg_result.final_code
+                cmd = dbg_result.final_cmd
+                result = dbg_result.bash_result
+                if not dbg_result.resolved:
+                    # User aborted or max turns hit — stop looping; fall through
+                    # to the normal exit-code-based branch below.
+                    break
+            else:
+                ok_art, artifact_reason = await self._verify_stage_artifacts(
+                    stage, state.get("spec") or {}
+                )
+                if not ok_art:
+                    log.warning(
+                        "execution.stage.artifact_check_exhausted",
+                        stage=stage,
+                        reason=artifact_reason[:300],
+                    )
+                    await self.session.send_stream(
+                        self.name,
+                        f"Artifact check for `{stage}` still failing after "
+                        f"{ARTIFACT_VERIFY_MAX_CYCLES} patch attempts. Continuing — "
+                        "the report may flag missing metrics.\n",
+                    )
 
         exit_code = result.get("exit_code", 0)
         stdout_out = _tail(result.get("stdout", ""), 1000)
@@ -876,11 +1234,21 @@ class ExecutionAgent:
                 self.name,
                 f"`{stage}` failed (exit {exit_code}):\n```\n{stderr_out}\n```\n",
             )
-            return self._fail(
+            up_fail = await self._mark_execution_stage(
                 state,
                 stage,
-                f"{stage} failed after {self.MAX_RETRIES} retries: {stderr_out[:400]}",
+                "failed",
+                exit_code=exit_code,
+                error_summary=stderr_out[:200],
             )
+            return {
+                **self._fail(
+                    state,
+                    stage,
+                    f"{stage} failed after debug loop: {stderr_out[:400]}",
+                ),
+                **up_fail,
+            }
 
         log.info(
             "execution.stage.done",
@@ -889,8 +1257,25 @@ class ExecutionAgent:
             stdout_chars=len(result.get("stdout", "")),
             stderr_chars=len(result.get("stderr", "")),
         )
-        await self.session.send_stream(self.name, f"`{stage}` finished successfully.\n")
-        return self._record_artifact(state, stage, path, result)
+        done_note = ""
+        if artifact_reason:
+            done_note = f"artifacts incomplete: {artifact_reason[:180]}"
+            await self.session.send_stream(
+                self.name,
+                f"`{stage}` finished (exit 0) but required result JSON is incomplete.\n",
+            )
+        else:
+            await self.session.send_stream(self.name, f"`{stage}` finished successfully.\n")
+        up_done = await self._mark_execution_stage(
+            state, stage, "done", exit_code=0, error_summary=done_note
+        )
+        gen = dict(state.get("generated_code") or {})
+        gen[stage] = code
+        return {
+            **self._record_artifact(state, stage, path, result),
+            **up_done,
+            "generated_code": gen,
+        }
 
     # ── state update helpers ─────────────────────────────────────────────────
 
@@ -913,6 +1298,33 @@ class ExecutionAgent:
         return {"artifacts": artifacts}
 
     # ── thin wrappers over session client-side tools ─────────────────────────
+
+    async def _read_experiment_results_block(self) -> str:
+        """Load JSON written by stages so the report LLM sees metrics even if bash tails are empty."""
+        paths = [
+            f"{CODE_DIR}/results.json",
+            f"{CODE_DIR}/results_evaluate.json",
+            f"{CODE_DIR}/results_train.json",
+            f"{CODE_DIR}/results_process_data.json",
+        ]
+        parts: list[str] = []
+        for p in paths:
+            raw = await self._read_file(p, limit=24000)
+            if not raw:
+                continue
+            if raw.startswith("(file"):
+                continue
+            snippet = raw.strip()
+            if len(snippet) > 12000:
+                snippet = snippet[:12000] + "\n…(truncated)"
+            parts.append(f"### {p}\n```json\n{snippet}\n```")
+        if not parts:
+            return (
+                f"(No result JSON files found under `{CODE_DIR}/`. "
+                f"The evaluate stage must write `{CODE_DIR}/results.json`; "
+                f"each stage must write `{CODE_DIR}/results_<stage>.json`.)"
+            )
+        return "\n\n".join(parts)
 
     async def _list_files(self, path: str) -> str:
         t0 = time.monotonic()
@@ -990,6 +1402,36 @@ def _fmt_artifacts_block(artifacts: dict) -> str:
             )
         else:
             lines.append(f"- {name}: {str(data)[:400]}")
+    return "\n".join(lines)
+
+
+def _artifact_failure_stderr(stage: str, reason: str, spec: dict) -> str:
+    """Synthesise a stderr body for DebugLoop when a stage ran 0 but produced bad JSON."""
+    metric_name = (spec.get("metric") or "").strip() or "the primary metric"
+    lines = [
+        f"ArtifactVerificationError: stage `{stage}` exited 0 but did not produce the required result files.",
+        "",
+        f"Reason: {reason}",
+        "",
+        "Required schema (from STAGE_SYSTEM prompt):",
+        f"- `{CODE_DIR}/results_{stage}.json` must be a JSON object with keys:",
+        "    `stage` (string), `status` ('ok' or 'error'),",
+        "    `metrics` (object of numeric scores), `notes` (string).",
+    ]
+    if stage in ARTIFACT_NUMERIC_STAGES:
+        lines.append("- `metrics` must contain at least one numeric score (e.g. loss, accuracy).")
+    if stage == "evaluate":
+        lines += [
+            f"- `{CODE_DIR}/results.json` MUST ALSO be written with:",
+            f"    the numeric primary metric ({metric_name}) and `metric_name`,",
+            "    plus `epochs` (if known) and `figures` (list of paths, if any).",
+        ]
+    lines += [
+        "",
+        "The script ran to completion but the on-disk JSON is missing required fields or values.",
+        "Patch the Python so the metrics already computed during the run are serialised into",
+        "the result files using the full schema above — do not change the training/evaluation logic.",
+    ]
     return "\n".join(lines)
 
 

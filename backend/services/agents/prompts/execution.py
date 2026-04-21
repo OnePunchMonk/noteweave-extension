@@ -70,7 +70,17 @@ Workspace layout (relative to cwd, which is the user's workspace root):
 - `{code_dir}/` holds every generated Python file (one per stage). This is the
   ONLY directory where you are allowed to write source code.
 - `{data_dir}/` holds downloaded / prepared datasets.
-- Results go to `{code_dir}/results_<stage>.json`.
+
+Results files (MANDATORY — the report step reads these from disk; stdout tails alone are not enough):
+- Every stage MUST write `{code_dir}/results_<stage>.json` as valid JSON with at least keys:
+  `stage` (string), `status` ("ok" or "error"), `metrics` (object with numeric scores like accuracy/loss),
+  and `notes` (string).
+- The **evaluate** stage MUST ALSO write `{code_dir}/results.json` (canonical summary for the whole run):
+  include `test_accuracy` (float) or the spec's primary metric under a clear key, `metric_name`, `epochs` if known,
+  and `figures` (list of paths under `{code_dir}/` if any plots were saved). Merge useful fields from
+  `results_train.json` when present.
+- After writing each JSON file, print exactly one stdout line so logs capture outcomes:
+  a line starting with `RESULT_JSON: ` followed by the same one-line JSON (no embedded newlines).
 
 Rules:
 - The script MUST run with: `python {code_dir}/<stage>.py` from the workspace root.
@@ -145,7 +155,9 @@ REPORT_SYSTEM = """You write a concise execution report for the user.
 
 Summarize:
 - What stages ran and their outcome.
-- Metric values captured (pull them verbatim from the artifacts block).
+- Metric values: quote them **verbatim** from the `On-disk result files` section when present
+  (that section is the source of truth for `experiment/results*.json`). If that section says
+  no files were found, say so clearly and rely on the artifacts block only for process evidence.
 - Any remaining gaps or warnings.
 - File paths produced under the workspace (data/, experiment/, results_*.json).
 
@@ -157,7 +169,10 @@ REPORT_USER_TEMPLATE = """Spec (JSON):
 Discarded context files (filename -> reason, if any):
 {discarded_block}
 
-Artifacts per stage:
+On-disk result files (read from workspace after stages — use for metrics):
+{results_files_block}
+
+Artifacts per stage (bash stdout/stderr tails only — may be empty even when runs succeeded):
 {artifacts_block}
 
 Errors (if any):
