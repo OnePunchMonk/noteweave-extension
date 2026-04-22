@@ -2490,6 +2490,17 @@ button.nw-file-pill:hover {
     transition: background 0.15s, color 0.15s;
 }
 
+.session-choice-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.session-choice-actions .restart-resume-btn,
+.session-choice-actions .history-banner-new {
+    align-self: auto;
+}
+
 /* ── Dataset picker ─────────────────────────────────────────────────────────── */
 .dataset-picker {
     white-space: normal;

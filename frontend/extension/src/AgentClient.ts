@@ -70,6 +70,7 @@ export class AgentClient {
     private _pipelineActive = false;
     private _lastMsgIndex = 0;
     private _pendingOutbound: object[] = [];  // queued while WS down
+    private _isRestoring = false;  // true between restore_start/restore_end — don't re-execute tools
 
     private _bftsRunner: BftsRunner | null = null;
 
@@ -363,8 +364,17 @@ export class AgentClient {
             return;
         }
 
-        // Restore control messages — not in buffer, don't increment index
-        if (t === 'restore_start' || t === 'restore_end') {
+        // Restore control messages — not in buffer, don't increment index.
+        // While restoring, client-side tool actions must NOT re-execute —
+        // just display them. The worker already has the original observations
+        // stored in Redis; re-running write_file / run_code would be a bug.
+        if (t === 'restore_start') {
+            this._isRestoring = true;
+            this.onMessage(msg);
+            return;
+        }
+        if (t === 'restore_end') {
+            this._isRestoring = false;
             this.onMessage(msg);
             return;
         }
@@ -425,7 +435,20 @@ export class AgentClient {
     private async _handleAction(msg: any): Promise<void> {
         const tool: string = msg.tool;
         const args: Record<string, any> = msg.args || {};
-        console.log(`[NW][tool] Action: agent=${msg.agent} tool=${tool}${msg._synthetic ? ' (re-exec)' : ''}`);
+        console.log(`[NW][tool] Action: agent=${msg.agent} tool=${tool}${msg._synthetic ? ' (re-exec)' : ''}${this._isRestoring ? ' (restore — display only)' : ''}`);
+
+        // During history replay, show the tool call but do NOT re-execute.
+        // Re-running write_file / run_code / bash etc. would clobber files
+        // and crash the host on malformed replayed args.
+        if (this._isRestoring) {
+            if (tool === 'ask_user') {
+                this.onMessage(msg);
+                return;
+            }
+            const argsStr = typeof args === 'string' ? args : JSON.stringify(args);
+            this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: argsStr });
+            return;
+        }
 
         // ask_user → forward to UI
         if (tool === 'ask_user') {

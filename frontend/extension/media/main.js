@@ -521,7 +521,7 @@
     const _savedState = vscode.getState() || {};
     // Whitelist persisted target_agent — older builds allowed planner/reviewer/etc.
     // If stale state still holds a defunct agent, snap back to auto.
-    const VALID_TARGET_AGENTS = new Set(['auto', 'exploration', 'execution']);
+    const VALID_TARGET_AGENTS = new Set(['auto', 'exploration', 'execution', 'openclaude']);
     let currentTargetAgent = VALID_TARGET_AGENTS.has(_savedState.targetAgent)
         ? _savedState.targetAgent
         : 'auto';
@@ -951,6 +951,7 @@
             const placeholders = {
                 '/explore':    'Search papers, analyze, or plan research…',
                 '/execution':  'Run experiments, code, or refine implementation…',
+                '/openclaude': 'Describe the coding task — openclaude will drive it…',
             };
             inputEl.placeholder = placeholders[cmd] || 'What do you want to research?';
         }
@@ -982,10 +983,17 @@
                     return;
                 }
 
+                if (cmd === '/openclaude-term') {
+                    vscode.postMessage({ type: 'openclaude_terminal', text: inputEl.value || '' });
+                    inputEl.focus();
+                    return;
+                }
+
                 // For pipeline commands, set as current and map to agent
                 const agentMap = {
                     '/explore':    { agent: 'exploration', text: '' },
                     '/execution':  { agent: 'execution', text: '' },
+                    '/openclaude': { agent: 'openclaude', text: '' },
                 };
                 const mapping = agentMap[cmd];
                 if (mapping) {
@@ -1075,6 +1083,10 @@
             // Restore user messages during chat history restoration
             case 'user_message':
                 appendUserMessage(msg.text, { store: false });
+                break;
+
+            case 'session_choice_needed':
+                showSessionChoice();
                 break;
 
             case 'session_snapshot': {
@@ -2082,6 +2094,54 @@
         div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
         messagesEl.appendChild(div);
         currentSessionMsgs.push({ type: 'system', text: `[error] ${text}` });
+        scrollBottom();
+    }
+
+    function showSessionChoice() {
+        // Remove an existing prompt if the host re-sends (e.g. reconnect).
+        document.getElementById('session-choice-banner')?.remove();
+
+        const last = loadHistory()[0] || null;
+        const banner = document.createElement('div');
+        banner.id = 'session-choice-banner';
+        banner.className = 'restart-banner';
+
+        let lastHtml = '';
+        if (last) {
+            const dateStr = new Date(last.date).toLocaleString(undefined, {
+                month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+            });
+            lastHtml = `
+                <div class="restart-last">
+                    <span class="restart-last-label">Last session (${dateStr}):</span>
+                    <span class="restart-last-preview">${escapeHtml(last.preview)}</span>
+                </div>`;
+        }
+
+        banner.innerHTML = `
+            <div class="restart-title">Welcome back</div>
+            <div class="restart-sub">Pick up where you left off, or start fresh?</div>
+            ${lastHtml}
+            <div class="session-choice-actions">
+                <button class="restart-resume-btn" id="btn-session-resume">Resume previous session</button>
+                <button class="history-banner-new" id="btn-session-new">Start new session</button>
+            </div>`;
+        messagesEl.appendChild(banner);
+
+        sendBtn.disabled = true;
+        inputEl.placeholder = 'Choose to resume or start a new session above…';
+
+        document.getElementById('btn-session-resume')?.addEventListener('click', () => {
+            banner.remove();
+            inputEl.placeholder = 'Describe your research goal…';
+            sendBtn.disabled = false;
+            vscode.postMessage({ type: 'resume_session' });
+        });
+        document.getElementById('btn-session-new')?.addEventListener('click', () => {
+            banner.remove();
+            startNewSession();
+        });
+
         scrollBottom();
     }
 

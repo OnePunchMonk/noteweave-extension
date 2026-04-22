@@ -23,7 +23,8 @@ from services.agents.exploration import ExplorationAgent
 log = get_logger(__name__)
 
 # Execution graph deps (langgraph/langchain-core) load inside execution.py at run() time.
-_DIRECT_AGENT_NAMES = frozenset({"exploration", "execution"})
+# openclaude is shelled out via subprocess, so it lazy-imports too.
+_DIRECT_AGENT_NAMES = frozenset({"exploration", "execution", "openclaude"})
 
 
 def _make_direct_agent(name: str, session: Session):
@@ -33,6 +34,10 @@ def _make_direct_agent(name: str, session: Session):
         from services.agents.execution import ExecutionAgent
 
         return ExecutionAgent(session)
+    if name == "openclaude":
+        from services.agents.openclaude_agent import OpenClaudeAgent
+
+        return OpenClaudeAgent(session)
     raise KeyError(name)
 
 

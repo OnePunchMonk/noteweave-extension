@@ -185,12 +185,26 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     if (token) {
                     this._postAuthState(true);
                         await this._initClient();
-                        if (hadPersistedSession) {
-                            await this.client?.restoreSession();
+                        // Don't auto-restore — ask the user first. Replaying a
+                        // previous session's buffered messages re-executes
+                        // client-side tools (write_file, run_code, …) which can
+                        // crash the extension host.
+                        if (hadPersistedSession && this.client) {
+                            this._postToWebview({
+                                type: 'session_choice_needed',
+                                sessionId: this._sessionId,
+                            });
                         }
                     } else {
                     this._postAuthState(false);
                     this._postToWebview({ type: 'needs_login', message: 'Login to start using Noteweave.' });
+                    }
+                    break;
+                }
+
+                case 'resume_session': {
+                    if (this.client) {
+                        await this.client.restoreSession();
                     }
                     break;
                 }
@@ -270,6 +284,13 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 // User answers an ask_user question from an agent
                 case 'user_answer':
                     this.client?.sendUserAnswer(msg.text);
+                    break;
+
+                // Pop open a dedicated terminal running openclaude interactively.
+                // The sidebar inline runner still works via [DIRECT:openclaude];
+                // this just gives the user the live ink TUI view side-by-side.
+                case 'openclaude_terminal':
+                    await this._openOpenClaudeTerminal(typeof msg.text === 'string' ? msg.text : '');
                     break;
 
                 case 'login': {
@@ -643,6 +664,89 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
     // ── Terminal execution ─────────────────────────────────────────────────
 
+    private _openClaudeTerminal?: vscode.Terminal;
+
+    /** Return the user's saved OpenAI key, or empty string if platform keys are in use. */
+    private async _getSavedOpenAIKey(): Promise<string> {
+        const raw = await this.context.secrets.get(API_KEYS_SECRET);
+        if (!raw) {
+            return '';
+        }
+        try {
+            const parsed = JSON.parse(raw) as { openai_api_key?: string; use_platform_keys?: boolean };
+            if (parsed.use_platform_keys) {
+                return '';
+            }
+            return parsed.openai_api_key ?? '';
+        } catch {
+            return '';
+        }
+    }
+
+    /**
+     * Open (or reuse) a dedicated terminal running openclaude interactively,
+     * wired to the same OpenAI key NoteWeave already uses. If the user typed
+     * a prompt in the sidebar, seed it into the terminal so the REPL opens
+     * on that task.
+     */
+    private async _openOpenClaudeTerminal(seedPrompt: string): Promise<void> {
+        const workspacePath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
+        const openAiKey = await this._getSavedOpenAIKey();
+        if (!openAiKey) {
+            vscode.window.showWarningMessage(
+                'NoteWeave: no OpenAI API key saved. openclaude will rely on whatever key is exported in your shell.',
+            );
+        }
+
+        // Build env for the terminal — inherits parent env, overrides only
+        // the pieces openclaude looks for.
+        const env: Record<string, string> = {
+            CLAUDE_CODE_USE_OPENAI: '1',
+            OPENAI_MODEL: process.env.OPENAI_MODEL ?? 'gpt-4o',
+        };
+        if (openAiKey) {
+            env.OPENAI_API_KEY = openAiKey;
+        }
+
+        // Reuse an existing terminal if it's still alive so repeated clicks
+        // don't pile up terminals in the panel.
+        if (!this._openClaudeTerminal || this._openClaudeTerminal.exitStatus !== undefined) {
+            this._openClaudeTerminal = vscode.window.createTerminal({
+                name: 'OpenClaude',
+                cwd: workspacePath,
+                iconPath: new vscode.ThemeIcon('sparkle'),
+                env,
+                message: '── OpenClaude (interactive) ── Uses your saved OpenAI key.',
+            });
+        }
+        this._openClaudeTerminal.show(true);
+
+        // Launch openclaude. Prefer a global install; fall back to npx so the
+        // user gets something running without pre-install.
+        const fs = await import('fs');
+        const hasGlobal = (() => {
+            try {
+                const pathEnv = process.env.PATH ?? '';
+                return pathEnv.split(':').some((dir) => {
+                    try { return fs.existsSync(`${dir}/openclaude`); } catch { return false; }
+                });
+            } catch { return false; }
+        })();
+        const launch = hasGlobal ? 'openclaude' : 'npx -y @gitlawb/openclaude@latest';
+
+        const seed = (seedPrompt || '').trim();
+        if (seed) {
+            // Pass the prompt as a quoted argv to openclaude — interactive mode
+            // accepts an optional starting prompt as positional arg.
+            const escaped = seed.replace(/'/g, `'\\''`);
+            this._openClaudeTerminal.sendText(`${launch} '${escaped}'`);
+        } else {
+            this._openClaudeTerminal.sendText(launch);
+        }
+
+        track(this.context, 'openclaude_terminal_opened', { withPrompt: seed.length > 0 });
+    }
+
     private async _runInTerminal(
         command: string,
         cwd: string,
@@ -905,6 +1009,16 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             <div class="slash-item" data-cmd="/execution" data-desc="Code, experiments, and implementation (early)">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
               <span class="slash-text"><span class="slash-cmd">Execution</span><span class="slash-desc">Code &amp; experiments (stub)</span></span>
+              <span class="slash-check"></span>
+            </div>
+            <div class="slash-item" data-cmd="/openclaude" data-desc="Run execution through the openclaude CLI (streams in sidebar)">
+              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M3 12h18"/><circle cx="12" cy="12" r="9"/></svg></span>
+              <span class="slash-text"><span class="slash-cmd">OpenClaude</span><span class="slash-desc">Execution via openclaude CLI</span></span>
+              <span class="slash-check"></span>
+            </div>
+            <div class="slash-item" data-cmd="/openclaude-term" data-desc="Pop a terminal running openclaude interactively">
+              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></span>
+              <span class="slash-text"><span class="slash-cmd">OpenClaude → Terminal</span><span class="slash-desc">Interactive ink UI in a new terminal</span></span>
               <span class="slash-check"></span>
             </div>
             <div class="slash-item hidden" data-cmd="/status" data-desc="Show current pipeline state">
