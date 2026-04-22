@@ -170,14 +170,9 @@ class ReACTAgent:
             "grep_file": "search inside a file",
         }
         verb = summaries.get(tool_name, f"call `{tool_name}`")
-        detail = ""
-        if isinstance(tool_args, dict):
-            for hint in ("query", "path", "command", "pattern", "title", "url"):
-                v = tool_args.get(hint)
-                if isinstance(v, str) and v:
-                    detail = f" — {hint}: {v[:80]}"
-                    break
-        return f"Agent wants to {verb}{detail}."
+        # Summary is short prose only; the extension shows query/path/command in the
+        # permission body separately so it is never duplicated on a second line.
+        return f"Agent wants to {verb}."
 
     async def _check_plan_consistency(self, tool_name: str) -> str | None:
         """Loose plan-consistency nudge. Returns a short observation string to

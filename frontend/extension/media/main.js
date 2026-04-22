@@ -959,6 +959,14 @@
     if (btnToolApprove) { btnToolApprove.addEventListener('click', () => _resolveToolApproval('approve')); }
     if (btnToolDeny)    { btnToolDeny.addEventListener('click', () => _resolveToolApproval('deny')); }
 
+    /** First line only — multi-line summaries should not show continuation in the permission prompt. */
+    function _firstLine(s) {
+        if (s == null) { return ''; }
+        const t = String(s).trim();
+        const i = t.indexOf('\n');
+        return i === -1 ? t : t.slice(0, i).trim();
+    }
+
     function showPermissionRequest(msg) {
         _pendingPermissionTool = msg.tool || '';
         _pendingToolCallId = null;
@@ -971,16 +979,13 @@
         const iconEl  = toolApprovalPanel.querySelector('.tool-approval-icon');
         const rememberLabel = toolApprovalPanel.querySelector('.choice-tool-name');
         if (titleEl) { titleEl.textContent = `Allow this ${msg.tool || 'tool'} call?`; }
-        if (nameEl)  { nameEl.textContent = msg.summary || `Agent wants to call ${msg.tool || 'a tool'}.`; }
-        if (argsEl) {
-            let detail = '';
-            try {
-                const a = msg.args || {};
-                detail = a.query || a.path || a.command || a.pattern || a.title || a.url || '';
-                if (!detail && Object.keys(a).length) { detail = JSON.stringify(a).slice(0, 140); }
-            } catch (_) {}
-            argsEl.textContent = detail || '';
+        if (nameEl) {
+            const summaryLine = msg.summary ? _firstLine(String(msg.summary).trim()) : '';
+            const line = summaryLine || `Agent wants to call ${msg.tool || 'a tool'}.`;
+            nameEl.textContent = line;
+            nameEl.classList.remove('tool-approval-primary-arg');
         }
+        if (argsEl) { argsEl.textContent = ''; }
         toolApprovalPanel.classList.add('tool-approval-permission');
         if (iconEl) {
             iconEl.innerHTML = '';
@@ -1018,8 +1023,13 @@
             legacyIconEl.style.display = '';
             legacyIconEl.innerHTML = iconSvg;
         }
-        toolApprovalPanel.querySelector('.tool-approval-name').textContent = tool;
-        toolApprovalPanel.querySelector('.tool-approval-args').textContent = String(argPreview).slice(0, 2000);
+        const legacyName = toolApprovalPanel.querySelector('.tool-approval-name');
+        if (legacyName) {
+            legacyName.textContent = tool;
+            legacyName.classList.remove('tool-approval-primary-arg');
+        }
+        const legacyArgs = toolApprovalPanel.querySelector('.tool-approval-args');
+        if (legacyArgs) { legacyArgs.textContent = String(argPreview).slice(0, 2000); }
         toolApprovalPanel.classList.remove('hidden');
         scrollBottom();
     }
@@ -2596,7 +2606,7 @@
             ? `<div class="plan-rationale">${rationale.replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))}</div>`
             : '';
         block.innerHTML = `
-            <div class="nw-plan-header"><span class="plan-dot"></span><span class="plan-title">Plan</span></div>
+            <div class="nw-plan-header"><span class="plan-title">Plan</span></div>
             ${rationaleHtml}
             ${checklistHtml}
             ${stepsHtml}
