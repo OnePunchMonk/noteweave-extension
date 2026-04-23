@@ -10,6 +10,7 @@ native ExecutionAgent but backed by openclaude's tool loop (bash, read/write,
 grep, etc.) instead of our own LangGraph.
 
 Multi-phase orchestration:
+  Phase A.0  — author `.noteweave/plan.md`; user approves / edits / cancels
   Phase A    — generate scripts (codegen only, no execution)
   Phase A.5  — inspect (backend renders file tree + fenced script contents)
   Phase A.7  — pre-run Q&A (openclaude emits QUESTIONS_JSON; backend asks user)
@@ -17,9 +18,10 @@ Multi-phase orchestration:
   Phase B.5  — verify per-stage artifacts against ARTIFACT_REQUIRED_KEYS
   Phase C    — fix + rerun on failure, up to MAX_FIX_RETRIES_PER_STAGE per stage
 
-Each phase is a separate `openclaude -p` subprocess in headless bypassPermissions
-mode. The backend owns the control flow; openclaude is invoked only for codegen,
-question extraction, execution, and targeted fixes.
+Mid-run interjections are handled by a background listener that drains the
+answer queue. Any message received while no `ask_user` is pending is
+classified (runtime_param / code_change / noise) and routed back into the
+orchestrator, killing the current subprocess if one is running.
 """
 from __future__ import annotations
 
@@ -44,10 +46,7 @@ OPENCLAUDE_NPX_SPEC = "@gitlawb/openclaude@latest"
 # Upper bound on a single openclaude subprocess. Applies per phase, not per run.
 RUN_TIMEOUT_S = 1800
 
-# Buffer-flush size for streaming stdout.
 STDOUT_CHUNK_BYTES = 256
-
-# Heartbeat cadence.
 HEARTBEAT_INTERVAL_S = 15
 
 # Workspace conventions — kept in sync with services/agents/execution.py.
@@ -56,6 +55,7 @@ DATA_DIR = "data"
 NOTEWEAVE_DIR = ".noteweave"
 PROGRESS_FILE = f"{NOTEWEAVE_DIR}/execution_progress.json"
 REPORT_FILE = f"{NOTEWEAVE_DIR}/context_execution.md"
+PLAN_FILE = f"{NOTEWEAVE_DIR}/plan.md"
 
 # Caps for embedding `.noteweave/*.md` context into the openclaude prompt.
 _MAX_MD_FILE_CHARS = 4000
@@ -69,11 +69,21 @@ ARTIFACT_REQUIRED_KEYS = ("stage", "status", "metrics", "notes")
 ARTIFACT_NUMERIC_STAGES = ("train", "evaluate")
 MAX_FIX_RETRIES_PER_STAGE = 3
 
-# Pre-run Q&A defaults.
+# Pre-run Q&A / plan approval timeouts.
 PRERUN_ANSWER_TIMEOUT_S = 180
+PLAN_APPROVAL_TIMEOUT_S = 600
 
 # Stderr tail kept per phase for later fix prompts.
 _STDERR_TAIL_CHARS = 1500
+
+# Sentinel returned by `_spawn_openclaude` when the background interjection
+# listener kills the subprocess. Distinct from `None` (timeout) and 0 (clean).
+KILLED_BY_INTERJECTION = -1
+
+# Listener polling cadence — how often it checks the answer queue for new
+# interjections while a phase is running. Short enough to feel responsive,
+# long enough to not hammer Redis.
+INTERJECTION_POLL_S = 2
 
 
 class OpenClaudeAgent:
@@ -83,6 +93,14 @@ class OpenClaudeAgent:
 
     def __init__(self, session) -> None:
         self.session = session
+        # Interjection-related state (reset in run()).
+        self._pending_interjections: list[str] = []
+        self._interjection_event = asyncio.Event()
+        self._run_done_event = asyncio.Event()
+        self._current_phase: str | None = None
+        self._current_proc: asyncio.subprocess.Process | None = None
+        self._listener_task: asyncio.Task | None = None
+        self._argv: list[str] = []
 
     # ── public entrypoint ─────────────────────────────────────────────────
 
@@ -111,12 +129,17 @@ class OpenClaudeAgent:
                     "Configure it via backend/.env or the saved user keys."
                 )
             )
-        env.setdefault("OPENAI_MODEL", env.get("OPENAI_MODEL", "gpt-4o"))
+        env.setdefault("OPENAI_MODEL", env.get("OPENAI_MODEL", "gpt-5.4"))
 
         ws_path = Path(workspace).resolve()
-        context_block, ctx_files = _load_noteweave_context(ws_path)
         _ensure_workspace_dirs(ws_path)
-        self._argv = argv  # reused across phases
+        context_block, ctx_files = _load_noteweave_context(ws_path)
+        self._argv = argv
+
+        # Reset per-run interjection state.
+        self._pending_interjections = []
+        self._interjection_event = asyncio.Event()
+        self._run_done_event = asyncio.Event()
 
         argv_display = " ".join(Path(a).name if "/" in a else a for a in argv)
         intro = (
@@ -130,8 +153,10 @@ class OpenClaudeAgent:
             f"`{user_task[:200]}{'…' if len(user_task) > 200 else ''}`\n"
             f"- .noteweave context files: "
             f"{', '.join(ctx_files) if ctx_files else '(none)'}\n"
-            f"- phases: **A** generate → **A.5** inspect → **A.7** pre-run Q&A "
-            f"→ **B** execute → **B.5** verify → **C** fix on failure\n\n"
+            f"- phases: **A.0** plan → **A** generate → **A.5** inspect "
+            f"→ **A.7** pre-run Q&A → **B** execute → **B.5** verify → **C** fix\n"
+            f"- **tip**: type during the run to interject — it will steer or "
+            f"re-plan without losing completed stages.\n\n"
         )
         await self.session.send_stream(self.name, intro)
 
@@ -149,9 +174,284 @@ class OpenClaudeAgent:
             heartbeat_s=HEARTBEAT_INTERVAL_S,
         )
 
-        t_run = time.monotonic()
+        # Start the background interjection listener for the entire run.
+        self._listener_task = asyncio.create_task(self._run_interjection_listener())
 
-        # ── Phase A — generate scripts ────────────────────────────────────
+        user_answers: dict[str, str] = {}
+        interjection_log: list[dict] = []  # audit trail for progress/report
+        t_run = time.monotonic()
+        result: AgentResult
+
+        try:
+            # ── Phase A.0 — plan authoring + approval gate ────────────────
+            plan_outcome = await self._phase_a0_plan(ws_path, env, user_task, context_block)
+            if plan_outcome == "cancel":
+                result = AgentResult(
+                    output={"exit_code": 1, "phase": "A0"},
+                    error="user cancelled at plan approval",
+                )
+                return result
+            # refresh context with the approved plan.md so later prompts see it
+            context_block, ctx_files = _load_noteweave_context(ws_path)
+
+            # Outer loop lets code-change interjections restart from an earlier
+            # phase; runtime_param interjections re-enter at Phase B only.
+            resume_at = "A"
+            stage_statuses: dict[str, str] = {}
+            stage_reasons: dict[str, str] = {}
+            inventory: list[dict] = []
+            stderr_tail: str = ""
+
+            while resume_at != "DONE":
+                if resume_at == "A":
+                    exit_a, inventory, stderr_tail = await self._phase_a_generate(
+                        ws_path, env, user_task, context_block
+                    )
+                    if exit_a != 0 and exit_a != KILLED_BY_INTERJECTION:
+                        result = AgentResult(
+                            output={"exit_code": exit_a, "phase": "A"},
+                            error=f"Phase A exited {exit_a}: {stderr_tail[:400]}",
+                        )
+                        return result
+                    if not inventory:
+                        result = AgentResult(
+                            output={"exit_code": exit_a, "phase": "A"},
+                            error=f"Phase A produced no scripts under `{CODE_DIR}/`.",
+                        )
+                        return result
+                    resume_at = "A5"
+
+                elif resume_at == "A5":
+                    await self._phase_a5_inspect(ws_path, inventory)
+                    resume_at = "A7"
+
+                elif resume_at == "A7":
+                    new_answers = await self._phase_a7_prerun(ws_path, env, inventory)
+                    user_answers.update(new_answers)
+                    resume_at = "B"
+
+                elif resume_at == "B":
+                    exit_b, stderr_tail = await self._phase_b_execute(
+                        ws_path, env, inventory, user_answers
+                    )
+                    resume_at = "B5"
+
+                elif resume_at == "B5":
+                    stage_statuses, stage_reasons, stderr_tail = await self._phase_b5_verify_and_fix(
+                        ws_path, env, inventory, user_answers, stderr_tail
+                    )
+                    resume_at = "DONE"
+
+                else:
+                    log.warning("openclaude.unknown_resume_point", point=resume_at)
+                    resume_at = "DONE"
+
+                # Between phases, drain interjections and decide where to go next.
+                if self._pending_interjections:
+                    next_point, handled = await self._handle_pending_interjections(
+                        ws_path, env, inventory, user_answers, interjection_log
+                    )
+                    if handled and next_point:
+                        resume_at = next_point
+                        # re-scan inventory after a potential re-plan
+                        inventory = _script_inventory(ws_path)
+
+            # ── wrap-up ───────────────────────────────────────────────────
+            overall_ok = all(v == "ok" for v in stage_statuses.values()) if stage_statuses else False
+            overall_status = "done" if overall_ok else "failed"
+            duration_ms = int((time.monotonic() - t_run) * 1000)
+            log.info(
+                "openclaude.summary",
+                stages=stage_statuses,
+                duration_ms=duration_ms,
+                overall=overall_status,
+                interjections=len(interjection_log),
+            )
+            _persist_progress(
+                ws_path,
+                overall_status=overall_status,
+                task=user_task,
+                exit_code=0 if overall_ok else 1,
+                error="" if overall_ok else _short_failure(stage_statuses, stage_reasons),
+                interjections=interjection_log,
+            )
+            _persist_report(
+                ws_path,
+                user_task=user_task,
+                stdout_text="",
+                stderr_text=stderr_tail,
+                exit_code=0 if overall_ok else 1,
+                duration_ms=duration_ms,
+                stage_statuses=stage_statuses,
+                stage_reasons=stage_reasons,
+                user_answers=user_answers,
+                interjection_log=interjection_log,
+            )
+
+            summary_lines = "\n".join(
+                f"  • `{s}`: **{stage_statuses.get(s, '?')}**"
+                + (f" — {stage_reasons.get(s, '')}" if stage_statuses.get(s) != "ok" else "")
+                for s in STAGE_ORDER
+            )
+            final_inventory = _workspace_inventory(ws_path)
+            await self.session.send_stream(
+                self.name,
+                f"\n### Summary — {overall_status} in {duration_ms / 1000:.1f}s\n"
+                f"{summary_lines}\n\n"
+                f"**Workspace inventory:**\n{final_inventory}\n"
+                + (f"\n**Interjections handled:** {len(interjection_log)}\n" if interjection_log else ""),
+            )
+
+            result = AgentResult(
+                output={
+                    "exit_code": 0 if overall_ok else 1,
+                    "stages": stage_statuses,
+                    "user_answers": user_answers,
+                    "interjections": interjection_log,
+                },
+                error="" if overall_ok else _short_failure(stage_statuses, stage_reasons),
+            )
+            return result
+
+        finally:
+            # Always stop the listener cleanly.
+            self._run_done_event.set()
+            if self._listener_task is not None:
+                self._listener_task.cancel()
+                try:
+                    await self._listener_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+
+    # ── Phase A.0 — plan authoring + approval gate ─────────────────────────
+
+    async def _phase_a0_plan(
+        self,
+        ws_path: Path,
+        env: dict[str, str],
+        user_task: str,
+        context_block: str,
+    ) -> str:
+        """Write `.noteweave/plan.md`, render it to the sidebar, and gate on
+        user approval. Returns 'approve' or 'cancel'. Loops on 'edit'."""
+        await self.session.send_stream(
+            self.name, "\n### Phase A.0 — author plan\n"
+        )
+        plan_path = ws_path / PLAN_FILE
+        attempt = 0
+        while True:
+            attempt += 1
+            prompt = _build_plan_prompt(
+                workspace=str(ws_path),
+                context_block=context_block,
+                user_task=user_task,
+                existing_plan=(plan_path.read_text(encoding="utf-8", errors="replace")
+                               if plan_path.exists() else ""),
+            )
+            exit_a0, _stdout, stderr_a0, _dur = await self._spawn_openclaude(
+                f"A0-plan-{attempt}", prompt, ws_path, env
+            )
+            if exit_a0 not in (0, KILLED_BY_INTERJECTION):
+                tail = (stderr_a0 or "")[-_STDERR_TAIL_CHARS:] or "(no stderr)"
+                await self.session.send_stream(
+                    self.name,
+                    f"\nPhase A.0 exited {exit_a0}. stderr tail:\n```\n{tail}\n```\n"
+                    f"_Proceeding without a plan.md._\n",
+                )
+            plan_text = (
+                plan_path.read_text(encoding="utf-8", errors="replace")
+                if plan_path.exists() else ""
+            )
+            if not plan_text.strip():
+                await self.session.send_stream(
+                    self.name,
+                    "\n_openclaude did not write a plan. Asking for approval to proceed anyway._\n",
+                )
+                plan_text = f"(no plan authored)\n\nuser task: {user_task}"
+            log.info(
+                "openclaude.plan.authored",
+                attempt=attempt,
+                chars=len(plan_text),
+                path=str(plan_path.relative_to(ws_path)) if plan_path.exists() else PLAN_FILE,
+            )
+            await self.session.send_stream(
+                self.name,
+                f"\n**Plan (`{PLAN_FILE}`):**\n\n"
+                f"```markdown\n{plan_text[:_MAX_MD_FILE_CHARS]}"
+                f"{'…(truncated)' if len(plan_text) > _MAX_MD_FILE_CHARS else ''}\n```\n",
+            )
+
+            decision = await self._ask_plan_decision()
+            log.info("openclaude.plan.user_decision", decision=decision, attempt=attempt)
+            if decision == "approve":
+                return "approve"
+            if decision == "cancel":
+                return "cancel"
+            # "edit": ask the user to paste a replacement plan
+            await self.session.send_action(
+                self.name,
+                "ask_user",
+                {
+                    "question": "Paste your revised plan (markdown). It will overwrite `.noteweave/plan.md`.",
+                    "kind": "free",
+                },
+            )
+            try:
+                replacement = await self.session.wait_user_answer(
+                    timeout=PLAN_APPROVAL_TIMEOUT_S
+                )
+            except Exception as exc:
+                log.warning("openclaude.plan.edit.wait_failed", error=repr(exc))
+                replacement = ""
+            replacement = (replacement or "").strip()
+            if replacement:
+                try:
+                    plan_path.parent.mkdir(parents=True, exist_ok=True)
+                    plan_path.write_text(replacement, encoding="utf-8")
+                    await self.session.send_stream(
+                        self.name,
+                        f"\n_plan.md overwritten with your edit "
+                        f"({len(replacement)} chars)._\n",
+                    )
+                except Exception as exc:
+                    log.warning("openclaude.plan.edit.write_failed", error=repr(exc))
+                    await self.session.send_stream(
+                        self.name,
+                        f"\n_failed to write plan.md: {exc!r}. Keeping previous plan._\n",
+                    )
+            # loop and re-ask with the (possibly) edited plan
+
+    async def _ask_plan_decision(self) -> str:
+        await self.session.send_action(
+            self.name,
+            "ask_user",
+            {
+                "question": "Proceed with this plan?",
+                "kind": "free",
+                "options": ["approve", "edit", "cancel"],
+            },
+        )
+        try:
+            reply = await self.session.wait_user_answer(timeout=PLAN_APPROVAL_TIMEOUT_S)
+        except Exception as exc:
+            log.warning("openclaude.plan.wait_failed", error=repr(exc))
+            reply = ""
+        answer = (reply or "").strip().lower()
+        if answer in ("cancel", "abort", "stop", "no"):
+            return "cancel"
+        if answer in ("edit", "revise", "change"):
+            return "edit"
+        return "approve"
+
+    # ── Phase A — generate scripts ─────────────────────────────────────────
+
+    async def _phase_a_generate(
+        self,
+        ws_path: Path,
+        env: dict[str, str],
+        user_task: str,
+        context_block: str,
+    ) -> tuple[int | None, list[dict], str]:
         await self.session.send_stream(
             self.name, "\n### Phase A — generate scripts\n"
         )
@@ -160,57 +460,31 @@ class OpenClaudeAgent:
             context_block=context_block,
             user_task=user_task,
         )
-        exit_a, _stdout_a, stderr_a, dur_a = await self._spawn_openclaude(
+        exit_a, _stdout_a, stderr_a, _dur_a = await self._spawn_openclaude(
             "A-generate", gen_prompt, ws_path, env
         )
-        if exit_a != 0:
-            tail = (stderr_a or "")[-_STDERR_TAIL_CHARS:] or "(no stderr)"
-            await self.session.send_stream(
-                self.name,
-                f"\nopenclaude (Phase A) exited {exit_a}. stderr tail:\n"
-                f"```\n{tail}\n```\n",
-            )
-            _persist_progress(
-                ws_path,
-                overall_status="failed",
-                task=user_task,
-                exit_code=exit_a,
-                error=f"Phase A failed: {tail[:400]}",
-            )
-            return AgentResult(
-                output={"exit_code": exit_a, "phase": "A"},
-                error=f"openclaude Phase A exited {exit_a}",
-            )
-
         inventory = _script_inventory(ws_path)
-        if not inventory:
-            err = (
-                "openclaude: Phase A produced no scripts under "
-                f"`{CODE_DIR}/`. Aborting."
-            )
-            await self.session.send_stream(self.name, f"\n{err}\n")
-            _persist_progress(
-                ws_path,
-                overall_status="failed",
-                task=user_task,
-                exit_code=exit_a,
-                error=err,
-            )
-            return AgentResult(output={"exit_code": exit_a, "phase": "A"}, error=err)
         log.info(
             "openclaude.inventory",
             phase="A",
             scripts=[s["path"] for s in inventory],
             total=len(inventory),
         )
+        return exit_a, inventory, (stderr_a or "")[-_STDERR_TAIL_CHARS:]
 
-        # ── Phase A.5 — inspect ───────────────────────────────────────────
+    # ── Phase A.5 — inspect ─────────────────────────────────────────────────
+
+    async def _phase_a5_inspect(self, ws_path: Path, inventory: list[dict]) -> None:
         await self.session.send_stream(
             self.name,
             "\n### Phase A.5 — inspect\n" + _render_inspect_banner(ws_path, inventory),
         )
 
-        # ── Phase A.7 — pre-run Q&A ───────────────────────────────────────
+    # ── Phase A.7 — pre-run Q&A ────────────────────────────────────────────
+
+    async def _phase_a7_prerun(
+        self, ws_path: Path, env: dict[str, str], inventory: list[dict]
+    ) -> dict[str, str]:
         await self.session.send_stream(
             self.name, "\n### Phase A.7 — pre-run Q&A\n"
         )
@@ -227,19 +501,24 @@ class OpenClaudeAgent:
             count=len(questions),
             exit_code=exit_a7,
         )
-        user_answers = await self._collect_answers(questions)
-        log.info(
-            "openclaude.prerun.answers",
-            phase="A7",
-            keys=list(user_answers.keys()),
-        )
+        answers = await self._collect_answers(questions)
+        log.info("openclaude.prerun.answers", phase="A7", keys=list(answers.keys()))
         if not questions:
             await self.session.send_stream(
                 self.name,
                 "_no runtime questions flagged — proceeding to execute._\n",
             )
+        return answers
 
-        # ── Phase B — execute scripts ─────────────────────────────────────
+    # ── Phase B — execute scripts ──────────────────────────────────────────
+
+    async def _phase_b_execute(
+        self,
+        ws_path: Path,
+        env: dict[str, str],
+        inventory: list[dict],
+        user_answers: dict[str, str],
+    ) -> tuple[int | None, str]:
         await self.session.send_stream(
             self.name, "\n### Phase B — execute scripts\n"
         )
@@ -251,11 +530,21 @@ class OpenClaudeAgent:
         exit_b, _stdout_b, stderr_b, _dur_b = await self._spawn_openclaude(
             "B-execute", exec_prompt, ws_path, env
         )
-        stderr_b_tail = (stderr_b or "")[-_STDERR_TAIL_CHARS:]
+        return exit_b, (stderr_b or "")[-_STDERR_TAIL_CHARS:]
 
-        # ── Phase B.5 — verify + Phase C — fix on failure ─────────────────
+    # ── Phase B.5 verify + Phase C fix ─────────────────────────────────────
+
+    async def _phase_b5_verify_and_fix(
+        self,
+        ws_path: Path,
+        env: dict[str, str],
+        inventory: list[dict],
+        user_answers: dict[str, str],
+        initial_stderr_tail: str,
+    ) -> tuple[dict[str, str], dict[str, str], str]:
         stage_statuses: dict[str, str] = {}
         stage_reasons: dict[str, str] = {}
+        stderr_tail = initial_stderr_tail
         for stage in STAGE_ORDER:
             ok, reason = _verify_stage_artifact(ws_path, stage)
             log.info("openclaude.verify", stage=stage, ok=ok, reason=reason)
@@ -279,84 +568,284 @@ class OpenClaudeAgent:
                     workspace=str(ws_path),
                     stage=stage,
                     script_path=script_path,
-                    stderr_tail=stderr_b_tail,
+                    stderr_tail=stderr_tail,
                     schema_reason=last_reason,
                     user_answers=user_answers,
                 )
                 _exit_c, _stdout_c, stderr_c, _dur_c = await self._spawn_openclaude(
                     f"C-fix-{stage}-{attempt}", fix_prompt, ws_path, env
                 )
-                stderr_b_tail = (stderr_c or stderr_b_tail)[-_STDERR_TAIL_CHARS:]
+                stderr_tail = (stderr_c or stderr_tail)[-_STDERR_TAIL_CHARS:]
                 ok, last_reason = _verify_stage_artifact(ws_path, stage)
                 log.info(
-                    "openclaude.verify",
-                    stage=stage,
-                    ok=ok,
-                    reason=last_reason,
-                    attempt=attempt,
+                    "openclaude.verify", stage=stage, ok=ok, reason=last_reason, attempt=attempt
                 )
                 if ok:
                     fixed = True
                     break
+                # An interjection during a fix attempt breaks out of Phase C
+                # early so the orchestrator can re-plan or re-inject runtime
+                # params before another attempt.
+                if self._pending_interjections:
+                    break
 
             stage_statuses[stage] = "ok" if fixed else "error"
             stage_reasons[stage] = last_reason
+            if self._pending_interjections:
+                break
+        return stage_statuses, stage_reasons, stderr_tail
 
-        # ── wrap-up ───────────────────────────────────────────────────────
-        overall_ok = all(v == "ok" for v in stage_statuses.values())
-        overall_status = "done" if overall_ok else "failed"
-        duration_ms = int((time.monotonic() - t_run) * 1000)
-        log.info(
-            "openclaude.summary",
-            stages=stage_statuses,
-            duration_ms=duration_ms,
-            overall=overall_status,
-        )
-        _persist_progress(
-            ws_path,
-            overall_status=overall_status,
-            task=user_task,
-            exit_code=0 if overall_ok else (exit_b or 1),
-            error="" if overall_ok else _short_failure(stage_statuses, stage_reasons),
-        )
-        _persist_report(
-            ws_path,
-            user_task=user_task,
-            stdout_text="",
-            stderr_text=stderr_b_tail,
-            exit_code=0 if overall_ok else (exit_b or 1),
-            duration_ms=duration_ms,
-            stage_statuses=stage_statuses,
-            stage_reasons=stage_reasons,
+    # ── interjection listener ──────────────────────────────────────────────
+
+    async def _run_interjection_listener(self) -> None:
+        """Background task that polls the answer queue for mid-run user
+        messages. Runs for the entire lifetime of `run()`.
+
+        Behavior per tick:
+          - If `ask_user` is pending, back off: the answer is for
+            `wait_user_answer()`, not us.
+          - Otherwise peek the queue with a short timeout. If something shows
+            up AND ask_user is still not pending, treat it as an interjection:
+            queue it, set the event, terminate the running subprocess (if
+            any) so the orchestrator can react at the next boundary.
+          - Race-resolution: if ask_user becomes pending between the "not
+            pending" check and the drain, push the drained item back with
+            `push_user_answer` so `wait_user_answer` receives it.
+        """
+        try:
+            while not self._run_done_event.is_set():
+                try:
+                    if self.session.is_ask_user_pending():
+                        await asyncio.sleep(INTERJECTION_POLL_S)
+                        continue
+                    msg = await self.session.peek_user_answer(
+                        timeout=INTERJECTION_POLL_S
+                    )
+                except asyncio.CancelledError:
+                    return
+                except Exception as exc:
+                    log.warning("openclaude.listener.peek_failed", error=repr(exc))
+                    await asyncio.sleep(INTERJECTION_POLL_S)
+                    continue
+                if not msg:
+                    continue
+                # Race: an ask_user may have been posted between the check and
+                # the drain. Put the item back where wait_user_answer can see it.
+                if self.session.is_ask_user_pending():
+                    try:
+                        await self.session.push_user_answer(msg)
+                    except Exception as exc:
+                        log.warning("openclaude.listener.pushback_failed", error=repr(exc))
+                    continue
+
+                log.info(
+                    "openclaude.interjection.received",
+                    chars=len(msg),
+                    preview=msg[:120],
+                    current_phase=self._current_phase,
+                )
+                self._pending_interjections.append(msg)
+                self._interjection_event.set()
+                await self.session.send_stream(
+                    self.name,
+                    f"\n⎆ _interjection received while in `{self._current_phase or 'idle'}` — classifying at next boundary._\n",
+                )
+                proc = self._current_proc
+                if proc is not None and proc.returncode is None:
+                    log.info(
+                        "openclaude.phase.killed_by_interjection",
+                        phase=self._current_phase,
+                        pid=proc.pid,
+                    )
+                    try:
+                        proc.terminate()
+                    except ProcessLookupError:
+                        pass
+                    except Exception as exc:
+                        log.warning(
+                            "openclaude.listener.terminate_failed", error=repr(exc)
+                        )
+        except asyncio.CancelledError:
+            return
+
+    # ── interjection handling (classify + route) ───────────────────────────
+
+    async def _handle_pending_interjections(
+        self,
+        ws_path: Path,
+        env: dict[str, str],
+        inventory: list[dict],
+        user_answers: dict[str, str],
+        audit_log: list[dict],
+    ) -> tuple[str | None, bool]:
+        """Drain self._pending_interjections, classify each, and return
+        `(next_resume_point, handled)`. The most disruptive verdict wins:
+        code_change > runtime_param > noise.
+        """
+        if not self._pending_interjections:
+            return None, False
+
+        batch = list(self._pending_interjections)
+        self._pending_interjections.clear()
+        self._interjection_event.clear()
+
+        next_point: str | None = None
+        handled = False
+        for msg in batch:
+            verdict = await self._classify_interjection(
+                ws_path, env, msg, inventory, user_answers
+            )
+            audit_log.append(
+                {
+                    "message": msg[:500],
+                    "kind": verdict.get("kind"),
+                    "reason": verdict.get("reason"),
+                    "at": time.time(),
+                }
+            )
+            log.info(
+                "openclaude.interjection.classified",
+                kind=verdict.get("kind"),
+                reason=(verdict.get("reason") or "")[:200],
+            )
+            kind = verdict.get("kind", "noise")
+
+            if kind == "noise":
+                await self.session.send_stream(
+                    self.name,
+                    f"\n_⎆ noted: '{msg[:120]}' — treated as noise, no change._\n",
+                )
+                handled = True
+                continue
+
+            if kind == "runtime_param":
+                key = (verdict.get("key") or "interject_param").strip()
+                value = str(verdict.get("value") or msg).strip()
+                user_answers[key] = value
+                await self.session.send_stream(
+                    self.name,
+                    f"\n_⎆ runtime param applied: `{key}` = `{value}`. "
+                    f"Re-entering Phase B with updated config._\n",
+                )
+                # Invalidate stages after the first that needs the new param —
+                # conservative default: re-run all stages with code, keep
+                # retrieval (which rarely depends on user params).
+                _invalidate_stages(ws_path, STAGES_WITH_CODE)
+                next_point = "B"
+                handled = True
+                continue
+
+            if kind == "code_change":
+                await self.session.send_stream(
+                    self.name,
+                    f"\n_⟳ re-planning due to: '{msg[:120]}'_\n",
+                )
+                changed_stages = await self._replan_and_regen(
+                    ws_path, env, msg, inventory, user_answers
+                )
+                _invalidate_stages(ws_path, changed_stages)
+                next_point = "A5"
+                handled = True
+                continue
+
+            # Unknown kind — fall through as noise.
+            handled = True
+
+        return next_point, handled
+
+    async def _classify_interjection(
+        self,
+        ws_path: Path,
+        env: dict[str, str],
+        msg: str,
+        inventory: list[dict],
+        user_answers: dict[str, str],
+    ) -> dict:
+        plan_text = ""
+        plan_path = ws_path / PLAN_FILE
+        if plan_path.exists():
+            try:
+                plan_text = plan_path.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                plan_text = ""
+        prompt = _build_classify_prompt(
+            plan_text=plan_text,
+            inventory=inventory,
             user_answers=user_answers,
+            msg=msg,
         )
+        exit_code, stdout, _stderr, _dur = await self._spawn_openclaude(
+            "classify", prompt, ws_path, env
+        )
+        if exit_code != 0:
+            log.warning(
+                "openclaude.classify.nonzero_exit",
+                exit_code=exit_code,
+                stdout_preview=stdout[:200],
+            )
+        return _parse_classify(stdout)
 
-        summary_lines = "\n".join(
-            f"  • `{s}`: **{stage_statuses[s]}**"
-            + (f" — {stage_reasons[s]}" if stage_statuses[s] != "ok" else "")
-            for s in STAGE_ORDER
+    async def _replan_and_regen(
+        self,
+        ws_path: Path,
+        env: dict[str, str],
+        msg: str,
+        inventory: list[dict],
+        user_answers: dict[str, str],
+    ) -> list[str]:
+        """Ask openclaude to revise plan.md + the minimum set of scripts.
+        Returns the list of stages whose script SHA changed (caller should
+        delete results_<stage>.json for those)."""
+        prior_shas = {
+            Path(i["path"]).stem: i["sha"] for i in inventory
+        }
+        plan_path = ws_path / PLAN_FILE
+        plan_text = (
+            plan_path.read_text(encoding="utf-8", errors="replace")
+            if plan_path.exists() else ""
         )
-        final_inventory = _workspace_inventory(ws_path)
+        completed = [
+            s for s in STAGE_ORDER
+            if _verify_stage_artifact(ws_path, s)[0]
+        ]
+        prompt = _build_replan_prompt(
+            workspace=str(ws_path),
+            plan_text=plan_text,
+            inventory=inventory,
+            user_answers=user_answers,
+            msg=msg,
+            completed_stages=completed,
+        )
+        log.info(
+            "openclaude.replan.started",
+            msg_preview=msg[:200],
+            completed_stages=completed,
+        )
+        exit_code, _stdout, _stderr, dur = await self._spawn_openclaude(
+            "replan", prompt, ws_path, env
+        )
+        new_inventory = _script_inventory(ws_path)
+        new_shas = {Path(i["path"]).stem: i["sha"] for i in new_inventory}
+        changed = []
+        for stage in STAGES_WITH_CODE:
+            if prior_shas.get(stage) != new_shas.get(stage):
+                changed.append(stage)
+        log.info(
+            "openclaude.replan.finished",
+            exit_code=exit_code,
+            duration_ms=dur,
+            changed_stages=changed,
+        )
         await self.session.send_stream(
             self.name,
-            f"\n### Summary — {overall_status} in {duration_ms / 1000:.1f}s\n"
-            f"{summary_lines}\n\n"
-            f"**Workspace inventory:**\n{final_inventory}\n",
+            f"\n**Re-plan:** updated scripts: "
+            f"{', '.join(f'`{s}`' for s in changed) if changed else '(none — plan changed but scripts unchanged)'}\n",
         )
+        return changed
 
-        return AgentResult(
-            output={
-                "exit_code": 0 if overall_ok else (exit_b or 1),
-                "stages": stage_statuses,
-                "user_answers": user_answers,
-            },
-            error="" if overall_ok else _short_failure(stage_statuses, stage_reasons),
-        )
-
-    # ── helpers ───────────────────────────────────────────────────────────
+    # ── subprocess mechanics ───────────────────────────────────────────────
 
     def _build_argv(self) -> list[str] | None:
-        """Prefer a globally installed `openclaude`; fall back to `npx -y ...`."""
         direct = shutil.which("openclaude")
         if direct:
             return [direct]
@@ -372,12 +861,11 @@ class OpenClaudeAgent:
         ws_path: Path,
         env: dict[str, str],
     ) -> tuple[int | None, str, str, int]:
-        """Run a single `openclaude -p` subprocess with stdout streaming,
-        heartbeats, and stderr capture.
-
-        Returns `(exit_code, stdout_text, stderr_text, duration_ms)`. Callers
-        own interpretation; this helper never raises on non-zero exit — it just
-        reports it.
+        """Run one `openclaude -p` subprocess with stdout streaming, heartbeat,
+        and stderr capture. Publishes `self._current_proc` so the interjection
+        listener can terminate it; on termination returns exit code
+        `KILLED_BY_INTERJECTION`. Returns
+        `(exit_code, stdout_text, stderr_text, duration_ms)`.
         """
         argv = self._argv
         log.info(
@@ -388,6 +876,7 @@ class OpenClaudeAgent:
             timeout_s=RUN_TIMEOUT_S,
         )
         t0 = time.monotonic()
+        self._current_phase = phase_label
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv,
@@ -405,14 +894,17 @@ class OpenClaudeAgent:
             )
         except FileNotFoundError as exc:
             log.error("openclaude.spawn_failed", phase=phase_label, error=repr(exc))
+            self._current_phase = None
             return None, "", f"spawn failed: {exc!r}", 0
 
+        self._current_proc = proc
         stdout_task = asyncio.create_task(self._pump_stdout(proc.stdout, phase_label))
         stderr_task = asyncio.create_task(self._drain(proc.stderr))
         heartbeat_task = asyncio.create_task(
             self._heartbeat(proc, ws_path, t0, phase_label)
         )
 
+        killed_by_interjection = False
         try:
             exit_code: int | None = await asyncio.wait_for(
                 proc.wait(), timeout=RUN_TIMEOUT_S
@@ -425,6 +917,12 @@ class OpenClaudeAgent:
             await proc.wait()
             exit_code = None
 
+        if self._interjection_event.is_set() and exit_code not in (0,):
+            # Listener flagged an interjection AND the subprocess didn't exit
+            # cleanly — treat it as killed by interjection so the orchestrator
+            # knows to process pending interjections before continuing.
+            killed_by_interjection = True
+
         heartbeat_task.cancel()
         try:
             await heartbeat_task
@@ -434,15 +932,21 @@ class OpenClaudeAgent:
         stderr_text = await stderr_task
         stdout_text = "".join(stdout_chunks)
         duration_ms = int((time.monotonic() - t0) * 1000)
+        self._current_proc = None
+        self._current_phase = None
+        final_exit_code = (
+            KILLED_BY_INTERJECTION if killed_by_interjection else exit_code
+        )
         log.info(
             "openclaude.phase.end",
             phase=phase_label,
-            exit_code=exit_code,
+            exit_code=final_exit_code,
             duration_ms=duration_ms,
             stdout_chars=len(stdout_text),
             stderr_chars=len(stderr_text),
+            killed_by_interjection=killed_by_interjection,
         )
-        return exit_code, stdout_text, stderr_text, duration_ms
+        return final_exit_code, stdout_text, stderr_text, duration_ms
 
     async def _pump_stdout(
         self, stream: asyncio.StreamReader | None, phase_label: str
@@ -555,9 +1059,6 @@ class OpenClaudeAgent:
             return
 
     async def _collect_answers(self, questions: list[dict]) -> dict[str, str]:
-        """Drive the Phase A.7 ask_user loop. Each question is pushed to the
-        sidebar; we await the reply with a bounded timeout and fall back to the
-        question's `default` when the user stays silent."""
         answers: dict[str, str] = {}
         for q in questions:
             question_text = str(q.get("question") or "").strip()
@@ -596,8 +1097,6 @@ class OpenClaudeAgent:
 
 
 def _strip_execution_report_stdout(filename: str, body: str) -> str:
-    """Drop the raw-stdout sections from prior context_execution.md before
-    re-injecting it — previous runs' chatter biases the next one."""
     if filename != "context_execution.md":
         return body
     cut_markers = ("## openclaude stdout (tail)", "## stderr tail")
@@ -706,7 +1205,6 @@ def _load_noteweave_context(workspace: Path) -> tuple[str, list[str]]:
 
 
 def _script_inventory(workspace: Path) -> list[dict]:
-    """Walk `experiment/` for scripts, return `[{path, size, sha}]`."""
     root = workspace / CODE_DIR
     if not root.is_dir():
         return []
@@ -735,8 +1233,6 @@ def _script_inventory(workspace: Path) -> list[dict]:
 
 
 def _render_inspect_banner(workspace: Path, inventory: list[dict]) -> str:
-    """Render the file-tree + fenced script bodies the sidebar shows before
-    execution."""
     lines: list[str] = ["**Generated scripts:**"]
     tree = _workspace_inventory(workspace)
     lines.append(tree)
@@ -769,15 +1265,42 @@ def _render_run_command(stage: str) -> str:
 
 
 def _stage_script_path(inventory: list[dict], stage: str) -> str:
-    """Best-effort mapping stage → script path from inventory; fall back to
-    the canonical `experiment/<stage>.py` even if openclaude forgot to write it
-    (the fix phase will create it)."""
     for item in inventory:
         rel = item["path"]
         base = Path(rel).stem
         if base == stage:
             return rel
     return f"{CODE_DIR}/{stage}.py"
+
+
+def _invalidate_stages(workspace: Path, stages: list[str] | tuple[str, ...]) -> list[str]:
+    """Delete `experiment/results_<stage>.json` (and `results.json` when
+    `evaluate` is in the list) so `_verify_stage_artifact` reports them as
+    missing and Phase B re-runs them. Returns the list of stages actually
+    invalidated (files that existed and were deleted)."""
+    invalidated: list[str] = []
+    ws = Path(workspace)
+    for stage in stages:
+        p = ws / CODE_DIR / f"results_{stage}.json"
+        if p.exists():
+            try:
+                p.unlink()
+                invalidated.append(stage)
+            except Exception as exc:
+                log.warning(
+                    "openclaude.invalidate.unlink_failed", stage=stage, error=repr(exc)
+                )
+        if stage == "evaluate":
+            canon = ws / CODE_DIR / "results.json"
+            if canon.exists():
+                try:
+                    canon.unlink()
+                except Exception as exc:
+                    log.warning(
+                        "openclaude.invalidate.canonical_failed", error=repr(exc)
+                    )
+    log.info("openclaude.invalidated", stages=invalidated)
+    return invalidated
 
 
 # ── prompt builders ─────────────────────────────────────────────────────────
@@ -797,10 +1320,66 @@ def _format_user_answers(user_answers: dict[str, str]) -> str:
     return "\n".join(f"- **{k}**: {v}" for k, v in user_answers.items() if v)
 
 
+def _build_plan_prompt(
+    *,
+    workspace: str,
+    context_block: str,
+    user_task: str,
+    existing_plan: str,
+) -> str:
+    """Phase A.0 — write .noteweave/plan.md only. No code, no execution."""
+    existing_block = (
+        f"\n### Current `{PLAN_FILE}` (to revise)\n```markdown\n"
+        f"{existing_plan[:_MAX_MD_FILE_CHARS]}\n```\n"
+        if existing_plan.strip() else ""
+    )
+    return f"""You are running in NoteWeave, **Phase A.0 (plan authoring only)**.
+
+## Execution authority (headless, pre-approved)
+- `--permission-mode bypassPermissions`. Do NOT ask the user. Pick sensible defaults and document them in the plan.
+- Do NOT write any script, do NOT download data, do NOT run pip install. Only write `{PLAN_FILE}`.
+
+## Your job
+Write `{PLAN_FILE}` describing the blueprint for this run. The user will review it and approve/edit/cancel before any code is generated. Use this exact template:
+
+```markdown
+# Plan — <short title>
+## Task
+<one-paragraph restatement of the user's task>
+## Stages
+- **retrieval**: <source, size, expected files in {DATA_DIR}/>
+- **process_data**: <splits, features, caching strategy>
+- **train**: <model architecture, hyperparameters, expected runtime>
+- **evaluate**: <metrics, primary metric, held-out split>
+## Runtime assumptions
+- Python env / interpreter: <default `python3`, or conda env if clearly implied>
+- GPU / CPU: <default CPU unless task requires GPU>
+- Packages to install at runtime: <list>
+## Risks / open questions
+- <things that might need user clarification — they will surface in Phase A.7>
+```
+
+## Workspace
+- cwd: `{workspace}`
+- `{CODE_DIR}/` — will hold generated scripts (Phase A).
+- `{DATA_DIR}/` — will hold datasets (Phase B).
+- `{NOTEWEAVE_DIR}/` — this is where `{PLAN_FILE}` goes.
+
+## Prior context from .noteweave/
+{context_block}
+{existing_block}
+---
+
+## User task
+{user_task}
+
+Write `{PLAN_FILE}` and exit. Do not write anything else.
+"""
+
+
 def _build_generation_prompt(
     *, workspace: str, context_block: str, user_task: str
 ) -> str:
-    """Phase A — codegen only. NO execution, NO downloads."""
     return f"""You are running inside the NoteWeave execution pipeline, **Phase A (code generation only)**.
 
 ## Execution authority (headless, pre-approved)
@@ -855,7 +1434,6 @@ Now write the scripts. Exit when `{CODE_DIR}/retrieval.py`, `{CODE_DIR}/process_
 def _build_prerun_questions_prompt(
     *, workspace: str, inventory: list[dict]
 ) -> str:
-    """Phase A.7 — read the generated scripts and emit QUESTIONS_JSON."""
     inv = _format_inventory_for_prompt(inventory)
     return f"""You are running in NoteWeave, **Phase A.7 (pre-run Q&A extraction)**.
 
@@ -896,7 +1474,6 @@ No prose after the JSON line. Do NOT wrap the JSON in markdown fences.
 def _build_execution_prompt(
     *, workspace: str, inventory: list[dict], user_answers: dict[str, str]
 ) -> str:
-    """Phase B — execute the already-written scripts. No rewrites."""
     inv = _format_inventory_for_prompt(inventory)
     answers = _format_user_answers(user_answers)
     return f"""You are running in NoteWeave, **Phase B (execution only)**.
@@ -914,7 +1491,7 @@ cwd: `{workspace}`
 ### Scripts available
 {inv}
 
-### User-provided runtime config (from pre-run Q&A)
+### User-provided runtime config (from pre-run Q&A and any interjections)
 {answers}
 
 Honor these when invoking the scripts (e.g. activate the specified conda env, pick the chosen device, pass hyperparameters via env vars if the scripts read them).
@@ -924,6 +1501,9 @@ Honor these when invoking the scripts (e.g. activate the specified conda env, pi
 2. `{_render_run_command("process_data")}` — produces cached features.
 3. `{_render_run_command("train")}` — trains the model.
 4. `{_render_run_command("evaluate")}` — writes `{CODE_DIR}/results.json`.
+
+## Skip already-completed stages
+If `{CODE_DIR}/results_<stage>.json` already exists with `status: "ok"` and is valid per the artifact contract, skip that stage entirely — do not re-run it. Only run stages whose results JSON is missing or invalid.
 
 ## After each stage
 - Verify `{CODE_DIR}/results_<stage>.json` exists and has `stage`, `status`, `metrics`, `notes`. If it doesn't, `cat` the traceback from the script and exit; the backend will invoke a fix phase.
@@ -936,7 +1516,7 @@ Honor these when invoking the scripts (e.g. activate the specified conda env, pi
 
 ## Do NOT
 - Do NOT rewrite stage scripts (Phase C handles that).
-- Do NOT skip a stage.
+- Do NOT skip a stage that does not yet have a valid results JSON.
 - Do NOT produce a chat-style "here's how you could do it" explanation. Execute.
 """
 
@@ -950,7 +1530,6 @@ def _build_fix_prompt(
     schema_reason: str,
     user_answers: dict[str, str],
 ) -> str:
-    """Phase C — targeted fix for one failing stage."""
     answers = _format_user_answers(user_answers)
     stderr_block = (stderr_tail or "(no stderr captured)")[:_STDERR_TAIL_CHARS]
     return f"""You are running in NoteWeave, **Phase C (targeted fix)** for stage `{stage}`.
@@ -990,15 +1569,116 @@ def _build_fix_prompt(
 """
 
 
-# ── question parser ─────────────────────────────────────────────────────────
+def _build_classify_prompt(
+    *,
+    plan_text: str,
+    inventory: list[dict],
+    user_answers: dict[str, str],
+    msg: str,
+) -> str:
+    """Classifier — tell noise from a runtime-param steer from a code-change."""
+    plan_block = plan_text[:_MAX_MD_FILE_CHARS] if plan_text else "(no plan.md)"
+    inv = _format_inventory_for_prompt(inventory)
+    answers = _format_user_answers(user_answers)
+    return f"""You are a classifier for the NoteWeave openclaude pipeline, running **read-only**. Do NOT modify any file. Do NOT execute anything. Emit exactly one JSON line.
+
+## Context
+### Current plan (`{PLAN_FILE}`)
+```markdown
+{plan_block}
+```
+
+### Generated scripts
+{inv}
+
+### Current runtime config
+{answers}
+
+### User message (mid-run interjection)
+"{msg}"
+
+## Your job
+Classify the user's message into one of three kinds:
+
+- **runtime_param** — the user is tweaking a runtime input (env name, epochs, batch size, device, path) that does NOT require editing code. `key` is a short slug (e.g. `conda_env`, `epochs`); `value` is the literal new value.
+- **code_change** — the user wants a change that requires editing the scripts (model architecture, algorithm, metric, feature engineering, new dependency). `key` and `value` may be null.
+- **noise** — acknowledgement, thanks, off-topic, or unclear. `key` and `value` null.
+
+Prefer `noise` if the message is ambiguous and doesn't clearly map to either of the first two categories.
+
+## Output format (MANDATORY)
+Print exactly one line starting with `CLASSIFY_JSON: ` followed by a JSON object:
+
+`CLASSIFY_JSON: {{"kind":"runtime_param|code_change|noise","key":<str|null>,"value":<str|null>,"reason":"<brief>"}}`
+
+Example responses:
+  `CLASSIFY_JSON: {{"kind":"runtime_param","key":"epochs","value":"20","reason":"user asked to use 20 epochs"}}`
+  `CLASSIFY_JSON: {{"kind":"code_change","key":null,"value":null,"reason":"switch from MLP to ResNet18"}}`
+  `CLASSIFY_JSON: {{"kind":"noise","key":null,"value":null,"reason":"thanks message"}}`
+
+No prose after the JSON line.
+"""
+
+
+def _build_replan_prompt(
+    *,
+    workspace: str,
+    plan_text: str,
+    inventory: list[dict],
+    user_answers: dict[str, str],
+    msg: str,
+    completed_stages: list[str],
+) -> str:
+    plan_block = plan_text[:_MAX_MD_FILE_CHARS] if plan_text else "(no plan.md)"
+    inv = _format_inventory_for_prompt(inventory)
+    answers = _format_user_answers(user_answers)
+    completed = ", ".join(completed_stages) or "(none)"
+    return f"""You are running in NoteWeave, **re-plan mode** (triggered by a user code-change interjection).
+
+## Execution authority (headless, pre-approved)
+- `--permission-mode bypassPermissions`. Do NOT ask the user. Pick sensible defaults.
+- Do NOT execute any script. Do NOT download data. Do NOT run pip install.
+
+## Your job
+The user is steering an in-flight run. Update `{PLAN_FILE}` and the minimum set of scripts under `{CODE_DIR}/` to reflect the change.
+
+1. Rewrite `{PLAN_FILE}` using the same template as before, but incorporating the user's change. Bump or add a `## Revision` line noting what changed and why.
+2. Edit ONLY the affected `{CODE_DIR}/<stage>.py` files. Leave untouched scripts alone — their checksums must not change.
+3. Do NOT run anything. Exit when writes are done.
+
+## Context
+### cwd
+`{workspace}`
+
+### Current plan (`{PLAN_FILE}`)
+```markdown
+{plan_block}
+```
+
+### Current scripts
+{inv}
+
+### User runtime config
+{answers}
+
+### Already-completed stages (their `results_<stage>.json` is valid; don't redo them unless the script HAS to change)
+{completed}
+
+### User message
+"{msg}"
+
+Now edit the plan + the minimum set of scripts, then exit.
+"""
+
+
+# ── question / classify parsers ─────────────────────────────────────────────
 
 
 _QUESTIONS_RE = re.compile(r"QUESTIONS_JSON:\s*(\[[^\n]*\])")
+_CLASSIFY_RE = re.compile(r"CLASSIFY_JSON:\s*(\{[^\n]*\})")
 
 
 def _parse_questions(stdout_text: str) -> list[dict]:
-    """Extract the last `QUESTIONS_JSON: [...]` line from openclaude's output.
-    Robust to surrounding noise; returns [] on any parse failure."""
     if not stdout_text:
         return []
     matches = _QUESTIONS_RE.findall(stdout_text)
@@ -1031,13 +1711,38 @@ def _parse_questions(stdout_text: str) -> list[dict]:
     return cleaned
 
 
+def _parse_classify(stdout_text: str) -> dict:
+    """Extract the last `CLASSIFY_JSON: {...}` line. On any failure returns a
+    conservative `{"kind":"noise"}` so the orchestrator continues safely."""
+    if not stdout_text:
+        return {"kind": "noise", "reason": "(no classifier output)"}
+    matches = _CLASSIFY_RE.findall(stdout_text)
+    if not matches:
+        log.info("openclaude.classify.parse_failed", reason="no CLASSIFY_JSON line")
+        return {"kind": "noise", "reason": "(no CLASSIFY_JSON sentinel)"}
+    raw = matches[-1].strip()
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        log.warning("openclaude.classify.parse_failed", reason=repr(exc), raw=raw[:500])
+        return {"kind": "noise", "reason": f"(bad JSON: {exc!s})"}
+    if not isinstance(parsed, dict):
+        return {"kind": "noise", "reason": "(not a JSON object)"}
+    kind = str(parsed.get("kind") or "").strip().lower()
+    if kind not in ("runtime_param", "code_change", "noise"):
+        kind = "noise"
+    return {
+        "kind": kind,
+        "key": parsed.get("key"),
+        "value": parsed.get("value"),
+        "reason": parsed.get("reason") or "",
+    }
+
+
 # ── artifact verifier ──────────────────────────────────────────────────────
 
 
 def _verify_stage_artifact(workspace: Path, stage: str) -> tuple[bool, str]:
-    """Check `experiment/results_<stage>.json` against the artifact contract.
-    Mirrors `execution.py:_verify_stage_artifacts` but inlined (no LangGraph
-    state coupling)."""
     path = workspace / CODE_DIR / f"results_{stage}.json"
     if not path.is_file():
         return False, f"missing {path.relative_to(workspace)}"
@@ -1094,8 +1799,6 @@ def _verify_stage_artifact(workspace: Path, stage: str) -> tuple[bool, str]:
 def _short_failure(
     stage_statuses: dict[str, str], stage_reasons: dict[str, str]
 ) -> str:
-    """One-line summary of which stages failed and why — for AgentResult.error
-    and progress persistence."""
     failed = [s for s, v in stage_statuses.items() if v != "ok"]
     if not failed:
         return ""
@@ -1113,8 +1816,9 @@ def _persist_progress(
     task: str,
     exit_code: int | None,
     error: str = "",
+    interjections: list[dict] | None = None,
 ) -> None:
-    payload = {
+    payload: dict = {
         "overall_status": overall_status,
         "agent": "openclaude",
         "task": task[:2000],
@@ -1123,6 +1827,8 @@ def _persist_progress(
     }
     if error:
         payload["error"] = error[:1000]
+    if interjections:
+        payload["interjections"] = interjections[-20:]
     try:
         dest = workspace / PROGRESS_FILE
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1142,10 +1848,12 @@ def _persist_report(
     stage_statuses: dict[str, str] | None = None,
     stage_reasons: dict[str, str] | None = None,
     user_answers: dict[str, str] | None = None,
+    interjection_log: list[dict] | None = None,
 ) -> None:
     stage_statuses = stage_statuses or {}
     stage_reasons = stage_reasons or {}
     user_answers = user_answers or {}
+    interjection_log = interjection_log or []
 
     tail = stdout_text[-_REPORT_STDOUT_TAIL_CHARS:] if stdout_text else "(no stdout)"
     truncated_note = (
@@ -1169,6 +1877,12 @@ def _persist_report(
     answers_block = ""
     if user_answers:
         answers_block = "\n".join(f"- **{k}**: {v}" for k, v in user_answers.items() if v)
+    interjection_block = ""
+    if interjection_log:
+        interjection_block = "\n".join(
+            f"- [{item.get('kind','?')}] {item.get('message','')[:120]} — {item.get('reason','')[:80]}"
+            for item in interjection_log
+        )
 
     body = (
         f"# Execution report (openclaude)\n\n"
@@ -1177,6 +1891,7 @@ def _persist_report(
         f"- **Task:** {user_task[:500]}\n\n"
         f"## Stage results\n{stage_rows or '(no stages verified)'}\n\n"
         f"## Pre-run Q&A answers\n{answers_block or '(none)'}\n\n"
+        f"## Interjections\n{interjection_block or '(none)'}\n\n"
         f"## Expected artifacts\n"
         f"- `{CODE_DIR}/results.json` (canonical evaluate summary)\n"
         f"- `{CODE_DIR}/results_<stage>.json` (per-stage result JSON)\n"

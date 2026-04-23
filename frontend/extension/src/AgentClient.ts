@@ -263,9 +263,9 @@ export class AgentClient {
         await this.connectWs();
     }
 
-    /** Start a pipeline run. */
-    async runPipeline(message: string): Promise<void> {
-        console.log(`[NW] runPipeline: ${message.slice(0, 80)}`);
+    /** Start a pipeline run, or forward a mid-run interjection. */
+    async runPipeline(message: string, opts?: { interject?: boolean }): Promise<void> {
+        console.log(`[NW] runPipeline${opts?.interject ? ' (interject)' : ''}: ${message.slice(0, 80)}`);
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
             const ok = await this.connectWs();
             if (!ok) {
@@ -275,8 +275,13 @@ export class AgentClient {
         }
         const scan = await this._scanWorkspace();
         this.sendWs({ type: 'workspace_path', path: this.workspacePath, workspace_summary: scan });
-        this.sendWs({ type: 'message', text: message });
-        this._pipelineActive = true;
+        // The interject flag tells the backend to route this message to the
+        // answer queue (picked up by the running agent's interjection listener)
+        // instead of spawning a fresh pipeline job.
+        this.sendWs({ type: 'message', text: message, interject: !!opts?.interject });
+        if (!opts?.interject) {
+            this._pipelineActive = true;
+        }
     }
 
     private async _scanWorkspace(): Promise<string> {

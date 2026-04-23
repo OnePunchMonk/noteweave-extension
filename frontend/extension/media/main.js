@@ -521,7 +521,7 @@
     const _savedState = vscode.getState() || {};
     // Whitelist persisted target_agent — older builds allowed planner/reviewer/etc.
     // If stale state still holds a defunct agent, snap back to auto.
-    const VALID_TARGET_AGENTS = new Set(['auto', 'exploration', 'execution', 'openclaude']);
+    const VALID_TARGET_AGENTS = new Set(['auto', 'exploration', 'execution', 'openclaude', 'smart_coding']);
     let currentTargetAgent = VALID_TARGET_AGENTS.has(_savedState.targetAgent)
         ? _savedState.targetAgent
         : 'auto';
@@ -859,6 +859,17 @@
             return;
         }
 
+        // Pipeline running, no pending ask_user → this is an interjection.
+        // The backend routes it to the answer queue; the running agent's
+        // interjection listener picks it up, classifies, and re-plans.
+        if (_pipelineActive) {
+            appendUserMessage('⎆ ' + text);
+            vscode.postMessage({ type: 'userMessage', text, interject: true });
+            inputEl.value = '';
+            setStatus('interjecting', 'active');
+            return;
+        }
+
         // Show file chips in the user message preview
         const fileNote = _selectedFiles.length
             ? `\n\nAttached: ${_selectedFiles.map(f => f.split('/').pop()).join(', ')}`
@@ -883,9 +894,17 @@
         showTypingIndicator();
     }
 
-    // Send button doubles as stop button when pipeline is active
+    // Send button doubles as stop button when pipeline is active — UNLESS
+    // the user typed something, in which case we treat the click as sending
+    // an interjection to the running agent. Pure stop happens when the input
+    // is empty.
     sendBtn.addEventListener('click', () => {
         if (_pipelineActive) {
+            const hasText = inputEl.value.trim().length > 0;
+            if (hasText) {
+                sendMessage();            // routes as interjection (see sendMessage)
+                return;
+            }
             _pendingNoteweaveEventKey = 'pipeline-stopped';
             vscode.postMessage({ type: 'stop_pipeline' });
             _setPipelineActive(false);
@@ -951,6 +970,7 @@
             const placeholders = {
                 '/explore':    'Search papers, analyze, or plan research…',
                 '/execution':  'Run experiments, code, or refine implementation…',
+                '/coding':     'Describe your ML experiment — will plan, generate code, ask approval, then run…',
                 '/openclaude': 'Describe the coding task — openclaude will drive it…',
             };
             inputEl.placeholder = placeholders[cmd] || 'What do you want to research?';
@@ -993,6 +1013,7 @@
                 const agentMap = {
                     '/explore':    { agent: 'exploration', text: '' },
                     '/execution':  { agent: 'execution', text: '' },
+                    '/coding':     { agent: 'smart_coding', text: '' },
                     '/openclaude': { agent: 'openclaude', text: '' },
                 };
                 const mapping = agentMap[cmd];
@@ -1015,7 +1036,7 @@
         // Toggle send button icon between ↑ (send) and ■ (stop)
         if (active) {
             sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>';
-            sendBtn.title = 'Stop (Esc)';
+            sendBtn.title = 'Type to interject, click (empty) to stop';
             sendBtn.classList.add('stop-active');
             sendBtn.disabled = false;
         } else {
@@ -1101,7 +1122,9 @@
                     setStatus('waiting', 'waiting for answer');
                 } else if (_pipelineActive) {
                     _waitingForAnswer = false;
-                    sendBtn.disabled = true;
+                    // Keep the button enabled — it's the dual-mode stop /
+                    // interject control while a pipeline is running.
+                    sendBtn.disabled = false;
                     setStatus(msg.current_agent || 'active', 'active');
                 } else if (msg.status === 'done') {
                     _waitingForAnswer = false;

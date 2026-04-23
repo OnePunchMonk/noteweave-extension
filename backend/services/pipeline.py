@@ -24,7 +24,7 @@ log = get_logger(__name__)
 
 # Execution graph deps (langgraph/langchain-core) load inside execution.py at run() time.
 # openclaude is shelled out via subprocess, so it lazy-imports too.
-_DIRECT_AGENT_NAMES = frozenset({"exploration", "execution", "openclaude"})
+_DIRECT_AGENT_NAMES = frozenset({"exploration", "execution", "openclaude", "smart_coding"})
 
 
 def _make_direct_agent(name: str, session: Session):
@@ -38,6 +38,10 @@ def _make_direct_agent(name: str, session: Session):
         from services.agents.openclaude_agent import OpenClaudeAgent
 
         return OpenClaudeAgent(session)
+    if name == "smart_coding":
+        from services.agents.smart_coding import SmartCodingAgent
+
+        return SmartCodingAgent(session)
     raise KeyError(name)
 
 

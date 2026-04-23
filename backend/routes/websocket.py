@@ -193,12 +193,24 @@ async def websocket_endpoint(
                 text = msg.get("text", "")
                 logger.info("[ws:%s] New message: %.80s", resolved_id, text)
 
+                # If a pipeline is already running OR the client explicitly
+                # flagged this as an interjection, route to the answer queue
+                # so the running agent's interjection listener can pick it up.
+                # The agent (not this handler) decides whether it's a reply to
+                # a pending ask_user or a new mid-run steer.
+                assert bridge.store is not None
+                is_interject = bool(msg.get("interject"))
+                if is_interject or await bridge.store.is_pipeline_active():
+                    logger.info("[ws:%s] Routing mid-run message as interjection", resolved_id)
+                    await bridge.record_user_message(text, source="interjection")
+                    await bridge.store.push_answer(text)
+                    continue
+
                 # Check quota before running pipeline
                 from core.database import check_quota
                 has_quota = await check_quota(user.get("user_id", ""))
                 if not has_quota:
                     logger.warning("[ws:%s] Quota exceeded — rejecting message", resolved_id)
-                    assert bridge.store is not None
                     await bridge.store.append_event(
                         {"type": "quota_exceeded",
                          "message": "You've used all your tokens. Upgrade your plan or contact support."},
@@ -208,7 +220,6 @@ async def websocket_endpoint(
                 await bridge.record_user_message(text, source="message")
 
                 # Clear any previous cancellation flag
-                assert bridge.store is not None
                 await bridge.store.clear_cancelled()
 
                 q = _get_rq_queue()

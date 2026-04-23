@@ -67,6 +67,22 @@ class BaseSession(ABC):
     @abstractmethod
     async def wait_user_answer(self, timeout: float = 0) -> str: ...
 
+    # ── Interjection support (default: no-op; RedisSession overrides) ──
+    #
+    # peek_user_answer drains the answer queue non-blockingly so a background
+    # listener can distinguish "reply to ask_user" (pending_kind set) from
+    # "unsolicited interjection" (pending_kind empty). push_user_answer
+    # requeues a drained item when the classification was wrong.
+
+    async def peek_user_answer(self, timeout: float = 0) -> str | None:
+        return None
+
+    async def push_user_answer(self, text: str) -> None:
+        return None
+
+    def is_ask_user_pending(self) -> bool:
+        return False
+
     async def route_client_message(self, msg: dict) -> None:
         """Default routing — subclasses may override."""
         pass
@@ -215,7 +231,11 @@ class RedisSession(BaseSession):
                 if not self._wait_for_reconnect():
                     raise asyncio.CancelledError("Session disconnected")
 
-            result = self._r.brpop(obs_queue_key(self.session_id), timeout=check_interval)
+            key = obs_queue_key(self.session_id)
+            loop = asyncio.get_event_loop()
+            result = await loop.run_in_executor(
+                None, lambda: self._r.brpop(key, timeout=check_interval)
+            )
             if result is not None:
                 # Observation arrived — clear pending action
                 self.store.clear_pending()
@@ -242,7 +262,11 @@ class RedisSession(BaseSession):
                 if not self._wait_for_reconnect():
                     raise asyncio.CancelledError("Session disconnected")
 
-            result = self._r.brpop(answer_queue_key(self.session_id), timeout=check_interval)
+            key = answer_queue_key(self.session_id)
+            loop = asyncio.get_event_loop()
+            result = await loop.run_in_executor(
+                None, lambda: self._r.brpop(key, timeout=check_interval)
+            )
             if result is not None:
                 self.store.clear_pending()
                 logger.debug("[worker:%s] User answer received (len=%d)",
@@ -252,6 +276,45 @@ class RedisSession(BaseSession):
 
         logger.warning("[worker:%s] User answer timeout after %ds", self.session_id, t)
         return ""
+
+    # ── Interjection primitives ──────────────────────────────────────────
+    #
+    # peek_user_answer: BRPOP with a short timeout. Returns None when the
+    # queue stays empty. Unlike wait_user_answer it does NOT clear the
+    # pending state — whoever consumes the value decides whether this was
+    # a genuine answer or an interjection.
+    #
+    # push_user_answer: RPUSH puts an item at the "next to consume" end
+    # (wait_user_answer / peek_user_answer use BRPOP which pops from the
+    # right). Used to requeue a drained answer after discovering it was a
+    # reply to a freshly-set ask_user.
+    #
+    # is_ask_user_pending: reads pending_kind from the runtime hash. The
+    # interjection listener consults this before treating a drained item
+    # as a fresh interjection.
+
+    async def peek_user_answer(self, timeout: float = 0) -> str | None:
+        t = max(1, int(timeout)) if timeout > 0 else 1
+        key = answer_queue_key(self.session_id)
+        # brpop is a blocking Redis call — run in executor so it doesn't
+        # freeze the asyncio event loop thread.
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(None, lambda: self._r.brpop(key, timeout=t))
+        if result is None:
+            return None
+        return result[1]
+
+    async def push_user_answer(self, text: str) -> None:
+        # rpush puts the item at the "brpop end" so the next consumer sees it.
+        # Does NOT touch pending state — this is a requeue, not a fresh arrival.
+        self._r.rpush(answer_queue_key(self.session_id), text)
+
+    def is_ask_user_pending(self) -> bool:
+        from core.session_store import runtime_key
+        kind = self._r.hget(runtime_key(self.session_id), "pending_kind")
+        if isinstance(kind, bytes):
+            kind = kind.decode("utf-8", errors="replace")
+        return (kind or "") == "ask_user"
 
 
 # ── WebSocketBridge (async — dumb relay in FastAPI process) ──────────────────
