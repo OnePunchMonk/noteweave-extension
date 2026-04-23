@@ -83,6 +83,31 @@ class ExplorationAgent(ReACTAgent):
                 f"Proceed with search, analysis, or instruction generation as appropriate."
             )
 
+        # Scope brief from the scoping agent — drives pill, keywords, year
+        # filters, depth, persona. Inject it prominently so the exploration
+        # LLM doesn't waste a turn re-asking.
+        scope = self.session.state.get("scope_brief") or {}
+        if scope.get("pill"):
+            # Mirror the pill into current_pill so search_papers picks it up
+            # as the default without the LLM having to remember to pass it.
+            self.session.state.setdefault("current_pill", scope.get("pill"))
+            task = (
+                f"{task}\n\n"
+                f"Scope brief (from scoping agent — already finalized):\n"
+                f"```json\n{json.dumps(scope, indent=2, default=str)}\n```\n"
+                f"You have everything you need. Do NOT ask clarifying questions. "
+                f"Steps:\n"
+                f"1. Call search_papers with pill='{scope.get('pill')}', "
+                f"your own query (synthesize from research_question + keywords), "
+                f"and year_from/year_to if the brief specifies them.\n"
+                f"2. Based on `depth`:\n"
+                f"     - quick_scan → list papers, then finish.\n"
+                f"     - thorough → download_and_read the top 2-3 and deep_analysis each.\n"
+                f"     - E3_on_top_papers → download_and_read top 5 and deep_analysis each.\n"
+                f"3. Pass pill='{scope.get('pill')}' to deep_analysis so the persona matches.\n"
+                f"4. Optionally call write_instructions to produce a plan."
+            )
+
         # Inject existing state summary
         state_summary_parts = []
         found = self.session.state.get("found_papers", [])
@@ -104,6 +129,7 @@ class ExplorationAgent(ReACTAgent):
 
         return AgentResult(output={
             "brief": self.session.state.get("brief", {}),
+            "scope_brief": self.session.state.get("scope_brief", {}),
             "requirements": self.session.state.get("requirements", ""),
             "papers": self.session.state.get("papers", []),
             "paper_records": self.session.state.get("paper_records", []),

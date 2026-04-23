@@ -118,9 +118,11 @@ def _resolve_provider_and_model(config: dict[str, Any]) -> tuple[str, str]:
 def analyze_paper(
     paper_json: dict[str, Any],
     config: dict[str, Any] | None = None,
-    domain: str = "auto",          # kept for API compat — unused
+    domain: str = "auto",          # kept for API compat — used only for metadata
     config_path: str | Path | None = None,
     prompts_path: str | Path | None = None,  # kept for API compat — unused
+    persona_override: str | None = None,
+    pass2_on_chunk=None,
 ) -> dict[str, Any]:
     """
     Run the E3 enhanced two-pass critique on a paper.
@@ -199,6 +201,8 @@ def analyze_paper(
         model=model,
         output_dir=output_dir / "json_cache",
         max_tokens=max_tokens,
+        persona_override=persona_override,
+        pass2_on_chunk=pass2_on_chunk,
     )
 
     if save_intermediate:

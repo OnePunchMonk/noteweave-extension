@@ -673,7 +673,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         // so the response can take 5-15s (or more for long audio).
         try {
             const config = vscode.workspace.getConfiguration('noteweave');
-            const serverUrl = (config.get<string>('serverUrl', 'https://api.noteweave.io') || 'https://api.noteweave.io')
+            const serverUrl = (config.get<string>('serverUrl', 'http://localhost:7432') || 'http://localhost:7432')
                 .replace('ws://', 'http://').replace('wss://', 'https://');
             const token = await this._getToken();
 
@@ -741,9 +741,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
     private async _loginFlow(): Promise<string | null> {
         const config = vscode.workspace.getConfiguration('noteweave');
-        const serverUrl: string = config.get('serverUrl', 'https://api.noteweave.io')
+        const serverUrl: string = config.get('serverUrl', 'http://localhost:7432')
             .replace('ws://', 'http://').replace('wss://', 'https://');
-        const dashboardUrl: string = config.get('dashboardUrl', 'https://apps.noteweave.io');
+        const dashboardUrl: string = config.get('dashboardUrl', 'http://localhost:3000');
 
         // Show options: open tokens page directly, or paste an existing token
         const choice = await vscode.window.showQuickPick(
@@ -813,7 +813,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         }
 
         const config = vscode.workspace.getConfiguration('noteweave');
-        const serverUrl: string = config.get('serverUrl', 'https://api.noteweave.io');
+        const serverUrl: string = config.get('serverUrl', 'http://localhost:7432');
 
         // Verify token is still valid
         const httpCheck = serverUrl.replace('ws://', 'http://').replace('wss://', 'https://');
@@ -1022,6 +1022,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     <div id="header">
       <img id="nw-symbol-src" class="hidden" src="${logoUri}" alt="" width="1" height="1" decoding="async" aria-hidden="true" />
       <span id="chat-title-text" class="header-chat-title hidden"></span>
+      <span id="chat-pill-badge" title="Current research domain pill"></span>
       <span id="status-badge" class="hidden" title="All services are operational"><span class="status-badge-dot"></span>Operational</span>
       <div class="header-right">
         <button id="btn-new-chat" class="header-icon-btn" title="New session"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
@@ -1155,9 +1156,14 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           <button id="btn-slash" class="input-tool-btn" title="Commands (/)"><span class="slash-btn-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></span><span class="slash-label">Explore</span></button>
           <div id="slash-menu" class="hidden">
             <div class="slash-menu-title">COMMANDS</div>
-            <div class="slash-item selected" data-cmd="/explore" data-desc="Search papers, read PDFs, plan research, deep analysis">
+            <div class="slash-item" data-cmd="/scope" data-desc="Scope the research question with a few clarifying questions — hands off to Explore">
+              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></svg></span>
+              <span class="slash-text"><span class="slash-cmd">Scope</span><span class="slash-desc">Clarify research question &amp; pick the domain</span></span>
+              <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+            </div>
+            <div class="slash-item selected" data-cmd="/explore" data-desc="Search papers across 12 providers (pill-routed), read PDFs, domain-specific deep analysis">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">Explore</span><span class="slash-desc">Search, plan, read &amp; analyze papers</span></span>
+              <span class="slash-text"><span class="slash-cmd">Explore</span><span class="slash-desc">Search, read &amp; analyze papers</span></span>
               <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
             </div>
             <div class="slash-item disabled" data-cmd="/execution" data-desc="Code, draft, and review — coming soon">

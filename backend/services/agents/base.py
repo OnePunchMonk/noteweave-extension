@@ -55,6 +55,10 @@ class ReACTAgent:
     enable_bash: bool = False
     enable_read_file: bool = True
     enable_write_file: bool = False
+    # plan + plan_update belong to agents that own requirements-gathering
+    # (orchestrator, scoping). Exploration/coding/draft don't plan; they
+    # execute a brief handed to them. Opt in per subclass.
+    enable_plan: bool = False
 
     def __init__(self, session) -> None:
         self.session = session
@@ -68,11 +72,9 @@ class ReACTAgent:
         if self.enable_bash:
             self.register_tool(bash_tool())
         self.register_tool(finish_tool())
-        # plan + plan_update are always available. plan is required on turn 1
-        # in plan mode; plan_update lets the agent tick off items as it runs
-        # so the UI can render live progress.
-        self.register_tool(plan_tool(self.name))
-        self.register_tool(plan_update_tool(self.name))
+        if self.enable_plan:
+            self.register_tool(plan_tool(self.name))
+            self.register_tool(plan_update_tool(self.name))
 
     def register_tool(self, tool: Tool) -> None:
         self._tools[tool.name] = tool
@@ -339,7 +341,12 @@ class ReACTAgent:
                 else "auto"
             )
 
-            def _call(msgs=messages, tc=tool_choice):
+            # ── Streaming request ───────────────────────────────────────────
+            # Use stream=True so the webview can render text token-by-token
+            # via the `stream` WS event type. Tool-call fragments arrive
+            # interleaved with text deltas; we buffer them and only invoke
+            # tools after the stream closes.
+            def _open_stream(msgs=messages, tc=tool_choice):
                 import time
                 client = _openai_client(api_key)
                 last_err = None
@@ -348,6 +355,8 @@ class ReACTAgent:
                         return client.chat.completions.create(
                             model=GENERAL_MODEL, messages=msgs,
                             tools=tools_schema, tool_choice=tc, temperature=0.7,
+                            stream=True,
+                            stream_options={"include_usage": True},
                         )
                     except Exception as e:
                         last_err = e
@@ -356,46 +365,132 @@ class ReACTAgent:
                 raise last_err
 
             llm_started = time.monotonic()
-            response = await loop.run_in_executor(None, _call)
+            stream = await loop.run_in_executor(None, _open_stream)
+
+            # Drain the stream on the worker loop. We send each content
+            # delta to the webview with send_stream so the user sees tokens
+            # materialize live. We intentionally do NOT send a final
+            # send_thought with the full text — the webview's finalizeStream
+            # (fired by the next `action` / `thought` / `done` event) already
+            # commits the streamed content to history as an 'agent' entry.
+            accumulated_content = ""
+            accumulated_tool_calls: dict[int, dict] = {}   # index → {id, name, arguments}
+            finish_reason: str | None = None
+            usage_data = None
+
+            def _drain_chunk(chunk):
+                """Extract fields from one stream chunk (runs in executor)."""
+                return chunk
+
+            # The OpenAI SDK's stream iterator is sync; iterate it on the
+            # executor to avoid blocking the event loop.
+            def _next_chunk(it):
+                try:
+                    return next(it), False
+                except StopIteration:
+                    return None, True
+
+            stream_iter = iter(stream)
+            while True:
+                chunk, done = await loop.run_in_executor(None, _next_chunk, stream_iter)
+                if done:
+                    break
+                if chunk is None:
+                    continue
+
+                # Some final chunks (the usage-only terminator) carry no choices.
+                if chunk.usage:
+                    usage_data = chunk.usage
+                if not chunk.choices:
+                    continue
+                ch = chunk.choices[0]
+                delta = ch.delta
+                if getattr(ch, "finish_reason", None):
+                    finish_reason = ch.finish_reason
+
+                # Text delta — stream straight to the user
+                if delta and delta.content:
+                    accumulated_content += delta.content
+                    try:
+                        await self.session.send_stream(self.name, delta.content)
+                    except Exception:
+                        pass
+
+                # Tool-call deltas are delivered piecewise. Buffer per index.
+                if delta and delta.tool_calls:
+                    for tc_delta in delta.tool_calls:
+                        idx = tc_delta.index
+                        slot = accumulated_tool_calls.setdefault(idx, {
+                            "id": None, "name": None, "arguments": "",
+                        })
+                        if tc_delta.id:
+                            slot["id"] = tc_delta.id
+                        fn = getattr(tc_delta, "function", None)
+                        if fn:
+                            if fn.name:
+                                slot["name"] = fn.name
+                            if fn.arguments:
+                                slot["arguments"] += fn.arguments
+
             llm_ms = int((time.monotonic() - llm_started) * 1000)
 
-            # Log token usage
-            if response.usage:
+            # Log token usage (include_usage gives us a final usage chunk)
+            if usage_data:
                 from utils.llm_utils import log_token_usage
                 await log_token_usage(
                     user_id=self.session.user.get("user_id", ""),
                     session_id=self.session.session_id,
                     agent=self.name,
                     model=GENERAL_MODEL,
-                    input_tokens=response.usage.prompt_tokens or 0,
-                    output_tokens=response.usage.completion_tokens or 0,
+                    input_tokens=getattr(usage_data, "prompt_tokens", 0) or 0,
+                    output_tokens=getattr(usage_data, "completion_tokens", 0) or 0,
                 )
                 log.info(
                     "llm.call",
                     agent=self.name,
                     provider="openai",
                     model=GENERAL_MODEL,
-                    input_tokens=response.usage.prompt_tokens or 0,
-                    output_tokens=response.usage.completion_tokens or 0,
+                    input_tokens=getattr(usage_data, "prompt_tokens", 0) or 0,
+                    output_tokens=getattr(usage_data, "completion_tokens", 0) or 0,
                     duration_ms=llm_ms,
                     iteration=i,
+                    streamed=True,
                 )
             else:
-                log.info("llm.call", agent=self.name, provider="openai", model=GENERAL_MODEL, duration_ms=llm_ms, iteration=i)
+                log.info("llm.call", agent=self.name, provider="openai", model=GENERAL_MODEL, duration_ms=llm_ms, iteration=i, streamed=True)
 
-            choice = response.choices[0]
-            message = choice.message
+            # Materialize the streamed result into the shape the rest of the
+            # loop expects (mirrors the old non-streaming response).
+            tool_calls_out: list[dict] = []
+            for idx in sorted(accumulated_tool_calls.keys()):
+                slot = accumulated_tool_calls[idx]
+                if not slot.get("id") or not slot.get("name"):
+                    continue
+                tool_calls_out.append({
+                    "id": slot["id"],
+                    "type": "function",
+                    "function": {"name": slot["name"], "arguments": slot["arguments"] or "{}"},
+                })
 
-            if message.content:
-                await self.session.send_thought(self.name, message.content)
-
-            assistant_msg: dict = {"role": "assistant", "content": message.content or ""}
-            if message.tool_calls:
-                assistant_msg["tool_calls"] = [
-                    {"id": tc.id, "type": "function", "function": {"name": tc.function.name, "arguments": tc.function.arguments}}
-                    for tc in message.tool_calls
-                ]
+            assistant_msg: dict = {"role": "assistant", "content": accumulated_content or ""}
+            if tool_calls_out:
+                assistant_msg["tool_calls"] = tool_calls_out
             messages.append(assistant_msg)
+
+            # Build a tiny object that looks like the old `choice.message`
+            # for the downstream branches that reference .tool_calls / finish.
+            class _ToolCallView:
+                def __init__(self, d):
+                    self.id = d["id"]
+                    self.function = type("_F", (), {
+                        "name": d["function"]["name"],
+                        "arguments": d["function"]["arguments"],
+                    })
+            message = type("_M", (), {
+                "content": accumulated_content,
+                "tool_calls": [_ToolCallView(tc) for tc in tool_calls_out] or None,
+            })
+            choice = type("_C", (), {"finish_reason": finish_reason, "message": message})
 
             if not message.tool_calls:
                 if choice.finish_reason == "stop":
@@ -488,12 +583,26 @@ class ReACTAgent:
                 else {"type": "auto"}
             )
 
+            # ── Streaming request ───────────────────────────────────────────
+            # Anthropic's SDK exposes `messages.stream()`. We iterate text
+            # deltas live to send_stream, and buffer tool_use input deltas
+            # for the post-stream tool execution branch.
             last_err = None
-            response = None
             llm_started = time.monotonic()
+
+            assistant_content: list[dict] = []
+            tool_uses: list = []
+            stop_reason: str | None = None
+            input_tokens = 0
+            output_tokens = 0
+
             for attempt in range(5):
                 try:
-                    response = await client.messages.create(
+                    assistant_content = []
+                    tool_uses = []
+                    stop_reason = None
+
+                    async with client.messages.stream(
                         model=CODING_MODEL,
                         max_tokens=16384,
                         system=system_prompt,
@@ -501,67 +610,81 @@ class ReACTAgent:
                         tools=tools_schema,
                         tool_choice=tool_choice,
                         temperature=0.7,
-                    )
+                    ) as stream:
+                        async for event in stream:
+                            # content_block_delta events carry text / input_json fragments
+                            if event.type == "content_block_delta":
+                                delta = event.delta
+                                if getattr(delta, "type", "") == "text_delta" and delta.text:
+                                    try:
+                                        await self.session.send_stream(self.name, delta.text)
+                                    except Exception:
+                                        pass
+
+                        final_msg = await stream.get_final_message()
+                        stop_reason = final_msg.stop_reason
+                        if final_msg.usage:
+                            input_tokens = final_msg.usage.input_tokens or 0
+                            output_tokens = final_msg.usage.output_tokens or 0
+                        # Rebuild the same assistant_content + tool_uses
+                        # structure the old non-streaming path produced.
+                        for block in final_msg.content:
+                            if block.type == "text" and block.text:
+                                assistant_content.append({"type": "text", "text": block.text})
+                            elif block.type == "tool_use":
+                                assistant_content.append({
+                                    "type": "tool_use",
+                                    "id": block.id,
+                                    "name": block.name,
+                                    "input": block.input,
+                                })
+                                tool_uses.append(block)
                     break
                 except (anthropic.APIConnectionError, anthropic.APITimeoutError) as e:
                     last_err = e
                     if attempt < 4:
                         await asyncio.sleep(2 ** attempt)
-            if response is None:
-                raise last_err
+            else:
+                if last_err:
+                    raise last_err
+
             llm_ms = int((time.monotonic() - llm_started) * 1000)
 
             # Log token usage
-            if response.usage:
+            if input_tokens or output_tokens:
                 from utils.llm_utils import log_token_usage
                 await log_token_usage(
                     user_id=self.session.user.get("user_id", ""),
                     session_id=self.session.session_id,
                     agent=self.name,
                     model=CODING_MODEL,
-                    input_tokens=response.usage.input_tokens or 0,
-                    output_tokens=response.usage.output_tokens or 0,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
                 )
                 log.info(
                     "llm.call",
                     agent=self.name,
                     provider="anthropic",
                     model=CODING_MODEL,
-                    input_tokens=response.usage.input_tokens or 0,
-                    output_tokens=response.usage.output_tokens or 0,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
                     duration_ms=llm_ms,
                     iteration=i,
+                    streamed=True,
                 )
             else:
-                log.info("llm.call", agent=self.name, provider="anthropic", model=CODING_MODEL, duration_ms=llm_ms, iteration=i)
-
-            # Process response content blocks
-            assistant_content = []
-            tool_uses = []
-
-            for block in response.content:
-                if block.type == "text" and block.text:
-                    await self.session.send_thought(self.name, block.text)
-                    assistant_content.append({"type": "text", "text": block.text})
-                elif block.type == "tool_use":
-                    assistant_content.append({
-                        "type": "tool_use",
-                        "id": block.id,
-                        "name": block.name,
-                        "input": block.input,
-                    })
-                    tool_uses.append(block)
+                log.info("llm.call", agent=self.name, provider="anthropic", model=CODING_MODEL, duration_ms=llm_ms, iteration=i, streamed=True)
 
             messages.append({"role": "assistant", "content": assistant_content})
 
             # No tool calls — model is done
             if not tool_uses:
-                if response.stop_reason == "end_turn":
+                if stop_reason == "end_turn":
                     rejection = self._validate_finish()
                     if rejection:
                         messages.append({"role": "user", "content": [{"type": "text", "text": rejection}]})
                         continue
-                    text = "".join(b.text for b in response.content if hasattr(b, "text") and b.text)
+                    text = "".join(b["text"] for b in assistant_content if b.get("type") == "text" and b.get("text"))
                     result = {"text": text}
                     await self._save_stage_context(result)
                     return AgentResult(output=result)

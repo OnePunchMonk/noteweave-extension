@@ -18,6 +18,8 @@ from core.logger import configure_logging, bind_context, get_logger
 
 
 def main():
+    import os
+
     apply_env()
     configure_logging()
 
@@ -30,7 +32,12 @@ def main():
 
     s = get_settings()
     conn = Redis.from_url(s.redis_url)
-    queues = [Queue("noteweave", connection=conn)]
+
+    # Queue name: NW_QUEUE overrides. Prod defaults to "noteweave"; local
+    # (when NW_LOCAL_WORKERS=1) defaults to "noteweave_local" so it can't
+    # accidentally claim prod jobs.
+    queue_name = os.environ.get("NW_QUEUE") or "noteweave"
+    queues = [Queue(queue_name, connection=conn)]
 
     burst = "--burst" in sys.argv
 

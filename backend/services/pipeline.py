@@ -18,10 +18,12 @@ from core.logger import get_logger
 from core.session import BaseSession as Session
 from services.agents.orchestrator import OrchestratorAgent
 from services.agents.exploration import ExplorationAgent
+from services.agents.scoping import ScopingAgent
 
 log = get_logger(__name__)
 
 AGENTS = {
+    "scoping": ScopingAgent,
     "exploration": ExplorationAgent,
 }
 
@@ -89,9 +91,11 @@ async def run_pipeline(session: Session, first_message: str) -> None:
             # auto → orchestrator decides
             task = _build_task_with_history(session, first_message)
             exploration = ExplorationAgent(session)
+            scoping = ScopingAgent(session)
 
             orchestrator = OrchestratorAgent(session)
             orchestrator.set_agents({
+                "scoping": scoping,
                 "exploration": exploration,
             })
 
