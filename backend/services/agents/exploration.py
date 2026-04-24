@@ -105,7 +105,18 @@ class ExplorationAgent(ReACTAgent):
                 f"     - thorough → download_and_read the top 2-3 and deep_analysis each.\n"
                 f"     - E3_on_top_papers → download_and_read top 5 and deep_analysis each.\n"
                 f"3. Pass pill='{scope.get('pill')}' to deep_analysis so the persona matches.\n"
-                f"4. Optionally call write_instructions to produce a plan."
+                f"4. Optionally call write_instructions to produce a plan.\n"
+                f"\n"
+                f"IMPORTANT — end-of-turn rules:\n"
+                f"- After you present your final reply to the user (the paper list "
+                f"or analysis summary), call `finish` IMMEDIATELY on the same turn. "
+                f"Do not loop back through search_papers / deep_analysis again "
+                f"unless the user explicitly asks for more.\n"
+                f"- DO NOT call write_file for files under `.noteweave/` — the "
+                f"backend writes context_exploration.md automatically after you "
+                f"return. Calling write_file yourself duplicates the work and "
+                f"duplicates the answer in the UI.\n"
+                f"- Never restate the same paper list twice in one response."
             )
 
         # Inject existing state summary

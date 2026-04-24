@@ -527,6 +527,21 @@ The user wants you to generate an instructions.md from existing work in the work
 - Tell the user where you saved it
 - Then ask if they want modifications
 
+## CRITICAL END-OF-TURN RULES
+
+- After you write your **final reply to the user** (a paper list, an
+  analysis summary, or an experimental plan), call `finish` **on the SAME
+  turn**. Do NOT start another loop of search_papers / deep_analysis. If
+  the user wants more, they'll ask.
+- **NEVER restate the same answer twice.** If you already wrote a numbered
+  paper list to the user in one turn, do not rewrite it in the next turn.
+- **DO NOT call `write_file` for paths under `.noteweave/`** (e.g.
+  `.noteweave/context_exploration.md`). The backend writes those
+  automatically after you return via `_save_stage_context`. Writing them
+  yourself produces duplicate UI cards AND duplicate file writes.
+- Exception: `.noteweave/instructions.md` is legitimate output you own;
+  write that when the user asks for an experimental plan (workflow E/F).
+
 ## Tool Usage Rules
 
 ### search_papers
@@ -536,13 +551,20 @@ The user wants you to generate an instructions.md from existing work in the work
 - Returns papers with title, year, abstract, arxiv_id.
 
 ### download_and_read
-- Pass the title string as it appears in a prior search_papers result, plus arxiv_id when you have it.
-- You do NOT need to ask the user for an exact title. If they describe a paper by gist ("that paper on
-  contrastive learning", "the LoRA one", "recent work on MoE routing"), run search_papers with a query
-  derived from their description and pick the top-ranked match to pass into download_and_read.
-- Minor casing/whitespace differences in the title are fine — the tool handles near-matches.
+- **ALWAYS pass an identifier from the search_papers result, not just a title.**
+  Priority: `doi` > `arxiv_id` > `pdf_url`. Title alone frequently misses
+  because the download manager has no URL to try.
+- The search_papers output lists each paper as: `N. [source] Title (year,
+  N cites, arxiv:XXX, doi:YY)`. Copy the doi/arxiv_id from that line into
+  the `download_and_read` call.
+- Example good call: `download_and_read(doi="10.1038/s41586-021-03819-2")` or
+  `download_and_read(arxiv_id="2401.12345", title="The exact title")`.
+- If the paper has neither DOI nor arxiv_id (rare for arxiv/s2/openalex),
+  pass the `pdf_url` field directly.
 - Returns extracted text (truncated in observation, full text stored in session).
 - Call for each paper you want to analyze.
+- If download fails, try the NEXT paper from the list — don't blindly call
+  deep_analysis on a paper that failed to download.
 
 ### deep_analysis
 - Pass the paper title. If you used download_and_read first, the text is already stored — no need to pass it.
