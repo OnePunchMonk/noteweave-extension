@@ -54,8 +54,10 @@ IDLE_TIMEOUT_SECONDS = 7200  # 2 hours
 
 
 def _get_rq_queue() -> Queue:
+    import os
     conn = Redis.from_url(get_settings().redis_url)
-    return Queue("noteweave", connection=conn)
+    queue_name = os.environ.get("NW_QUEUE") or "noteweave"
+    return Queue(queue_name, connection=conn)
 
 
 @router.websocket("/ws/{session_id}")

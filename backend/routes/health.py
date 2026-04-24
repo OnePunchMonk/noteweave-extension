@@ -12,13 +12,16 @@ router = APIRouter()
 
 @router.get("/health")
 def health():
+    import os
     try:
         conn = Redis.from_url(get_settings().redis_url)
         conn.ping()
-        q = Queue("noteweave", connection=conn)
+        queue_name = os.environ.get("NW_QUEUE") or "noteweave"
+        q = Queue(queue_name, connection=conn)
         return {
             "status": "ok",
             "redis": "connected",
+            "queue": queue_name,
             "queued_jobs": q.count,
         }
     except Exception as e:

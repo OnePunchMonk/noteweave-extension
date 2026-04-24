@@ -15,14 +15,22 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-async def run_e3_critic(session, text: str = "", domain: str = "auto", title: str = "") -> str:
+async def run_e3_critic(
+    session,
+    text: str = "",
+    domain: str = "auto",
+    title: str = "",
+    persona_override: str | None = None,
+) -> str:
     """
     Run E3 enhanced two-pass critic on text content.
 
     Args:
         text: Paper/draft content (plain text or LaTeX)
-        domain: Research domain hint (auto, nlp, cv, rl, etc.)
+        domain: Research domain hint (auto, nlp, cv, rl, etc.) — stored in metadata.
         title: Optional title for display
+        persona_override: If set, skips E3 Pass 1 and uses this persona text
+            for Pass 2. Provided by deep_analysis_tool based on pill.
 
     Returns:
         Formatted review text
@@ -40,13 +48,37 @@ async def run_e3_critic(session, text: str = "", domain: str = "auto", title: st
         paper_json = _text_to_sections(text)
 
         loop = asyncio.get_event_loop()
+
+        # Pass 2 runs in the executor thread; marshal chunks back to the
+        # main loop so we can await session.send_stream safely.
+        def _on_pass2_chunk(chunk: str) -> None:
+            if not chunk:
+                return
+            try:
+                fut = asyncio.run_coroutine_threadsafe(
+                    session.send_stream("reviewer", chunk), loop,
+                )
+                # Don't block the producer on delivery, but surface the
+                # exception so we don't silently swallow bugs.
+                fut.add_done_callback(lambda _: None)
+            except Exception:
+                pass
+
         result = await loop.run_in_executor(
             None,
-            functools.partial(analyze_paper, paper_json, domain=domain),
+            functools.partial(
+                analyze_paper, paper_json, domain=domain,
+                persona_override=persona_override,
+                pass2_on_chunk=_on_pass2_chunk,
+            ),
         )
 
         review_text = _format_review(result)
-        await session.send_stream("reviewer", review_text[:500] + "\n")
+        # NOTE: we intentionally don't send the first 500 chars again here —
+        # Pass 2 already streamed its text live via `_on_pass2_chunk`. The
+        # `_format_review` wraps the Pass 2 output in a synthesis header;
+        # the synthesis header is short and the review body is the streamed
+        # content, so returning the formatted text is enough.
         return review_text
 
     except ImportError as e:

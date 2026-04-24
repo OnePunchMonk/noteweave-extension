@@ -1,8 +1,8 @@
 {
   "name": "noteweave",
-  "displayName": "NoteWeave",
+  "displayName": "Noteweave",
   "description": "AI research agent: hypothesis → experiments → paper, inside VSCode.",
-  "version": "0.2.7",
+  "version": "0.2.14",
   "publisher": "noteweave",
   "icon": "media/icon.png",
   "repository": {
@@ -26,7 +26,7 @@
       "activitybar": [
         {
           "id": "noteweave-sidebar",
-          "title": "NoteWeave",
+          "title": "Noteweave",
           "icon": "media/icon.svg"
         }
       ]
@@ -43,25 +43,25 @@
     "commands": [
       {
         "command": "noteweave.start",
-        "title": "NoteWeave: Start Research Session"
+        "title": "Noteweave: Start Research Session"
       },
       {
         "command": "noteweave.openSettings",
-        "title": "NoteWeave: Open Settings"
+        "title": "Noteweave: Open Settings"
       }
     ],
     "configuration": {
-      "title": "NoteWeave",
+      "title": "Noteweave",
       "properties": {
         "noteweave.serverUrl": {
           "type": "string",
-          "default": "https://api.noteweave.io",
-          "description": "NoteWeave backend server URL (wss:// for WebSocket)"
+          "default": "http://localhost:7432",
+          "description": "Noteweave backend server URL (wss:// for WebSocket)"
         },
         "noteweave.dashboardUrl": {
           "type": "string",
-          "default": "https://apps.noteweave.io",
-          "description": "NoteWeave dashboard URL (for sign in / sign up)"
+          "default": "http://localhost:3000",
+          "description": "Noteweave dashboard URL (for sign in / sign up)"
         }
       }
     }
@@ -75,9 +75,12 @@
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.85.0",
+    "@types/ws": "^8.18.1",
+    "@vscode/vsce": "2.32.0",
     "typescript": "^5.3.0"
   },
   "dependencies": {
-    "katex": "^0.16.45"
+    "katex": "^0.16.45",
+    "ws": "^8.20.0"
   }
 }

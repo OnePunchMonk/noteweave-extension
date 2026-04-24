@@ -11,21 +11,42 @@ Rules:
 
 ### Backend
 
-**Local** (port 7432, hot-reload + RQ worker):
+**Local** (port 7432, hot-reload, NO RQ workers):
 ```bash
 tmux new-session -d -s nw-backend-local 'cd backend && source .venv/bin/activate && python main.py --local'
 ```
 
-**Prod** (port 7433 + RQ worker):
+**Prod** (port 7433 + RQ workers):
 ```bash
 tmux new-session -d -s nw-backend-prod 'cd backend && source .venv/bin/activate && python main.py --prod'
 ```
 
-> `main.py` automatically spawns RQ worker subprocesses. When the server stops, workers are terminated too.
-> - **Local**: 1 uvicorn worker (hot-reload), 8 RQ workers
-> - **Prod**: 4 uvicorn workers (async WS), 8 RQ workers
-> - Same Redis config, same RQ workers, same behavior. Only difference: local has hot-reload (forces single uvicorn process).
-> - Redis config (4GB, allkeys-lru, RDB every 15min) applied automatically on startup via `core/redis_setup.py`
+> `main.py` automatically spawns RQ worker subprocesses in prod mode. When the server stops, workers are terminated too.
+> - **Local**: 1 uvicorn worker (hot-reload), **0 RQ workers** (local shared the `noteweave` queue with prod and stole jobs with stale env — prod is the only worker pool now).
+> - **Prod**: 4 uvicorn workers (async WS), 8 RQ workers.
+> - Redis config (4GB, allkeys-lru, RDB every 15min) applied automatically on startup via `core/redis_setup.py`.
+
+### Papers Crawler (bioRxiv + medRxiv)
+
+Incrementally ingests new preprints into `papers.biorxiv` / `papers.medrxiv` (same `noteweave` DB, `papers` schema). Reads cursor from `papers.crawl_state`.
+
+**Manual run:**
+```bash
+cd backend && ./scripts/crawl_papers.sh
+```
+
+**Scheduled (recommended — every 6 hours via tmux loop):**
+```bash
+tmux new-session -d -s nw-crawler -c /home/yashwardhan/code/sanyam-noteweave-extension/backend \
+  'source .venv/bin/activate && while true; do python -m services.search.fusion.crawler; sleep 21600; done'
+```
+
+Or as an RQ job (one-shot or via scheduler):
+```python
+from redis import Redis; from rq import Queue; from core.config import get_settings
+q = Queue("noteweave", connection=Redis.from_url(get_settings().redis_url))
+q.enqueue("jobs.papers_crawl_job.run_papers_crawl", job_timeout=3600)
+```
 
 ### Frontend Webapp
 

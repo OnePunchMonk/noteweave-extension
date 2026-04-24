@@ -5,8 +5,12 @@ All business logic, API keys, agents, and LLM calls live here.
 CLI and extension are thin clients that talk to this server.
 
 Start with:
-  python main.py --local   # port 7432, 1 worker, hot-reload (dev)
+  python main.py --local   # port 7432, 1 uvicorn worker, hot-reload (dev) — NO RQ workers
   python main.py --prod    # port 7433, 4 uvicorn workers, 8 RQ workers
+
+Local mode runs no RQ workers on purpose: local + prod share one Redis queue,
+so a local worker could claim a job enqueued by prod (using local-mode .env,
+keys, paths, etc.). Develop routes/websockets locally; test pipelines in prod.
 """
 from __future__ import annotations
 
@@ -104,10 +108,16 @@ app.include_router(transcribe_router)
 
 # ── Worker management ────────────────────────────────────────────────────────
 
-def _start_rq_workers(count: int = 1):
-    """Spawn RQ worker subprocesses. Returns list of Popen objects."""
+def _start_rq_workers(count: int = 1, *, queue_name: str = "noteweave"):
+    """Spawn RQ worker subprocesses. Returns list of Popen objects.
+
+    queue_name: the RQ queue the workers subscribe to. Prod uses
+    "noteweave"; local (when NW_LOCAL_WORKERS=1) uses "noteweave_local"
+    so it can't accidentally claim prod jobs.
+    """
     import subprocess, sys, os
     env = os.environ.copy()
+    env["NW_QUEUE"] = queue_name
     cwd = os.path.dirname(os.path.abspath(__file__))
     procs = []
     log_dir = os.path.join(cwd, "logs")
@@ -164,23 +174,46 @@ if __name__ == "__main__":
     # ── Redis config (same for local and prod — no divergence) ──
     configure_redis()
 
-    # ── Workers — same count for both modes ──
-    # Only one instance runs at a time on this machine (32GB, 16 cores).
-    # Same workers = same behavior. What breaks locally breaks in prod.
+    # ── Workers ──
+    # Prod runs RQ workers; local does NOT. Local and prod share one Redis
+    # queue (name: "noteweave"), so a local worker would compete for prod's
+    # jobs and run them with local-mode env (possibly stale keys, wrong
+    # workspace, dev-only settings). That caused real user-visible failures
+    # (e.g. "insufficient_quota" after a prod key rotation because a local
+    # worker still held the old key). Local mode now has no RQ workers —
+    # hit prod if you need to exercise the pipeline.
     import os
     UVICORN_WORKERS = int(os.getenv("NW_UVICORN_WORKERS", "4"))   # async, hold WS connections
     RQ_WORKER_COUNT = int(os.getenv("NW_RQ_WORKERS", "8"))        # sync, run pipelines (CPU/IO bound)
 
     # Local mode: hot-reload requires single-process uvicorn (can't use --workers).
-    # We still spawn 8 RQ workers so pipeline concurrency matches prod.
     use_reload = args.mode == "local"
+    # Prod always spawns workers. Local doesn't by default (see history
+    # above). For dev work, set NW_LOCAL_WORKERS=1 to temporarily spawn
+    # local RQ workers — useful when testing pipeline changes end-to-end
+    # before touching prod.
+    spawn_rq = (
+        args.mode == "prod"
+        or (args.mode == "local" and os.getenv("NW_LOCAL_WORKERS", "0") == "1")
+    )
 
-    worker_procs = _start_rq_workers(RQ_WORKER_COUNT)
+    # Queue isolation: local workers subscribe to a separate queue so they
+    # can never steal prod jobs.
+    if args.mode == "local":
+        queue_name = os.environ.setdefault("NW_QUEUE", "noteweave_local")
+    else:
+        queue_name = os.environ.setdefault("NW_QUEUE", "noteweave")
+
+    worker_procs = _start_rq_workers(RQ_WORKER_COUNT, queue_name=queue_name) if spawn_rq else []
     pids = [p.pid for p in worker_procs]
 
     print(f"\n  Noteweave Backend [{args.mode.upper()}] — http://{s.host}:{port}")
     print(f"  Uvicorn: {'1 (reload)' if use_reload else str(UVICORN_WORKERS) + ' workers'}")
-    print(f"  RQ Workers: {RQ_WORKER_COUNT} (PIDs: {pids})")
+    if spawn_rq:
+        note = " [NW_LOCAL_WORKERS=1]" if args.mode == "local" else ""
+        print(f"  RQ Workers: {RQ_WORKER_COUNT} (PIDs: {pids}){note}")
+    else:
+        print(f"  RQ Workers: 0 (local mode — set NW_LOCAL_WORKERS=1 to enable)")
     print(f"  Redis: {s.redis_url}")
     print(f"  WS:    ws://...:{port}/ws/{{session_id}}?token=nw_ext_...\n")
 

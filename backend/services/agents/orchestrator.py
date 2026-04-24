@@ -24,6 +24,7 @@ class OrchestratorAgent(ReACTAgent):
     enable_bash = False
     enable_read_file = False
     enable_write_file = False
+    enable_plan = True  # orchestrator may still want a live checklist for multi-step routing
 
     def __init__(self, session) -> None:
         super().__init__(session)

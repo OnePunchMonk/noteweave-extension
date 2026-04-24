@@ -2,6 +2,8 @@ import * as vscode from 'vscode';
 import { SidebarProvider } from './SidebarProvider';
 import { track } from './analytics';
 
+const SEEN_INSTALL_KEY = 'noteweave.seenInstall';
+
 export function activate(context: vscode.ExtensionContext) {
     const provider = new SidebarProvider(context);
 
@@ -27,6 +29,29 @@ export function activate(context: vscode.ExtensionContext) {
             );
         })
     );
+
+    // First-install prompt: VS Code sometimes fails to render the activity-bar
+    // icon / webview until the window is reloaded. Show a one-time nudge on
+    // the very first activation so users aren't stuck with a blank sidebar.
+    if (!context.globalState.get<boolean>(SEEN_INSTALL_KEY)) {
+        void context.globalState.update(SEEN_INSTALL_KEY, true);
+        void promptReloadAfterInstall(context);
+    }
+}
+
+async function promptReloadAfterInstall(context: vscode.ExtensionContext): Promise<void> {
+    track(context, 'install_reload_prompt_shown');
+    const choice = await vscode.window.showInformationMessage(
+        'Noteweave installed. Reload the window to finish setup.',
+        'Reload Window',
+        'Later',
+    );
+    if (choice === 'Reload Window') {
+        track(context, 'install_reload_prompt_accepted');
+        await vscode.commands.executeCommand('workbench.action.reloadWindow');
+    } else {
+        track(context, 'install_reload_prompt_dismissed');
+    }
 }
 
 export function deactivate() {}

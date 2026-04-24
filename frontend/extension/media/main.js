@@ -287,6 +287,35 @@
 
     // ── Chat title (top header, left of actions) ─────────────────────────────
     const chatTitleText = document.getElementById('chat-title-text');
+    const chatPillBadge = document.getElementById('chat-pill-badge');
+
+    // Set by (a) fusion's search_papers output ("Pill: <key>") parsed from
+    // any streamed/agent message, or (b) scope_brief events from the
+    // scoping agent. Sticky per session; cleared on startNewSession.
+    function setChatPill(pill) {
+        if (!chatPillBadge) { return; }
+        const key = (pill || '').toString().trim();
+        if (!key) {
+            chatPillBadge.textContent = '';
+            chatPillBadge.classList.remove('visible');
+            return;
+        }
+        // Prettify: "artificial_intelligence" → "AI / ML"
+        const label = key
+            .replace(/_/g, ' ')
+            .replace(/\b\w/g, c => c.toUpperCase());
+        chatPillBadge.textContent = label;
+        chatPillBadge.classList.add('visible');
+    }
+
+    // Opportunistic parse: any agent narrative that contains "Pill: <key>"
+    // sets the header badge. We guard with a whitelist to avoid collisions.
+    const _PILL_LINE_RE = /(?:^|\n)\s*Pill:\s*([a-z_]+)\b/i;
+    function _maybeSetPillFromText(text) {
+        if (!text || typeof text !== 'string') { return; }
+        const m = text.match(_PILL_LINE_RE);
+        if (m && m[1]) { setChatPill(m[1]); }
+    }
 
     function setChatTitle(title, { persist = true } = {}) {
         const t = (title || '').toString().trim();
@@ -529,7 +558,8 @@
         if (typeof m.type === 'string') {
             if (m.type === 'user' || m.type === 'agent' || m.type === 'switch'
                 || m.type === 'system' || m.type === 'tool_call' || m.type === 'tool_result'
-                || m.type === 'plan' || m.type === 'plan_update' || m.type === 'thought') {
+                || m.type === 'plan' || m.type === 'plan_update' || m.type === 'thought'
+                || m.type === 'scope_brief') {
                 return m;
             }
             return null;
@@ -718,6 +748,9 @@
                 renderPlanChecklist(m.args || {});
             } else if (m.type === 'plan_update') {
                 applyPlanUpdate(m.args || {});
+            } else if (m.type === 'scope_brief') {
+                renderScopeBrief(m.args || {});
+                if (m.args?.pill) { setChatPill(m.args.pill); }
             } else if (m.type === 'thought' && m.text) {
                 // Replay a saved thought by reusing the agent renderer — thoughts
                 // live in the same nw-response card style as final answers.
@@ -752,8 +785,7 @@
         currentSessionMsgs = [];
         resetNoteweaveEventDedup();
         setChatTitle('');
-        inputEl.value = '';
-        updateSendBtn();
+        setChatPill('');
         sendBtn.disabled = false;
         inputEl.placeholder = 'Describe your research goal…';
         setStatus('ready', 'connected');
@@ -838,7 +870,7 @@
     // /explore; keeping the two in sync avoids the orchestrator being invoked
     // (and then calling route_to_agent -> exploration) when the user already
     // visibly picked Explore.
-    const VALID_TARGET_AGENTS = new Set(['auto', 'exploration']);
+    const VALID_TARGET_AGENTS = new Set(['auto', 'exploration', 'scoping']);
     let currentTargetAgent = VALID_TARGET_AGENTS.has(_savedState.targetAgent)
         ? _savedState.targetAgent
         : 'exploration';
@@ -1366,6 +1398,7 @@
             });
             // Update placeholder text based on mode
             const placeholders = {
+                '/scope':    'Describe your research goal — I\'ll ask a few clarifying questions…',
                 '/explore':  'Search papers, analyze, or plan research…',
             };
             inputEl.placeholder = placeholders[cmd] || 'What do you want to research?';
@@ -1396,6 +1429,7 @@
 
                 // For pipeline commands, set as current and map to agent
                 const agentMap = {
+                    '/scope':   { agent: 'scoping',     text: '' },
                     '/explore': { agent: 'exploration', text: '' },
                 };
                 const mapping = agentMap[cmd];
@@ -1650,6 +1684,10 @@
                 } else if (msg.tool === 'plan_update') {
                     applyPlanUpdate(msg.args || {});
                     _pushSessionMsg({ type: 'plan_update', args: msg.args || {} });
+                } else if (msg.tool === 'finalize_scope') {
+                    renderScopeBrief(msg.args || {});
+                    _pushSessionMsg({ type: 'scope_brief', args: msg.args || {} });
+                    if (msg.args?.pill) { setChatPill(msg.args.pill); }
                 } else {
                     // Tool call — render with IN/OUT card style
                     const argsStr = typeof msg.args === 'string' ? msg.args : JSON.stringify(msg.args || {});
@@ -2238,6 +2276,9 @@
         if (isHiddenSystemAgent(agent)) {
             return;
         }
+        // Opportunistically pick up "Pill: X" declarations streamed by the
+        // search_papers fusion output to update the header badge live.
+        _maybeSetPillFromText(text);
 
         // If showTypingIndicator set up a placeholder streaming card, adopt it
         // (just re-tag with the real agent). This avoids a visible swap.
@@ -2317,9 +2358,23 @@
                 } else if (_isSearchStatus(thoughtTrim)) {
                     currentStreamMsg.remove();
                 } else {
-                    body.innerHTML = `<div class="answer-content">${thoughtSlot.innerHTML}</div>`;
+                    const rendered = renderAssistantAnswer(finalText);
+                    // Safety net: if the markdown renderer dropped a large
+                    // chunk (e.g. unclosed code fence, broken list), surface
+                    // the original text rather than show a near-empty card.
+                    const renderedPlain = rendered.replace(/<[^>]+>/g, '');
+                    const tooShort = finalText.length > 400 && renderedPlain.trim().length < finalText.length * 0.4;
+                    if (tooShort) {
+                        console.warn('[noteweave] markdown render lost content; falling back to plain text');
+                        const safe = escapeHtml(finalText).replace(/\n/g, '<br>');
+                        body.innerHTML = `<div class="answer-content">${safe}</div>`;
+                    } else {
+                        body.innerHTML = rendered;
+                    }
                     renderPendingKatex(body);
                     body.classList.add('formatted-answer');
+                    // Stash the raw streamed text for debugging — inspect in DevTools.
+                    currentStreamMsg.dataset.rawText = finalText;
                     _pushSessionMsg({
                         type: 'agent',
                         agent: currentStreamMsg.dataset.agent || 'agent',
@@ -2380,6 +2435,7 @@
             // Silently suppress search status messages
             return;
         }
+        _maybeSetPillFromText(text);
         _appendAgentMsgEl(agent, text);
         _pushSessionMsg({ type: 'agent', agent, text });
         scrollBottom();
@@ -2616,6 +2672,72 @@
         scrollBottom();
     }
 
+    // ── Scope brief (from scoping agent) ──────────────────────────────────────
+    // When scoping finishes, it calls finalize_scope(...). The action event
+    // lands here with tool='finalize_scope'. Render as a structured card so
+    // the user can see (and trust) what exploration is about to search for.
+    function renderScopeBrief(args) {
+        hideTypingIndicator();
+        finalizeStream();
+        const esc = (s) => String(s ?? '').replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
+        const pill       = esc(args.pill || 'general');
+        const q          = esc(args.research_question || '');
+        const keywords   = Array.isArray(args.keywords) ? args.keywords : [];
+        const yearFrom   = args.year_from;
+        const yearTo     = args.year_to;
+        const sort       = esc(args.sort || 'relevance');
+        const depth      = esc(args.depth || 'thorough');
+        const openAccess = !!args.open_access_only;
+        const notes      = esc(args.notes || '');
+
+        const kwChips = keywords.length
+            ? keywords.map(k => `<span class="scope-chip">${esc(k)}</span>`).join('')
+            : '<span class="scope-muted">(none)</span>';
+        const years = (yearFrom || yearTo)
+            ? `${yearFrom || '…'}–${yearTo || '…'}`
+            : 'any';
+        const pillLabel = pill.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+
+        const block = document.createElement('div');
+        block.className = 'msg nw-scope-block';
+        block.innerHTML = `
+            <div class="nw-scope-header">
+                <span class="scope-dot"></span>
+                <span class="scope-title">Research scope</span>
+                <span class="scope-pill">${esc(pillLabel)}</span>
+            </div>
+            ${q ? `<div class="scope-question">${q}</div>` : ''}
+            <div class="scope-fields">
+                <div class="scope-field">
+                    <div class="scope-field-label">Keywords</div>
+                    <div class="scope-field-value scope-field-chips">${kwChips}</div>
+                </div>
+                <div class="scope-field-grid">
+                    <div class="scope-field">
+                        <div class="scope-field-label">Years</div>
+                        <div class="scope-field-value">${esc(years)}</div>
+                    </div>
+                    <div class="scope-field">
+                        <div class="scope-field-label">Sort</div>
+                        <div class="scope-field-value">${sort}</div>
+                    </div>
+                    <div class="scope-field">
+                        <div class="scope-field-label">Depth</div>
+                        <div class="scope-field-value">${depth.replace(/_/g, ' ')}</div>
+                    </div>
+                    <div class="scope-field">
+                        <div class="scope-field-label">Access</div>
+                        <div class="scope-field-value">${openAccess ? 'open-access only' : 'any'}</div>
+                    </div>
+                </div>
+            </div>
+            ${notes ? `<div class="scope-notes"><div class="scope-field-label">Notes</div>${notes}</div>` : ''}
+            <div class="scope-hint">Exploration will now search this scope. Type below to adjust.</div>
+        `;
+        _groupAppend(block);
+        scrollBottom();
+    }
+
     function applyPlanUpdate(args) {
         const idx = Number(args.index);
         const status = String(args.status || 'done');
@@ -2672,6 +2794,34 @@
         }
 
         block.innerHTML = `<div class="nw-tool-row">${_renderToolActionRow(tool, argsJson, 'active')}</div>`;
+
+        // Expandable preview for write_file into .noteweave/ — we already have
+        // the content in argsJson, so offer a click-to-expand right under the
+        // saved chip instead of making the user open the file separately.
+        if (tool === 'write_file') {
+            try {
+                const parsed = JSON.parse(argsJson || '{}');
+                const p = String(parsed.path || '');
+                const content = String(parsed.content || '');
+                const isNoteweave = p.startsWith('.noteweave/');
+                if (isNoteweave && content.length > 200) {
+                    const fname = p.split('/').pop() || p;
+                    const previewChars = content.length;
+                    const safe = escapeHtml(content).replace(/\n/g, '<br>');
+                    const details = document.createElement('details');
+                    details.className = 'nw-saved-preview';
+                    details.innerHTML = `
+                        <summary class="nw-saved-preview-summary">
+                            <span class="nw-saved-preview-caret">▸</span>
+                            <span class="nw-saved-preview-label">Show saved content</span>
+                            <span class="nw-saved-preview-meta">${escapeHtml(fname)} · ${previewChars} chars</span>
+                        </summary>
+                        <div class="nw-saved-preview-body">${safe}</div>
+                    `;
+                    block.appendChild(details);
+                }
+            } catch { /* malformed JSON — skip preview */ }
+        }
 
         _groupAppend(block);
         _lastToolBlock = block;
@@ -3208,6 +3358,35 @@
         html = html.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
         html = autoLinkFilePaths(html);
 
+        // DOI identifiers — render as blue link pills that resolve via doi.org.
+        // Matches `doi:10.NNNN/…` with the standard DOI registrant prefix.
+        html = html.replace(
+            /(?:^|[^a-zA-Z0-9_\/])doi\s*[:\-]?\s*(10\.\d{4,9}\/[^\s<>"',()\[\]]+)/gi,
+            (full, doi) => {
+                const lead = /[a-zA-Z0-9_\/]/.test(full.charAt(0)) ? '' : full.charAt(0);
+                const url = `https://doi.org/${doi}`;
+                const svg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/></svg>';
+                const token = `INLINE${placeholders.length}`;
+                placeholders.push(`<a class="nw-link-pill nw-link-pill-doi" href="${url}" target="_blank" rel="noopener noreferrer">${svg}<span class="nw-link-pill-text">doi:${doi}</span></a>`);
+                return lead + token;
+            },
+        );
+
+        // arXiv IDs — match `arxiv:YYMM.NNNNN` (prefix required so we don't
+        // accidentally linkify arbitrary decimals like "2.5"). Version suffix optional.
+        html = html.replace(
+            /(?:^|[^a-zA-Z0-9])arxiv\s*[:\-]?\s*(\d{4}\.\d{4,5}(?:v\d+)?)/gi,
+            (full, aid) => {
+                const lead = /^arxiv/i.test(full) ? '' : full.charAt(0);
+                const clean = aid.replace(/v\d+$/, '');
+                const url = `https://arxiv.org/abs/${clean}`;
+                const svg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+                const token = `INLINE${placeholders.length}`;
+                placeholders.push(`<a class="nw-link-pill nw-link-pill-arxiv" href="${url}" target="_blank" rel="noopener noreferrer">${svg}<span class="nw-link-pill-text">arxiv:${aid}</span></a>`);
+                return lead + token;
+            },
+        );
+
         // Convert bare URLs into link pills
         html = html.replace(/(?:^|\s)(https?:\/\/[^\s<]+)/g, (_m, url) => {
             const display = url.replace(/^https?:\/\//, '').replace(/\/$/, '');
@@ -3221,10 +3400,31 @@
         return html.replace(/\u0002INLINE(\d+)\u0002/g, (_match, index) => placeholders[parseInt(index, 10)] || '');
     }
 
+    // Provider source chips — fusion's search_papers tool result prefixes
+    // each paper with "[source]" (e.g. "[openalex]", "[biorxiv]"). We don't
+    // want to teach markdown-it about those, so we swap them for styled
+    // chips in post-render HTML. Whitelist known sources so unrelated
+    // bracketed text (e.g. "[Fig 1]") isn't accidentally rewritten.
+    const _KNOWN_SOURCES = new Set([
+        'arxiv', 's2', 'openalex', 'pubmed', 'pubchem',
+        'europepmc', 'biorxiv', 'medrxiv', 'chemrxiv',
+        'huggingface', 'clinicaltrials', 'isrctn',
+    ]);
+    const _SOURCE_CHIP_RE = /\[([a-z]+)\]/g;
+
+    function _decorateSourceChips(html) {
+        if (!html) { return html; }
+        return html.replace(_SOURCE_CHIP_RE, (match, name) => {
+            if (!_KNOWN_SOURCES.has(name)) { return match; }
+            return `<span class="nw-source-chip src-${name}">${name}</span>`;
+        });
+    }
+
     function renderAssistantAnswer(text, options) {
         const opts = options || {};
         const extracted = extractTlDr(text);
-        const bodyHtml = renderFormattedMessage(extracted.content, { collapsibleHeadings: false });
+        let bodyHtml = renderFormattedMessage(extracted.content, { collapsibleHeadings: false });
+        bodyHtml = _decorateSourceChips(bodyHtml);
         const contentClass = opts.streaming ? 'answer-content answer-content-live' : 'answer-content';
         const pillInner = typeof opts.statusText === 'string' && opts.statusText.length
             ? escapeHtml(opts.statusText)

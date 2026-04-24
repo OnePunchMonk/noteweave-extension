@@ -1584,6 +1584,8 @@ body {
 }
 
 .agent-group-dot.orchestrator { background: var(--primary); }
+.agent-group-dot.scoping      { background: var(--blue); }
+.agent-group-dot.exploration  { background: var(--cyan, #2bb); }
 .agent-group-dot.planner      { background: var(--blue); }
 .agent-group-dot.hypothesis   { background: var(--yellow-dk); }
 .agent-group-dot.coding       { background: var(--yellow-dk); }
@@ -1776,6 +1778,79 @@ button.nw-file-pill:hover {
 .nw-link-pill:hover {
     background: rgba(106,159,212,0.14);
     border-color: rgba(106,159,212,0.30);
+}
+
+/* DOI / arXiv id pills — distinct tint so they're recognizable at a glance */
+.nw-link-pill.nw-link-pill-doi {
+    background: rgba(88, 138, 195, 0.09);
+    border-color: rgba(88, 138, 195, 0.22);
+    color: #588ac3;
+}
+.nw-link-pill.nw-link-pill-doi:hover {
+    background: rgba(88, 138, 195, 0.16);
+    border-color: rgba(88, 138, 195, 0.34);
+}
+.nw-link-pill.nw-link-pill-arxiv {
+    background: rgba(179, 27, 27, 0.08);
+    border-color: rgba(179, 27, 27, 0.22);
+    color: #b31b1b;
+}
+.nw-link-pill.nw-link-pill-arxiv:hover {
+    background: rgba(179, 27, 27, 0.14);
+    border-color: rgba(179, 27, 27, 0.32);
+}
+
+/* ── Saved-content expander (attached to write_file tool card) ──────────── */
+/* Context files (e.g. .noteweave/context_exploration.md) can contain the
+   main search output the agent produced. Show it inline via <details> so
+   the user can review without opening the file. Default: collapsed. */
+.nw-saved-preview {
+    margin-top: 6px;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: rgba(255,255,255,0.02);
+    font-size: 12px;
+}
+.nw-saved-preview-summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    list-style: none;          /* hide the default marker */
+    user-select: none;
+    color: var(--fg-muted, #888);
+}
+.nw-saved-preview-summary::-webkit-details-marker { display: none; }
+.nw-saved-preview-caret {
+    display: inline-block;
+    transition: transform 0.15s ease;
+    font-size: 10px;
+    color: var(--primary);
+}
+details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
+    transform: rotate(90deg);
+}
+.nw-saved-preview-label { font-weight: 500; color: var(--fg); }
+.nw-saved-preview-meta {
+    margin-left: auto;
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    color: var(--fg-muted, #888);
+}
+.nw-saved-preview-body {
+    margin-top: 8px;
+    padding: 10px;
+    max-height: 420px;
+    overflow: auto;
+    font-family: var(--font-mono, monospace);
+    font-size: 12px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+    background: rgba(0,0,0,0.18);
+    border-radius: 4px;
+    color: var(--fg);
 }
 .nw-link-pill svg {
     flex-shrink: 0;
@@ -3525,3 +3600,129 @@ button.nw-file-pill:hover {
     gap: 10px;
     align-items: center;
 }
+
+/* ── Paper source chip (fusion provider badge) ───────────────────────────── */
+/* The fusion search_papers tool prefixes each paper with "[source]" in its
+   narrative. main.js rewrites matches of the known-providers whitelist to
+   <span class="nw-source-chip src-<name>">name</span>. */
+.nw-source-chip {
+    display: inline-block;
+    padding: 0 6px;
+    margin-right: 4px;
+    border-radius: 3px;
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--primary);
+    background: rgba(183, 93, 87, 0.12);
+    border: 1px solid rgba(183, 93, 87, 0.25);
+    vertical-align: baseline;
+}
+/* Provider-specific tint — keeps the badge recognizable at a glance. */
+.nw-source-chip.src-arxiv          { color: #b31b1b; background: rgba(179, 27, 27, 0.10); border-color: rgba(179, 27, 27, 0.22); }
+.nw-source-chip.src-s2             { color: #1857b6; background: rgba(24, 87, 182, 0.10); border-color: rgba(24, 87, 182, 0.22); }
+.nw-source-chip.src-openalex       { color: #0091ea; background: rgba(0, 145, 234, 0.10); border-color: rgba(0, 145, 234, 0.22); }
+.nw-source-chip.src-pubmed         { color: #205f97; background: rgba(32, 95, 151, 0.10); border-color: rgba(32, 95, 151, 0.22); }
+.nw-source-chip.src-pubchem        { color: #1a7a44; background: rgba(26, 122, 68, 0.10); border-color: rgba(26, 122, 68, 0.22); }
+.nw-source-chip.src-europepmc      { color: #6a3f99; background: rgba(106, 63, 153, 0.10); border-color: rgba(106, 63, 153, 0.22); }
+.nw-source-chip.src-biorxiv        { color: #b2541d; background: rgba(178, 84, 29, 0.10); border-color: rgba(178, 84, 29, 0.22); }
+.nw-source-chip.src-medrxiv        { color: #a8346a; background: rgba(168, 52, 106, 0.10); border-color: rgba(168, 52, 106, 0.22); }
+.nw-source-chip.src-chemrxiv       { color: #2c7a7b; background: rgba(44, 122, 123, 0.10); border-color: rgba(44, 122, 123, 0.22); }
+.nw-source-chip.src-huggingface    { color: #ff9a00; background: rgba(255, 154, 0, 0.10); border-color: rgba(255, 154, 0, 0.22); }
+.nw-source-chip.src-clinicaltrials { color: #5b7d2b; background: rgba(91, 125, 43, 0.10); border-color: rgba(91, 125, 43, 0.22); }
+.nw-source-chip.src-isrctn         { color: #7d562b; background: rgba(125, 86, 43, 0.10); border-color: rgba(125, 86, 43, 0.22); }
+
+/* ── Pill badge in the title bar (set by search_papers' "Pill:" line) ─── */
+#chat-pill-badge {
+    display: none;
+    margin-left: 8px;
+    padding: 1px 7px;
+    border-radius: 10px;
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--primary);
+    background: rgba(183, 93, 87, 0.12);
+    border: 1px solid rgba(183, 93, 87, 0.25);
+    vertical-align: middle;
+}
+#chat-pill-badge.visible { display: inline-block; }
+
+/* ── Scope brief card (scoping agent's finalize_scope output) ────────────── */
+.nw-scope-block {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin: 10px 0;
+    background: var(--surface);
+    font-size: 13px;
+}
+.nw-scope-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+.scope-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--primary);
+}
+.scope-title {
+    font-weight: 600;
+    color: var(--primary);
+    flex: 0 0 auto;
+}
+.scope-question {
+    font-style: italic;
+    color: var(--fg);
+    margin: 4px 0 10px 0;
+    padding: 6px 8px;
+    border-left: 3px solid var(--primary);
+    background: rgba(183, 93, 87, 0.06);
+    border-radius: 0 4px 4px 0;
+}
+.scope-row {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    margin: 3px 0;
+}
+.scope-label {
+    flex: 0 0 72px;
+    color: var(--fg-muted, #888);
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+.scope-val { flex: 1 1 auto; }
+.scope-chip {
+    display: inline-block;
+    margin: 0 4px 2px 0;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-size: 11px;
+    color: var(--fg);
+    background: rgba(183, 93, 87, 0.08);
+    border: 1px solid rgba(183, 93, 87, 0.18);
+}
+.scope-muted { color: var(--fg-muted, #888); font-style: italic; }
+.scope-notes {
+    margin-top: 8px;
+    padding: 6px 8px;
+    font-size: 12px;
+    color: var(--fg-muted, #888);
+    border-top: 1px dashed var(--border);
+}
+.scope-hint {
+    margin-top: 8px;
+    font-size: 11px;
+    color: var(--fg-muted, #888);
+    font-style: italic;
+}
+
+
