@@ -1,25 +1,35 @@
 # Community 16
 
-> 16 nodes · cohesion 0.17
+> 26 nodes
 
 ## Key Concepts
 
-- **openai_backend.py** (9 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **_get_sync_client()** (5 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **call_openai_vision()** (4 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **call_openai_chat()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **call_openai_chat_async()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **_encode_image()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **get_openai_structured()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **stream_openai_chat()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **_get_async_client()** (2 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **noteweave/backends/openai_backend.py ──────────────────────────────────── OpenAI** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **Async OpenAI chat call (used by extractor for concurrent paragraph condensation)** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **Call OpenAI with JSON schema enforcement via response_format.     Returns (valid** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **Convert image file to base64 JPEG string.** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **Vision call via OpenAI. Images are embedded as base64 data URIs.     Returns (co** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **Stream OpenAI chat response token-by-token.     Writes tokens to stderr (same pa** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
-- **Sync OpenAI chat call. Returns full content string.     If stream=True, prints t** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **TerminalSession** (14 connections) — `frontend/cli/noteweave_cli/terminal.py`
+- **.run()** (6 connections) — `frontend/cli/noteweave_cli/terminal.py`
+- **executor.py** (5 connections) — `frontend/cli/noteweave_cli/executor.py`
+- **.start()** (3 connections) — `frontend/cli/noteweave_cli/terminal.py`
+- **.stop()** (3 connections) — `frontend/cli/noteweave_cli/terminal.py`
+- **.send_keys()** (3 connections) — `frontend/cli/noteweave_cli/terminal.py`
+- **._fallback_run()** (3 connections) — `frontend/cli/noteweave_cli/terminal.py`
+- **terminal.py** (2 connections) — `frontend/cli/noteweave_cli/terminal.py`
+- **init_terminal()** (2 connections) — `frontend/cli/noteweave_cli/executor.py`
+- **write_file()** (2 connections) — `frontend/cli/noteweave_cli/executor.py`
+- **run_code()** (2 connections) — `frontend/cli/noteweave_cli/executor.py`
+- **read_file()** (2 connections) — `frontend/cli/noteweave_cli/executor.py`
+- **executor.py — Local code execution and file writing.  Uses tmux for live termina** (2 connections) — `frontend/cli/noteweave_cli/executor.py`
+- **Initialize tmux terminal session for live command execution.** (2 connections) — `frontend/cli/noteweave_cli/executor.py`
+- **Write content to a file in the workspace.** (2 connections) — `frontend/cli/noteweave_cli/executor.py`
+- **Execute a command — uses tmux if available, else subprocess.** (2 connections) — `frontend/cli/noteweave_cli/executor.py`
+- **Read a file from the workspace.** (2 connections) — `frontend/cli/noteweave_cli/executor.py`
+- **.__init__()** (1 connections) — `frontend/cli/noteweave_cli/terminal.py`
+- **.is_active()** (1 connections) — `frontend/cli/noteweave_cli/terminal.py`
+- **terminal.py — Live terminal integration using tmux.  Instead of capturing comman** (1 connections) — `frontend/cli/noteweave_cli/terminal.py`
+- **Manages a tmux session for live command execution.** (1 connections) — `frontend/cli/noteweave_cli/terminal.py`
+- **Start a tmux session. Returns True if successful.** (1 connections) — `frontend/cli/noteweave_cli/terminal.py`
+- **Kill the tmux session.** (1 connections) — `frontend/cli/noteweave_cli/terminal.py`
+- **Send a command to the tmux session and capture output.          Uses a temp file** (1 connections) — `frontend/cli/noteweave_cli/terminal.py`
+- **Send raw keystrokes to the tmux session (for interactive commands).** (1 connections) — `frontend/cli/noteweave_cli/terminal.py`
+- *... and 1 more nodes in this community*
 
 ## Relationships
 
@@ -27,12 +37,13 @@
 
 ## Source Files
 
-- `backend/services/ideation/backends/openai_backend.py`
+- `frontend/cli/noteweave_cli/executor.py`
+- `frontend/cli/noteweave_cli/terminal.py`
 
 ## Audit Trail
 
-- EXTRACTED: 42 (100%)
-- INFERRED: 0 (0%)
+- EXTRACTED: 56 (85%)
+- INFERRED: 10 (15%)
 - AMBIGUOUS: 0 (0%)
 
 ---

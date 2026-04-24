@@ -1,35 +1,35 @@
 # Community 11
 
-> 32 nodes · cohesion 0.09
+> 44 nodes
 
 ## Key Concepts
 
-- **SemanticScholarSearchTool** (12 connections) — `backend/services/ideation/tools/semantic_scholar.py`
-- **BaseTool** (11 connections) — `backend/services/ideation/tools/base_tool.py`
-- **semantic_scholar.py** (5 connections) — `backend/services/ideation/tools/semantic_scholar.py`
-- **search_and_download_pdfs()** (5 connections) — `backend/services/ideation/tools/semantic_scholar.py`
-- **search_for_papers()** (5 connections) — `backend/services/ideation/tools/semantic_scholar.py`
-- **Extractor removed — deep analysis now handled by E3 critic in the pipeline.** (5 connections) — `backend/services/ideation/temp_free.py`
-- **ABC** (4 connections)
-- **AgentAction** (4 connections) — `backend/schemas/ideation.py`
-- **base_tool.py** (3 connections) — `backend/services/ideation/tools/base_tool.py`
-- **IdeaOutput** (3 connections) — `backend/schemas/ideation.py`
-- **.download_pdfs()** (3 connections) — `backend/services/ideation/tools/semantic_scholar.py`
-- **._parse_s2_response()** (3 connections) — `backend/services/ideation/tools/semantic_scholar.py`
-- **.search_for_papers()** (3 connections) — `backend/services/ideation/tools/semantic_scholar.py`
-- **.use_tool()** (3 connections) — `backend/services/ideation/tools/semantic_scholar.py`
-- **_run_extractor_on_pdfs()** (3 connections) — `backend/services/ideation/temp_free.py`
-- **ideation.py** (2 connections) — `backend/schemas/ideation.py`
-- **Download open-access PDFs for papers that have them.         Returns list of loc** (2 connections) — `backend/services/ideation/tools/semantic_scholar.py`
-- **Standalone convenience function wrapping SemanticScholarSearchTool.** (2 connections) — `backend/services/ideation/tools/semantic_scholar.py`
-- **Search S2, download open-access PDFs, return (papers, downloaded_paths).** (2 connections) — `backend/services/ideation/tools/semantic_scholar.py`
-- **Parse S2 response, handling concatenated JSON from curl retries.** (2 connections) — `backend/services/ideation/tools/semantic_scholar.py`
-- **.format_papers()** (2 connections) — `backend/services/ideation/tools/semantic_scholar.py`
-- **_truncate_query()** (2 connections) — `backend/services/ideation/tools/semantic_scholar.py`
-- **temp_free.py** (2 connections) — `backend/services/ideation/temp_free.py`
-- **generate_temp_free_idea()** (2 connections) — `backend/services/ideation/temp_free.py`
-- **.__init__()** (1 connections) — `backend/services/ideation/tools/base_tool.py`
-- *... and 7 more nodes in this community*
+- **database.py** (28 connections) — `backend/core/database.py`
+- **get_pool()** (22 connections) — `backend/core/database.py`
+- **_row_to_dict()** (9 connections) — `backend/core/database.py`
+- **create_user_from_clerk()** (5 connections) — `backend/core/database.py`
+- **get_user_by_id()** (5 connections) — `backend/core/database.py`
+- **update_user()** (5 connections) — `backend/core/database.py`
+- **verify_ext_token()** (5 connections) — `backend/core/database.py`
+- **get_user_by_email()** (4 connections) — `backend/core/database.py`
+- **create_ext_token()** (4 connections) — `backend/core/database.py`
+- **list_ext_tokens()** (4 connections) — `backend/core/database.py`
+- **get_usage_breakdown()** (4 connections) — `backend/core/database.py`
+- **get_user_by_clerk_id()** (3 connections) — `backend/core/database.py`
+- **_hash_token()** (3 connections) — `backend/core/database.py`
+- **purge_expired_ext_tokens()** (3 connections) — `backend/core/database.py`
+- **reconcile_tokens_used()** (3 connections) — `backend/core/database.py`
+- **get_user_usage()** (3 connections) — `backend/core/database.py`
+- **get_usage_events()** (3 connections) — `backend/core/database.py`
+- **get_usage_timeseries()** (3 connections) — `backend/core/database.py`
+- **get_tool_usage_breakdown()** (3 connections) — `backend/core/database.py`
+- **get_user_activity()** (3 connections) — `backend/core/database.py`
+- **close_pool()** (2 connections) — `backend/core/database.py`
+- **delete_user()** (2 connections) — `backend/core/database.py`
+- **purge_user_redis_data()** (2 connections) — `backend/core/database.py`
+- **update_user_plan()** (2 connections) — `backend/core/database.py`
+- **revoke_ext_token()** (2 connections) — `backend/core/database.py`
+- *... and 19 more nodes in this community*
 
 ## Relationships
 
@@ -37,15 +37,12 @@
 
 ## Source Files
 
-- `backend/schemas/ideation.py`
-- `backend/services/ideation/temp_free.py`
-- `backend/services/ideation/tools/base_tool.py`
-- `backend/services/ideation/tools/semantic_scholar.py`
+- `backend/core/database.py`
 
 ## Audit Trail
 
-- EXTRACTED: 78 (80%)
-- INFERRED: 20 (20%)
+- EXTRACTED: 154 (100%)
+- INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 
 ---

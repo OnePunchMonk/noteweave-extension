@@ -116,13 +116,24 @@ class AnalysisEngine:
 
         Falls back gracefully if structure is unexpected.
         """
-        # Try the primary critique text
-        critiques = result.get("critique", {}).get("critiques", {})
-        for provider, data in critiques.items():
+        crit = result.get("critique") or {}
+
+        # E3 enhanced_two_pass: full review lives here (not under critiques{})
+        pass2 = crit.get("pass2_review") or {}
+        if isinstance(pass2, dict) and pass2.get("text"):
+            return pass2["text"]
+
+        pass1 = crit.get("pass1_persona") or {}
+        if isinstance(pass1, dict) and pass1.get("text") and not pass2.get("text"):
+            return pass1["text"]
+
+        # Legacy / multi-provider shape
+        critiques = crit.get("critiques") or {}
+        for _provider, data in critiques.items():
             if isinstance(data, dict) and data.get("text"):
                 return data["text"]
 
-        # Fallback to synthesis executive_summary
+        # Last resort: synthesis executive_summary is capped (~2k chars) in _parse_synthesis
         synthesis = result.get("synthesis", {})
         if synthesis.get("executive_summary"):
             return synthesis["executive_summary"]

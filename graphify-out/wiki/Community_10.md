@@ -1,48 +1,48 @@
 # Community 10
 
-> 39 nodes · cohesion 0.09
+> 50 nodes
 
 ## Key Concepts
 
-- **database.py** (25 connections) — `backend/core/database.py`
-- **get_pool()** (19 connections) — `backend/core/database.py`
-- **_row_to_dict()** (9 connections) — `backend/core/database.py`
-- **create_user_from_clerk()** (5 connections) — `backend/core/database.py`
-- **get_user_by_id()** (5 connections) — `backend/core/database.py`
-- **update_user()** (5 connections) — `backend/core/database.py`
-- **verify_ext_token()** (5 connections) — `backend/core/database.py`
-- **create_ext_token()** (4 connections) — `backend/core/database.py`
-- **get_usage_breakdown()** (4 connections) — `backend/core/database.py`
-- **get_user_by_email()** (4 connections) — `backend/core/database.py`
-- **list_ext_tokens()** (4 connections) — `backend/core/database.py`
-- **get_usage_events()** (3 connections) — `backend/core/database.py`
-- **get_usage_timeseries()** (3 connections) — `backend/core/database.py`
-- **get_user_activity()** (3 connections) — `backend/core/database.py`
-- **get_user_by_clerk_id()** (3 connections) — `backend/core/database.py`
-- **get_user_usage()** (3 connections) — `backend/core/database.py`
-- **_hash_token()** (3 connections) — `backend/core/database.py`
-- **purge_expired_ext_tokens()** (3 connections) — `backend/core/database.py`
-- **check_quota()** (2 connections) — `backend/core/database.py`
-- **close_pool()** (2 connections) — `backend/core/database.py`
-- **delete_user()** (2 connections) — `backend/core/database.py`
-- **log_token_usage()** (2 connections) — `backend/core/database.py`
-- **purge_user_redis_data()** (2 connections) — `backend/core/database.py`
-- **revoke_ext_token()** (2 connections) — `backend/core/database.py`
-- **update_user_plan()** (2 connections) — `backend/core/database.py`
-- *... and 14 more nodes in this community*
+- **RunStorage** (24 connections) — `backend/services/llm/storage.py`
+- **.get_run_dir()** (9 connections) — `backend/services/llm/storage.py`
+- **.get_stage_dir()** (9 connections) — `backend/services/llm/storage.py`
+- **.get_manifest()** (8 connections) — `backend/services/llm/storage.py`
+- **.update_manifest()** (7 connections) — `backend/services/llm/storage.py`
+- **._write_json()** (7 connections) — `backend/services/llm/storage.py`
+- **storage.py** (6 connections) — `backend/services/llm/storage.py`
+- **.mark_stage_complete()** (6 connections) — `backend/services/llm/storage.py`
+- **.get_run_summary()** (6 connections) — `backend/services/llm/storage.py`
+- **._read_json()** (6 connections) — `backend/services/llm/storage.py`
+- **.to_dict()** (5 connections) — `backend/services/llm/storage.py`
+- **.create_run()** (5 connections) — `backend/services/llm/storage.py`
+- **RunManifest** (4 connections) — `backend/services/llm/storage.py`
+- **.save_stage_json()** (4 connections) — `backend/services/llm/storage.py`
+- **.load_stage_json()** (4 connections) — `backend/services/llm/storage.py`
+- **.save_stage_markdown()** (4 connections) — `backend/services/llm/storage.py`
+- **.save_brief()** (4 connections) — `backend/services/llm/storage.py`
+- **.load_brief()** (4 connections) — `backend/services/llm/storage.py`
+- **.list_runs()** (4 connections) — `backend/services/llm/storage.py`
+- **.get_next_continuation_number()** (4 connections) — `backend/services/llm/storage.py`
+- **.save_continuation()** (4 connections) — `backend/services/llm/storage.py`
+- **from_dict()** (3 connections) — `backend/services/llm/storage.py`
+- **.mark_run_status()** (3 connections) — `backend/services/llm/storage.py`
+- **.load_stage_markdown()** (3 connections) — `backend/services/llm/storage.py`
+- **.list_stage_files()** (3 connections) — `backend/services/llm/storage.py`
+- *... and 25 more nodes in this community*
 
 ## Relationships
 
-- No strong cross-community connections detected
+- [[Community 0]] (2 shared connections)
 
 ## Source Files
 
-- `backend/core/database.py`
+- `backend/services/llm/storage.py`
 
 ## Audit Trail
 
-- EXTRACTED: 138 (100%)
-- INFERRED: 0 (0%)
+- EXTRACTED: 171 (99%)
+- INFERRED: 1 (1%)
 - AMBIGUOUS: 0 (0%)
 
 ---

@@ -1,27 +1,32 @@
 # Community 30
 
-> 6 nodes · cohesion 0.33
+> 10 nodes
 
 ## Key Concepts
 
-- **redis_client.py** (3 connections) — `backend/core/redis_client.py`
-- **get_redis()** (2 connections) — `backend/core/redis_client.py`
-- **get_redis_sync()** (2 connections) — `backend/core/redis_client.py`
-- **core/redis_client.py — Async + sync Redis connection pools.  - Async pool: used** (1 connections) — `backend/core/redis_client.py`
-- **Async Redis client for the web process.** (1 connections) — `backend/core/redis_client.py`
-- **Sync Redis client for RQ workers.** (1 connections) — `backend/core/redis_client.py`
+- **analyzer.py** (8 connections) — `backend/services/deep_analysis/analyzer.py`
+- **analyze_paper()** (6 connections) — `backend/services/deep_analysis/analyzer.py`
+- **load_config()** (3 connections) — `backend/services/deep_analysis/analyzer.py`
+- **_resolve_provider_and_model()** (3 connections) — `backend/services/deep_analysis/analyzer.py`
+- **_save_intermediate()** (2 connections) — `backend/services/deep_analysis/analyzer.py`
+- **_hash_paper()** (2 connections) — `backend/services/deep_analysis/analyzer.py`
+- **deep_analysis/analyzer.py ========================== Core analysis orchestration** (1 connections) — `backend/services/deep_analysis/analyzer.py`
+- **Load config. Tries unified core.config first, then deep_analysis/config.yaml.** (1 connections) — `backend/services/deep_analysis/analyzer.py`
+- **Determine provider and model from config.     Falls back to ("openai", "gpt-5.4"** (1 connections) — `backend/services/deep_analysis/analyzer.py`
+- **Run the E3 enhanced two-pass critique on a paper.      Drop-in replacement for t** (1 connections) — `backend/services/deep_analysis/analyzer.py`
 
 ## Relationships
 
-- No strong cross-community connections detected
+- [[Community 0]] (1 shared connections)
+- [[Community 2]] (1 shared connections)
 
 ## Source Files
 
-- `backend/core/redis_client.py`
+- `backend/services/deep_analysis/analyzer.py`
 
 ## Audit Trail
 
-- EXTRACTED: 10 (100%)
+- EXTRACTED: 28 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

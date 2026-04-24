@@ -90,13 +90,10 @@ async def run_pipeline(session: Session, first_message: str) -> None:
         else:
             # auto → orchestrator decides
             task = _build_task_with_history(session, first_message)
-            exploration = ExplorationAgent(session)
-            scoping = ScopingAgent(session)
-
             orchestrator = OrchestratorAgent(session)
             orchestrator.set_agents({
-                "scoping": scoping,
-                "exploration": exploration,
+                "scoping": ScopingAgent(session),
+                "exploration": ExplorationAgent(session),
             })
 
             log.info("pipeline.route", mode="orchestrator", preview=first_message[:120])

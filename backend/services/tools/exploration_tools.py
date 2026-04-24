@@ -146,9 +146,12 @@ def search_papers_tool(agent_name: str) -> Tool:
             aid = f", arxiv:{d['arxiv_id']}" if d.get("arxiv_id") else ""
             doi = f", doi:{d['doi']}" if d.get("doi") and not aid else ""
             abstract_preview = (d.get("abstract") or "")[:150].replace("\n", " ")
-            lines.append(f"  {i}. [{d.get('source')}] {d.get('title', '')} ({year}{cites}{aid}{doi})")
+            # Use **N.** (bold, not an ordered-list marker) so the webview
+            # markdown renderer doesn't treat each entry as a fresh nested
+            # sublist and reset numbering to 1 each time.
+            lines.append(f"**{i}.** [{d.get('source')}] {d.get('title', '')} ({year}{cites}{aid}{doi})")
             if abstract_preview:
-                lines.append(f"     {abstract_preview}...")
+                lines.append(f"    {abstract_preview}...")
 
         total = len(session.state["found_papers"])
         lines.append(f"\nTotal papers accumulated: {total}")
@@ -370,6 +373,21 @@ def download_and_read_tool(agent_name: str) -> Tool:
             await session.wait_observation("write_file", timeout=10)
         except Exception:
             pass
+
+        # Copy the PDF itself to the client workspace so the user can open
+        # it locally (and so any agent can re-read it later via read_file
+        # on .noteweave/papers/<slug>/paper.pdf). We send bytes as base64
+        # via the write_file_binary action.
+        try:
+            import base64
+            pdf_bytes = pdf_path.read_bytes()
+            await session.send_action(agent_name, "write_file_binary", {
+                "path": f".noteweave/papers/{record.slug}/paper.pdf",
+                "content": base64.b64encode(pdf_bytes).decode("ascii"),
+            })
+            await session.wait_observation("write_file_binary", timeout=30)
+        except Exception as e:
+            logger.warning("Failed to copy PDF to client for %s: %s", record.slug, e)
 
         # Clean up server-side PDF
         try:

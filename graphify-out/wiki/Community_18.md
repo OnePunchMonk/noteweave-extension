@@ -1,25 +1,26 @@
 # Community 18
 
-> 16 nodes · cohesion 0.16
+> 17 nodes
 
 ## Key Concepts
 
-- **engine.py** (10 connections) — `backend/services/recommender/engine.py`
-- **._rank_by_trust()** (6 connections) — `backend/services/recommender/engine.py`
-- **.recommend()** (5 connections) — `backend/services/recommender/engine.py`
-- **._generate_plan()** (4 connections) — `backend/services/recommender/engine.py`
-- **RankedPaper** (3 connections) — `backend/services/recommender/engine.py`
-- **_build_header()** (2 connections) — `backend/services/recommender/engine.py`
-- **_build_plan_block()** (2 connections) — `backend/services/recommender/engine.py`
-- **_build_rank_block()** (2 connections) — `backend/services/recommender/engine.py`
-- **_parse_rankings()** (2 connections) — `backend/services/recommender/engine.py`
-- **_build_papers_summary()** (1 connections) — `backend/services/recommender/engine.py`
-- **recommender/engine.py ====================== Refactored recommendation engine —** (1 connections) — `backend/services/recommender/engine.py`
-- **# NOTE: The full _PLAN_SYSTEM_PROMPT and _PLAN_USER_TEMPLATE from** (1 connections) — `backend/services/recommender/engine.py`
-- **A paper with its trustworthiness ranking from Phase 1.** (1 connections) — `backend/services/recommender/engine.py`
-- **Run the full recommendation pipeline.          Args:             brief_text: The** (1 connections) — `backend/services/recommender/engine.py`
-- **Rank papers by trustworthiness using LLM.** (1 connections) — `backend/services/recommender/engine.py`
-- **Generate the experimental plan markdown.** (1 connections) — `backend/services/recommender/engine.py`
+- **crawler.py** (10 connections) — `backend/services/search/fusion/crawler.py`
+- **crawl_server()** (8 connections) — `backend/services/search/fusion/crawler.py`
+- **_coerce_row()** (4 connections) — `backend/services/search/fusion/crawler.py`
+- **crawl_all()** (4 connections) — `backend/services/search/fusion/crawler.py`
+- **_fetch_page()** (3 connections) — `backend/services/search/fusion/crawler.py`
+- **_upsert_batch()** (3 connections) — `backend/services/search/fusion/crawler.py`
+- **run_crawl_job()** (3 connections) — `backend/services/search/fusion/crawler.py`
+- **_parse_date()** (2 connections) — `backend/services/search/fusion/crawler.py`
+- **_get_state()** (2 connections) — `backend/services/search/fusion/crawler.py`
+- **_set_state()** (2 connections) — `backend/services/search/fusion/crawler.py`
+- **services/search/fusion/crawler.py — bioRxiv + medRxiv incremental crawler.  Runs** (1 connections) — `backend/services/search/fusion/crawler.py`
+- **Fetch one page. Returns (rows, next_cursor, total_available).** (1 connections) — `backend/services/search/fusion/crawler.py`
+- **Normalize an API row to DB column names.** (1 connections) — `backend/services/search/fusion/crawler.py`
+- **UPSERT rows by DOI. Returns number of rows written.** (1 connections) — `backend/services/search/fusion/crawler.py`
+- **Fetch new rows for `server` from (cursor_date - 1) → today.      We overlap by o** (1 connections) — `backend/services/search/fusion/crawler.py`
+- **Run both servers in sequence (biorxiv is the bigger one).** (1 connections) — `backend/services/search/fusion/crawler.py`
+- **Sync entry point for RQ worker.      Usage (from code):         from services.se** (1 connections) — `backend/services/search/fusion/crawler.py`
 
 ## Relationships
 
@@ -27,11 +28,11 @@
 
 ## Source Files
 
-- `backend/services/recommender/engine.py`
+- `backend/services/search/fusion/crawler.py`
 
 ## Audit Trail
 
-- EXTRACTED: 43 (100%)
+- EXTRACTED: 48 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

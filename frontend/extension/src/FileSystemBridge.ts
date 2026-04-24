@@ -19,6 +19,14 @@ export class FileSystemBridge {
         await fs.promises.writeFile(fullPath, content, 'utf-8');
     }
 
+    /** Write a binary file from base64 content. Used for PDFs and other binary artifacts. */
+    async writeFileBinary(relativePath: string, base64Content: string): Promise<void> {
+        const fullPath = this.resolve(relativePath);
+        await fs.promises.mkdir(path.dirname(fullPath), { recursive: true });
+        const bytes = Buffer.from(base64Content, 'base64');
+        await fs.promises.writeFile(fullPath, bytes);
+    }
+
     /** Read a file (or chunk) relative to workspace root. Returns empty string if missing. */
     async readFile(relativePath: string, offset?: number, limit?: number): Promise<string> {
         const fullPath = this.resolve(relativePath);

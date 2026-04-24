@@ -473,6 +473,18 @@ export class AgentClient {
             return;
         }
 
+        if (tool === 'write_file_binary') {
+            // Strip content from the preview the UI sees — base64 blobs are huge.
+            const previewArgs = { path: args.path, size_b64: (args.content || '').length };
+            this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(previewArgs) });
+            try {
+                await this.fsBridge.writeFileBinary(args.path, args.content || '');
+                this.sendWs({ type: 'observation', tool: 'write_file_binary', result: JSON.stringify({ success: true }) });
+                this.onMessage({ type: 'tool_result', tool, result: `✓ Wrote ${args.path} (binary)` });
+            } catch (e) { this._reportToolFailure(tool, e); }
+            return;
+        }
+
         if (tool === 'read_file') {
             this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
             try {

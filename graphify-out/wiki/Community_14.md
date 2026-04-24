@@ -1,43 +1,53 @@
 # Community 14
 
-> 21 nodes · cohesion 0.11
+> 32 nodes
 
 ## Key Concepts
 
-- **WorkspaceContext** (11 connections) — `backend/core/workspace.py`
-- **.scan()** (4 connections) — `backend/core/workspace.py`
-- **._find_files()** (3 connections) — `backend/core/workspace.py`
-- **.read_all_context()** (3 connections) — `backend/core/workspace.py`
-- **.read_context()** (3 connections) — `backend/core/workspace.py`
-- **.scan_summary_text()** (3 connections) — `backend/core/workspace.py`
-- **workspace.py** (2 connections) — `backend/core/workspace.py`
-- **.append_context()** (2 connections) — `backend/core/workspace.py`
-- **.log()** (2 connections) — `backend/core/workspace.py`
-- **.write_context()** (2 connections) — `backend/core/workspace.py`
-- **core/workspace.py — Workspace scanner + persistent context memory.  Each workspa** (1 connections) — `backend/core/workspace.py`
-- **Read the context MD for a stage. Returns empty string if not found.** (1 connections) — `backend/core/workspace.py`
-- **Write/overwrite the context MD for a stage.** (1 connections) — `backend/core/workspace.py`
-- **Append a section to a stage's context MD without overwriting.** (1 connections) — `backend/core/workspace.py`
-- **Read ALL stage contexts concatenated — for full pipeline awareness.** (1 connections) — `backend/core/workspace.py`
-- **Append to the session log.** (1 connections) — `backend/core/workspace.py`
-- **Find files matching glob pattern, return relative paths.** (1 connections) — `backend/core/workspace.py`
-- **Manages persistent context for a workspace.** (1 connections) — `backend/core/workspace.py`
-- **Scan workspace for existing files and context. Returns summary dict.** (1 connections) — `backend/core/workspace.py`
-- **Human-readable scan summary for display and prompt injection.** (1 connections) — `backend/core/workspace.py`
-- **.__init__()** (1 connections) — `backend/core/workspace.py`
+- **SemanticScholarSearchTool** (12 connections) — `backend/services/ideation/tools/semantic_scholar.py`
+- **BaseTool** (11 connections) — `backend/services/ideation/tools/base_tool.py`
+- **Extractor removed — deep analysis now handled by E3 critic in the pipeline.** (5 connections) — `backend/services/ideation/temp_free.py`
+- **semantic_scholar.py** (5 connections) — `backend/services/ideation/tools/semantic_scholar.py`
+- **search_for_papers()** (5 connections) — `backend/services/ideation/tools/semantic_scholar.py`
+- **search_and_download_pdfs()** (5 connections) — `backend/services/ideation/tools/semantic_scholar.py`
+- **AgentAction** (4 connections) — `backend/schemas/ideation.py`
+- **ABC** (4 connections)
+- **IdeaOutput** (3 connections) — `backend/schemas/ideation.py`
+- **_run_extractor_on_pdfs()** (3 connections) — `backend/services/ideation/temp_free.py`
+- **base_tool.py** (3 connections) — `backend/services/ideation/tools/base_tool.py`
+- **.use_tool()** (3 connections) — `backend/services/ideation/tools/semantic_scholar.py`
+- **._parse_s2_response()** (3 connections) — `backend/services/ideation/tools/semantic_scholar.py`
+- **.search_for_papers()** (3 connections) — `backend/services/ideation/tools/semantic_scholar.py`
+- **.download_pdfs()** (3 connections) — `backend/services/ideation/tools/semantic_scholar.py`
+- **ideation.py** (2 connections) — `backend/schemas/ideation.py`
+- **temp_free.py** (2 connections) — `backend/services/ideation/temp_free.py`
+- **generate_temp_free_idea()** (2 connections) — `backend/services/ideation/temp_free.py`
+- **_truncate_query()** (2 connections) — `backend/services/ideation/tools/semantic_scholar.py`
+- **.format_papers()** (2 connections) — `backend/services/ideation/tools/semantic_scholar.py`
+- **Parse S2 response, handling concatenated JSON from curl retries.** (2 connections) — `backend/services/ideation/tools/semantic_scholar.py`
+- **Download open-access PDFs for papers that have them.         Returns list of loc** (2 connections) — `backend/services/ideation/tools/semantic_scholar.py`
+- **Standalone convenience function wrapping SemanticScholarSearchTool.** (2 connections) — `backend/services/ideation/tools/semantic_scholar.py`
+- **Search S2, download open-access PDFs, return (papers, downloaded_paths).** (2 connections) — `backend/services/ideation/tools/semantic_scholar.py`
+- **Flat action model for the ideation agent.      The LLM must set `action` to one** (1 connections) — `backend/schemas/ideation.py`
+- *... and 7 more nodes in this community*
 
 ## Relationships
 
-- No strong cross-community connections detected
+- [[Community 7]] (2 shared connections)
+- [[Community 1]] (1 shared connections)
+- [[Community 3]] (1 shared connections)
 
 ## Source Files
 
-- `backend/core/workspace.py`
+- `backend/schemas/ideation.py`
+- `backend/services/ideation/temp_free.py`
+- `backend/services/ideation/tools/base_tool.py`
+- `backend/services/ideation/tools/semantic_scholar.py`
 
 ## Audit Trail
 
-- EXTRACTED: 46 (100%)
-- INFERRED: 0 (0%)
+- EXTRACTED: 78 (80%)
+- INFERRED: 20 (20%)
 - AMBIGUOUS: 0 (0%)
 
 ---

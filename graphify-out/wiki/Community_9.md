@@ -1,49 +1,50 @@
 # Community 9
 
-> 41 nodes · cohesion 0.07
+> 50 nodes
 
 ## Key Concepts
 
-- **NoteWeaveClient** (22 connections) — `frontend/cli/noteweave_cli/client.py`
-- **BftsRunner** (19 connections) — `frontend/cli/noteweave_cli/bfts_runner.py`
-- **._send_to_process()** (5 connections) — `frontend/cli/noteweave_cli/bfts_runner.py`
-- **.run_pipeline()** (5 connections) — `frontend/cli/noteweave_cli/client.py`
-- **._handle_llm_request()** (4 connections) — `frontend/cli/noteweave_cli/bfts_runner.py`
-- **._process_stdout()** (4 connections) — `frontend/cli/noteweave_cli/bfts_runner.py`
-- **.start()** (4 connections) — `frontend/cli/noteweave_cli/bfts_runner.py`
-- **._drain()** (4 connections) — `frontend/cli/noteweave_cli/client.py`
-- **._handle()** (4 connections) — `frontend/cli/noteweave_cli/client.py`
-- **bfts_runner.py** (3 connections) — `frontend/cli/noteweave_cli/bfts_runner.py`
-- **.ensure_installed()** (3 connections) — `frontend/cli/noteweave_cli/bfts_runner.py`
-- **.send_query()** (3 connections) — `frontend/cli/noteweave_cli/bfts_runner.py`
-- **.send_stop()** (3 connections) — `frontend/cli/noteweave_cli/bfts_runner.py`
-- **._scan_workspace()** (3 connections) — `frontend/cli/noteweave_cli/client.py`
-- **.send_ws()** (3 connections) — `frontend/cli/noteweave_cli/client.py`
-- **._read_stderr()** (2 connections) — `frontend/cli/noteweave_cli/bfts_runner.py`
-- **client.py** (2 connections) — `frontend/cli/noteweave_cli/client.py`
-- **.chat()** (2 connections) — `frontend/cli/noteweave_cli/client.py`
-- **client.py — HTTP + WebSocket client to the NoteWeave server.  HTTP for: auth, he** (2 connections) — `frontend/cli/noteweave_cli/client.py`
-- **Process server messages until done/error.** (2 connections) — `frontend/cli/noteweave_cli/client.py`
-- **Handle one server message. Returns True if pipeline is done.** (2 connections) — `frontend/cli/noteweave_cli/client.py`
-- **Client that talks to the NoteWeave server via HTTP + WS.** (2 connections) — `frontend/cli/noteweave_cli/client.py`
-- **Scan local workspace and build summary for the server.** (2 connections) — `frontend/cli/noteweave_cli/client.py`
-- **Chat via SSE streaming — renders response as formatted markdown.** (2 connections) — `frontend/cli/noteweave_cli/client.py`
-- **Send a message and handle the full ReACT agent loop.** (2 connections) — `frontend/cli/noteweave_cli/client.py`
-- *... and 16 more nodes in this community*
+- **AgentClient** (25 connections) — `frontend/extension/src/AgentClient.ts`
+- **FileSystemBridge** (11 connections) — `frontend/extension/src/FileSystemBridge.ts`
+- **BftsRunner** (11 connections) — `frontend/extension/src/BftsRunner.ts`
+- **.sendWs()** (11 connections) — `frontend/extension/src/AgentClient.ts`
+- **.resolve()** (6 connections) — `frontend/extension/src/FileSystemBridge.ts`
+- **.connectWs()** (5 connections) — `frontend/extension/src/AgentClient.ts`
+- **._handleAction()** (5 connections) — `frontend/extension/src/AgentClient.ts`
+- **.ensureInstalled()** (4 connections) — `frontend/extension/src/BftsRunner.ts`
+- **.sendToProcess()** (4 connections) — `frontend/extension/src/BftsRunner.ts`
+- **AgentClient.ts** (4 connections) — `frontend/extension/src/AgentClient.ts`
+- **.runPipeline()** (4 connections) — `frontend/extension/src/AgentClient.ts`
+- **.writeFile()** (3 connections) — `frontend/extension/src/FileSystemBridge.ts`
+- **.writeFileBinary()** (3 connections) — `frontend/extension/src/FileSystemBridge.ts`
+- **.readFile()** (3 connections) — `frontend/extension/src/FileSystemBridge.ts`
+- **.grepFile()** (3 connections) — `frontend/extension/src/FileSystemBridge.ts`
+- **.autoDetectVenv()** (3 connections) — `frontend/extension/src/BftsRunner.ts`
+- **.exec()** (3 connections) — `frontend/extension/src/BftsRunner.ts`
+- **.restoreSession()** (3 connections) — `frontend/extension/src/AgentClient.ts`
+- **.sendStop()** (3 connections) — `frontend/extension/src/AgentClient.ts`
+- **._handleMessage()** (3 connections) — `frontend/extension/src/AgentClient.ts`
+- **._reportToolFailure()** (3 connections) — `frontend/extension/src/AgentClient.ts`
+- **FileSystemBridge.ts** (2 connections) — `frontend/extension/src/FileSystemBridge.ts`
+- **.listFiles()** (2 connections) — `frontend/extension/src/FileSystemBridge.ts`
+- **.findPlots()** (2 connections) — `frontend/extension/src/FileSystemBridge.ts`
+- **._walkDir()** (2 connections) — `frontend/extension/src/FileSystemBridge.ts`
+- *... and 25 more nodes in this community*
 
 ## Relationships
 
-- No strong cross-community connections detected
+- [[Community 13]] (1 shared connections)
 
 ## Source Files
 
-- `frontend/cli/noteweave_cli/bfts_runner.py`
-- `frontend/cli/noteweave_cli/client.py`
+- `frontend/extension/src/AgentClient.ts`
+- `frontend/extension/src/BftsRunner.ts`
+- `frontend/extension/src/FileSystemBridge.ts`
 
 ## Audit Trail
 
-- EXTRACTED: 100 (80%)
-- INFERRED: 25 (20%)
+- EXTRACTED: 165 (100%)
+- INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 
 ---

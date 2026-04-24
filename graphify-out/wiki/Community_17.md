@@ -1,25 +1,30 @@
 # Community 17
 
-> 16 nodes · cohesion 0.17
+> 21 nodes
 
 ## Key Concepts
 
-- **dataset_utils.py** (9 connections) — `backend/services/tools/dataset_utils.py`
-- **pick_dataset()** (7 connections) — `backend/services/tools/dataset_utils.py`
-- **_search_datasets()** (4 connections) — `backend/services/tools/dataset_utils.py`
-- **_build_idea_query()** (3 connections) — `backend/services/tools/dataset_utils.py`
-- **extract_dataset_from_instructions()** (3 connections) — `backend/services/tools/dataset_utils.py`
-- **_parse_dataset_results()** (3 connections) — `backend/services/tools/dataset_utils.py`
-- **_download_huggingface()** (2 connections) — `backend/services/tools/dataset_utils.py`
-- **_download_kaggle()** (2 connections) — `backend/services/tools/dataset_utils.py`
-- **_tavily_search()** (2 connections) — `backend/services/tools/dataset_utils.py`
-- **utils/dataset_utils.py — Async WebSocket-aware dataset picker.  All dataset sear** (1 connections) — `backend/services/tools/dataset_utils.py`
-- **Scan instructions.md for explicit dataset mentions.     Returns {source, id} if** (1 connections) — `backend/services/tools/dataset_utils.py`
-- **Run Tavily search in thread pool (blocking HTTP call).** (1 connections) — `backend/services/tools/dataset_utils.py`
-- **Interactive dataset selection over WebSocket.      Flow:       1. Check instruct** (1 connections) — `backend/services/tools/dataset_utils.py`
-- **Call Tavily search API. Returns list of {title, url, content} dicts.** (1 connections) — `backend/services/tools/dataset_utils.py`
-- **Extract HuggingFace and Kaggle dataset hits from Tavily results.** (1 connections) — `backend/services/tools/dataset_utils.py`
-- **Build a rich search query from the idea dict.** (1 connections) — `backend/services/tools/dataset_utils.py`
+- **WorkspaceContext** (11 connections) — `backend/core/workspace.py`
+- **.scan()** (4 connections) — `backend/core/workspace.py`
+- **.scan_summary_text()** (3 connections) — `backend/core/workspace.py`
+- **.read_context()** (3 connections) — `backend/core/workspace.py`
+- **.read_all_context()** (3 connections) — `backend/core/workspace.py`
+- **._find_files()** (3 connections) — `backend/core/workspace.py`
+- **workspace.py** (2 connections) — `backend/core/workspace.py`
+- **.write_context()** (2 connections) — `backend/core/workspace.py`
+- **.append_context()** (2 connections) — `backend/core/workspace.py`
+- **.log()** (2 connections) — `backend/core/workspace.py`
+- **.__init__()** (1 connections) — `backend/core/workspace.py`
+- **core/workspace.py — Workspace scanner + persistent context memory.  Each workspa** (1 connections) — `backend/core/workspace.py`
+- **Manages persistent context for a workspace.** (1 connections) — `backend/core/workspace.py`
+- **Scan workspace for existing files and context. Returns summary dict.** (1 connections) — `backend/core/workspace.py`
+- **Human-readable scan summary for display and prompt injection.** (1 connections) — `backend/core/workspace.py`
+- **Read the context MD for a stage. Returns empty string if not found.** (1 connections) — `backend/core/workspace.py`
+- **Write/overwrite the context MD for a stage.** (1 connections) — `backend/core/workspace.py`
+- **Append a section to a stage's context MD without overwriting.** (1 connections) — `backend/core/workspace.py`
+- **Read ALL stage contexts concatenated — for full pipeline awareness.** (1 connections) — `backend/core/workspace.py`
+- **Append to the session log.** (1 connections) — `backend/core/workspace.py`
+- **Find files matching glob pattern, return relative paths.** (1 connections) — `backend/core/workspace.py`
 
 ## Relationships
 
@@ -27,11 +32,11 @@
 
 ## Source Files
 
-- `backend/services/tools/dataset_utils.py`
+- `backend/core/workspace.py`
 
 ## Audit Trail
 
-- EXTRACTED: 42 (100%)
+- EXTRACTED: 46 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

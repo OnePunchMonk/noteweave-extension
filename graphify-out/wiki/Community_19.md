@@ -1,24 +1,25 @@
 # Community 19
 
-> 15 nodes · cohesion 0.18
+> 16 nodes
 
 ## Key Concepts
 
-- **progress.py** (10 connections) — `backend/services/recommender/progress.py`
-- **ProgressGenerator** (7 connections) — `backend/services/recommender/progress.py`
-- **._generate_with_llm()** (5 connections) — `backend/services/recommender/progress.py`
-- **.generate()** (4 connections) — `backend/services/recommender/progress.py`
-- **._generate_template()** (4 connections) — `backend/services/recommender/progress.py`
-- **_build_header()** (2 connections) — `backend/services/recommender/progress.py`
-- **.__init__()** (2 connections) — `backend/services/recommender/progress.py`
-- **Progress()** (1 connections) — `frontend/webapp/src/components/ui/progress.tsx`
-- **ProgressTrack()** (1 connections) — `frontend/webapp/src/components/ui/progress.tsx`
-- **recommender/progress.py ======================== Generates and manages progress.** (1 connections) — `backend/services/recommender/progress.py`
-- **Generates progress.md documents from experimental plans.      Uses the LLM to cr** (1 connections) — `backend/services/recommender/progress.py`
-- **Args:             llm_provider: A core.LLMProvider instance. If None, progress.m** (1 connections) — `backend/services/recommender/progress.py`
-- **Generate a progress.md document.          Args:             brief_text: The rese** (1 connections) — `backend/services/recommender/progress.py`
-- **Generate progress.md using LLM.** (1 connections) — `backend/services/recommender/progress.py`
-- **Generate a template progress.md without LLM — structured for continuation engine** (1 connections) — `backend/services/recommender/progress.py`
+- **llm.py** (10 connections) — `backend/services/ideation/llm.py`
+- **_ollama_chat()** (5 connections) — `backend/services/ideation/llm.py`
+- **_current_backend()** (5 connections) — `backend/services/ideation/llm.py`
+- **get_batch_responses_from_llm()** (5 connections) — `backend/services/ideation/llm.py`
+- **get_structured_response_from_llm()** (5 connections) — `backend/services/ideation/llm.py`
+- **_openai_chat()** (4 connections) — `backend/services/ideation/llm.py`
+- **create_client()** (3 connections) — `backend/services/ideation/llm.py`
+- **_gpu_env_for_model()** (2 connections) — `backend/services/ideation/llm.py`
+- **get_response_from_llm()** (2 connections) — `backend/services/ideation/llm.py`
+- **extract_json_between_markers()** (1 connections) — `backend/services/ideation/llm.py`
+- **noteweave/llm.py ──────────────── Unified LLM helpers for Noteweave.  Backend is** (1 connections) — `backend/services/ideation/llm.py`
+- **Call Ollama /api/chat via streaming curl. Returns full response string.** (1 connections) — `backend/services/ideation/llm.py`
+- **Call OpenAI gpt-5.4 with streaming. Tokens printed to stderr as they arrive.** (1 connections) — `backend/services/ideation/llm.py`
+- **Read the backend from env (can be changed at startup by CLI).** (1 connections) — `backend/services/ideation/llm.py`
+- **Call LLM with a Pydantic schema for structured output.     - Ollama: uses `forma** (1 connections) — `backend/services/ideation/llm.py`
+- **Create a placeholder client for the given model name.     For close-source mode,** (1 connections) — `backend/services/ideation/llm.py`
 
 ## Relationships
 
@@ -26,13 +27,12 @@
 
 ## Source Files
 
-- `backend/services/recommender/progress.py`
-- `frontend/webapp/src/components/ui/progress.tsx`
+- `backend/services/ideation/llm.py`
 
 ## Audit Trail
 
-- EXTRACTED: 40 (98%)
-- INFERRED: 1 (2%)
+- EXTRACTED: 48 (100%)
+- INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 
 ---

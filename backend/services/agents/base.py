@@ -16,6 +16,7 @@ from services.agents.types import Tool, AgentResult  # noqa: F401 — re-exporte
 from services.agents.prompts.base import build_system_prompt
 from services.tools.common import plan_tool, plan_update_tool
 from services.tools.filesystem import file_tools, write_file_tool, bash_tool, finish_tool
+from services.tools.web import read_url_tool
 from utils.llm_utils import GENERAL_MODEL, CODING_MODEL
 
 
@@ -71,6 +72,9 @@ class ReACTAgent:
             self.register_tool(write_file_tool())
         if self.enable_bash:
             self.register_tool(bash_tool())
+        # read_url is universal — every agent can fetch a URL's text, chunked
+        # via offset/limit. Uses Tavily /extract primary, raw HTML fallback.
+        self.register_tool(read_url_tool())
         self.register_tool(finish_tool())
         if self.enable_plan:
             self.register_tool(plan_tool(self.name))

@@ -1,67 +1,64 @@
 # Community 6
 
-> 99 nodes · cohesion 0.03
+> 94 nodes
 
 ## Key Concepts
 
-- **page.tsx** (29 connections) — `frontend/webapp/src/app/onboarding/page.tsx`
-- **api.ts** (18 connections) — `frontend/webapp/src/lib/api.ts`
-- **api()** (14 connections) — `frontend/webapp/src/lib/api.ts`
-- **utils.ts** (13 connections) — `frontend/webapp/src/lib/utils.ts`
-- **layout.tsx** (10 connections) — `frontend/webapp/src/app/dashboard/layout.tsx`
-- **dialog.tsx** (9 connections) — `frontend/webapp/src/components/ui/dialog.tsx`
-- **usage-chart.tsx** (9 connections) — `frontend/webapp/src/components/usage-chart.tsx`
-- **button.tsx** (8 connections) — `frontend/webapp/src/components/ui/button.tsx`
-- **card.tsx** (7 connections) — `frontend/webapp/src/components/ui/card.tsx`
-- **dropdown-menu.tsx** (7 connections) — `frontend/webapp/src/components/ui/dropdown-menu.tsx`
-- **table.tsx** (6 connections) — `frontend/webapp/src/components/ui/table.tsx`
-- **auth-context.tsx** (5 connections) — `frontend/webapp/src/lib/auth-context.tsx`
-- **avatar.tsx** (5 connections) — `frontend/webapp/src/components/ui/avatar.tsx`
-- **input.tsx** (5 connections) — `frontend/webapp/src/components/ui/input.tsx`
-- **plan-card.tsx** (5 connections) — `frontend/webapp/src/components/plan-card.tsx`
-- **separator.tsx** (5 connections) — `frontend/webapp/src/components/ui/separator.tsx`
-- **switch.tsx** (4 connections) — `frontend/webapp/src/components/ui/switch.tsx`
-- **usage-card.tsx** (4 connections) — `frontend/webapp/src/components/usage-card.tsx`
-- **user-avatar.tsx** (4 connections) — `frontend/webapp/src/components/user-avatar.tsx`
-- **activity-heatmap.tsx** (3 connections) — `frontend/webapp/src/components/activity-heatmap.tsx`
-- **badge.tsx** (3 connections) — `frontend/webapp/src/components/ui/badge.tsx`
-- **label.tsx** (3 connections) — `frontend/webapp/src/components/ui/label.tsx`
-- **changePlan()** (2 connections) — `frontend/webapp/src/lib/api.ts`
-- **deleteAccount()** (2 connections) — `frontend/webapp/src/lib/api.ts`
-- **generateToken()** (2 connections) — `frontend/webapp/src/lib/api.ts`
-- *... and 74 more nodes in this community*
+- **UniformPaper** (26 connections) — `backend/services/search/fusion/normalizer.py`
+- **SearchContext** (22 connections) — `backend/services/search/fusion/providers/base.py`
+- **openalex.py** (8 connections) — `backend/services/search/fusion/providers/openalex.py`
+- **pubmed.py** (6 connections) — `backend/services/search/fusion/providers/pubmed.py`
+- **arxiv.py** (6 connections) — `backend/services/search/fusion/providers/arxiv.py`
+- **normalizer.py** (5 connections) — `backend/services/search/fusion/normalizer.py`
+- **chemrxiv.py** (5 connections) — `backend/services/search/fusion/providers/chemrxiv.py`
+- **search()** (5 connections) — `backend/services/search/fusion/providers/pubmed.py`
+- **search()** (5 connections) — `backend/services/search/fusion/providers/arxiv.py`
+- **search()** (5 connections) — `backend/services/search/fusion/providers/openalex.py`
+- **fusion.py** (4 connections) — `backend/services/search/fusion/fusion.py`
+- **fusion_search()** (4 connections) — `backend/services/search/fusion/fusion.py`
+- **pubchem.py** (4 connections) — `backend/services/search/fusion/providers/pubchem.py`
+- **isrctn.py** (4 connections) — `backend/services/search/fusion/providers/isrctn.py`
+- **search()** (4 connections) — `backend/services/search/fusion/providers/chemrxiv.py`
+- **europepmc.py** (4 connections) — `backend/services/search/fusion/providers/europepmc.py`
+- **clinicaltrials.py** (4 connections) — `backend/services/search/fusion/providers/clinicaltrials.py`
+- **s2.py** (4 connections) — `backend/services/search/fusion/providers/s2.py`
+- **huggingface.py** (4 connections) — `backend/services/search/fusion/providers/huggingface.py`
+- **rerank.py** (3 connections) — `backend/services/search/fusion/rerank.py`
+- **rerank_papers()** (3 connections) — `backend/services/search/fusion/rerank.py`
+- **_hints_for()** (3 connections) — `backend/services/search/fusion/fusion.py`
+- **_looks_chemical()** (3 connections) — `backend/services/search/fusion/providers/pubchem.py`
+- **_compound_to_pmids()** (3 connections) — `backend/services/search/fusion/providers/pubchem.py`
+- **search()** (3 connections) — `backend/services/search/fusion/providers/pubchem.py`
+- *... and 69 more nodes in this community*
 
 ## Relationships
 
-- No strong cross-community connections detected
+- [[Community 0]] (1 shared connections)
+- [[Community 3]] (1 shared connections)
 
 ## Source Files
 
-- `frontend/webapp/src/app/auth/google/callback/page.tsx`
-- `frontend/webapp/src/app/dashboard/billing/page.tsx`
-- `frontend/webapp/src/app/dashboard/layout.tsx`
-- `frontend/webapp/src/app/dashboard/settings/page.tsx`
-- `frontend/webapp/src/app/dashboard/usage/page.tsx`
-- `frontend/webapp/src/app/download/page.tsx`
-- `frontend/webapp/src/app/layout.tsx`
-- `frontend/webapp/src/app/login/page.tsx`
-- `frontend/webapp/src/app/onboarding/page.tsx`
-- `frontend/webapp/src/app/page.tsx`
-- `frontend/webapp/src/app/signup/page.tsx`
-- `frontend/webapp/src/components/activity-heatmap.tsx`
-- `frontend/webapp/src/components/plan-card.tsx`
-- `frontend/webapp/src/components/plan-cards.tsx`
-- `frontend/webapp/src/components/profile-card.tsx`
-- `frontend/webapp/src/components/ui/avatar.tsx`
-- `frontend/webapp/src/components/ui/badge.tsx`
-- `frontend/webapp/src/components/ui/button.tsx`
-- `frontend/webapp/src/components/ui/card.tsx`
-- `frontend/webapp/src/components/ui/dialog.tsx`
+- `backend/services/search/fusion/fusion.py`
+- `backend/services/search/fusion/normalizer.py`
+- `backend/services/search/fusion/providers/arxiv.py`
+- `backend/services/search/fusion/providers/base.py`
+- `backend/services/search/fusion/providers/biorxiv.py`
+- `backend/services/search/fusion/providers/chemrxiv.py`
+- `backend/services/search/fusion/providers/clinicaltrials.py`
+- `backend/services/search/fusion/providers/europepmc.py`
+- `backend/services/search/fusion/providers/huggingface.py`
+- `backend/services/search/fusion/providers/isrctn.py`
+- `backend/services/search/fusion/providers/medrxiv.py`
+- `backend/services/search/fusion/providers/openalex.py`
+- `backend/services/search/fusion/providers/pubchem.py`
+- `backend/services/search/fusion/providers/pubmed.py`
+- `backend/services/search/fusion/providers/s2.py`
+- `backend/services/search/fusion/rerank.py`
 
 ## Audit Trail
 
-- EXTRACTED: 261 (100%)
-- INFERRED: 0 (0%)
+- EXTRACTED: 221 (72%)
+- INFERRED: 87 (28%)
 - AMBIGUOUS: 0 (0%)
 
 ---
