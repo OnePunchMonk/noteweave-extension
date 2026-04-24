@@ -1398,6 +1398,7 @@
             });
             // Update placeholder text based on mode
             const placeholders = {
+                '/auto':     'Ask anything — I\'ll decide whether to scope, search, or just answer…',
                 '/scope':    'Describe your research goal — I\'ll ask a few clarifying questions…',
                 '/explore':  'Search papers, analyze, or plan research…',
             };
@@ -1429,6 +1430,7 @@
 
                 // For pipeline commands, set as current and map to agent
                 const agentMap = {
+                    '/auto':    { agent: 'auto',        text: '' },
                     '/scope':   { agent: 'scoping',     text: '' },
                     '/explore': { agent: 'exploration', text: '' },
                 };
