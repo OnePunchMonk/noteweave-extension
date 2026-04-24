@@ -22,6 +22,19 @@
     let _pipelineActive = false;
 
     messagesEl?.addEventListener('click', (event) => {
+        const starterEl = event.target instanceof Element ? event.target.closest('.welcome-starter-btn') : null;
+        const starterPrompt = starterEl?.dataset?.welcomePrompt;
+        if (starterEl && starterPrompt) {
+            event.preventDefault();
+            if (viewingHistory || _pipelineActive) {
+                return;
+            }
+            inputEl.value = starterPrompt;
+            updateSendBtn();
+            sendMessage();
+            return;
+        }
+
         const target = event.target instanceof Element ? event.target.closest('[data-file-link="true"]') : null;
         if (!target) {
             return;
@@ -133,6 +146,25 @@
         return img ? img.getAttribute('src') : '';
     })();
 
+    // Lucide `arrow-up-right` (matches lucide-react icon paths)
+    const _welcomeArrowSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>';
+
+    function welcomeScreenMarkup() {
+        const src = _welcomeLogoSrc || '';
+        const a = _welcomeArrowSvg;
+        return `<div id="welcome-screen">
+        <img class="welcome-logo" src="${src}" alt="Noteweave" />
+        <div class="welcome-prompts-wrap">
+          <p class="welcome-try-heading" id="welcome-try-heading">Try these:</p>
+          <div class="welcome-starters" role="group" aria-labelledby="welcome-try-heading">
+            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Create an experiment plan"><span class="welcome-starter-label">Create an experiment plan</span><span class="welcome-starter-icon" aria-hidden="true">${a}</span></button>
+            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Research on business goal"><span class="welcome-starter-label">Research on business goal</span><span class="welcome-starter-icon" aria-hidden="true">${a}</span></button>
+            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Find scholarly papers on a specific topic and summarize the most relevant findings."><span class="welcome-starter-label">Find papers on a specific topic</span><span class="welcome-starter-icon" aria-hidden="true">${a}</span></button>
+          </div>
+        </div>
+      </div>`;
+    }
+
     // Capture header logo (symbol) for system messages
     const _symbolLogoSrc = (() => {
         const img = document.getElementById('nw-symbol-src');
@@ -216,9 +248,18 @@
     let _lastNoteweaveEventEl = null;
     let _lastNoteweaveEventSessionIndex = -1;
     let _pendingNoteweaveEventKey = null;
-    const ANSWER_STATUS_STEPS = ['Analysing…', 'Pondering…', 'Connecting ideas…', 'Drafting response…'];
-    let _answerStatusInterval = null;
-    let _answerStatusIndex = 0;
+    /** Shown while streaming; one phrase at a time, crossfades slowly (see startAnswerStatusUpdates). */
+    const STREAMING_WAIT_PHRASES = [
+        'Bla bli blu ing',
+        'kinda-cooking',
+        'hmm-ing',
+        'doodling',
+        'shmooping',
+    ];
+    const GOOFY_ROTATE_MS = 5200;
+    const GOOFY_CROSSFADE_MS = 700;
+    let _goofyPhraseInterval = null;
+    let _scrollBottomRaf = null;
 
     // ── Pipeline bar ──────────────────────────────────────────────────────────
     const AGENT_TO_STAGE = {
@@ -737,10 +778,10 @@
     }
 
     function startNewSession() {
-        vscode.postMessage({ type: 'new_session' });
         viewingHistory = false;
         _pendingContinuationContext = null;
-        messagesEl.innerHTML = '';
+        // Show welcome UI immediately — do not wait on host session switch.
+        messagesEl.innerHTML = welcomeScreenMarkup();
         currentSessionMsgs = [];
         resetNoteweaveEventDedup();
         setChatTitle('');
@@ -751,6 +792,7 @@
         setAgent('system');
         resetPipelineBar();
         _currentGroup = _currentGroupContent = _currentSwitchRow = null;
+        vscode.postMessage({ type: 'new_session' });
     }
 
     // ── New-chat button ───────────────────────────────────────────────────────
@@ -949,6 +991,14 @@
     if (btnToolApprove) { btnToolApprove.addEventListener('click', () => _resolveToolApproval('approve')); }
     if (btnToolDeny)    { btnToolDeny.addEventListener('click', () => _resolveToolApproval('deny')); }
 
+    /** First line only — multi-line summaries should not show continuation in the permission prompt. */
+    function _firstLine(s) {
+        if (s == null) { return ''; }
+        const t = String(s).trim();
+        const i = t.indexOf('\n');
+        return i === -1 ? t : t.slice(0, i).trim();
+    }
+
     function showPermissionRequest(msg) {
         _pendingPermissionTool = msg.tool || '';
         _pendingToolCallId = null;
@@ -961,16 +1011,13 @@
         const iconEl  = toolApprovalPanel.querySelector('.tool-approval-icon');
         const rememberLabel = toolApprovalPanel.querySelector('.choice-tool-name');
         if (titleEl) { titleEl.textContent = `Allow this ${msg.tool || 'tool'} call?`; }
-        if (nameEl)  { nameEl.textContent = msg.summary || `Agent wants to call ${msg.tool || 'a tool'}.`; }
-        if (argsEl) {
-            let detail = '';
-            try {
-                const a = msg.args || {};
-                detail = a.query || a.path || a.command || a.pattern || a.title || a.url || '';
-                if (!detail && Object.keys(a).length) { detail = JSON.stringify(a).slice(0, 140); }
-            } catch (_) {}
-            argsEl.textContent = detail || '';
+        if (nameEl) {
+            const summaryLine = msg.summary ? _firstLine(String(msg.summary).trim()) : '';
+            const line = summaryLine || `Agent wants to call ${msg.tool || 'a tool'}.`;
+            nameEl.textContent = line;
+            nameEl.classList.remove('tool-approval-primary-arg');
         }
+        if (argsEl) { argsEl.textContent = ''; }
         toolApprovalPanel.classList.add('tool-approval-permission');
         if (iconEl) {
             iconEl.innerHTML = '';
@@ -1008,8 +1055,13 @@
             legacyIconEl.style.display = '';
             legacyIconEl.innerHTML = iconSvg;
         }
-        toolApprovalPanel.querySelector('.tool-approval-name').textContent = tool;
-        toolApprovalPanel.querySelector('.tool-approval-args').textContent = String(argPreview).slice(0, 2000);
+        const legacyName = toolApprovalPanel.querySelector('.tool-approval-name');
+        if (legacyName) {
+            legacyName.textContent = tool;
+            legacyName.classList.remove('tool-approval-primary-arg');
+        }
+        const legacyArgs = toolApprovalPanel.querySelector('.tool-approval-args');
+        if (legacyArgs) { legacyArgs.textContent = String(argPreview).slice(0, 2000); }
         toolApprovalPanel.classList.remove('hidden');
         scrollBottom();
     }
@@ -1361,11 +1413,7 @@
                 if (cmd === '/clear') {
                     messagesEl.innerHTML = '';
                     // Re-add welcome screen
-                    messagesEl.innerHTML = `<div id="welcome-screen">
-                        <img class="welcome-logo" src="${_welcomeLogoSrc}" alt="Noteweave" />
-                        <div class="welcome-title">Research with Noteweave</div>
-                        <div class="welcome-sub">Plan research, search papers, analyze literature, and generate experiment plans.</div>
-                    </div>`;
+                    messagesEl.innerHTML = welcomeScreenMarkup();
                     currentSessionMsgs = [];
                     inputEl.focus();
                     return;
@@ -1557,14 +1605,10 @@
                 break;
 
             case 'stream':
-                hideTypingIndicator();
                 appendStream(msg.agent, msg.text);
                 break;
 
             case 'thought': {
-                hideTypingIndicator();
-                finalizeStream();
-
                 // Extract Thought and Action lines
                 const lines = (msg.text || '').split('\n');
                 let thoughtText = '';
@@ -1586,16 +1630,24 @@
                 if (actionText === 'ask_user') { break; }
 
                 if (thoughtText) {
-                    const div = document.createElement('div');
-                    div.className = 'msg nw-response';
-                    div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(thoughtText)}</div>`;
-                    renderPendingKatex(div);
-                    _groupAppend(div);
-                    _lastThoughtDiv = div;
+                    // Keep the waiting / streaming shell: inject thought into the same card
+                    // the stream will fill, instead of finalizeStream() nuking an empty bubble.
+                    if (currentStreamMsg && _isStreamLiveEmpty(currentStreamMsg)) {
+                        injectThoughtIntoStreamCard(thoughtText);
+                    } else {
+                        hideTypingIndicator();
+                        finalizeStream();
+                        const div = document.createElement('div');
+                        div.className = 'msg nw-response';
+                        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(thoughtText)}</div>`;
+                        renderPendingKatex(div);
+                        _groupAppend(div);
+                        _lastThoughtDiv = div;
+                    }
                     _pushSessionMsg({ type: 'thought', agent: msg.agent || '', text: thoughtText });
                 }
 
-                scrollToBottom();
+                scrollBottom({ instant: true });
                 break;
             }
 
@@ -1641,7 +1693,7 @@
                     const argsStr = typeof msg.args === 'string' ? msg.args : JSON.stringify(msg.args || {});
                     appendToolCall(msg.agent || '', msg.tool, argsStr);
                 }
-                scrollToBottom();
+                scrollBottom();
                 break;
             }
 
@@ -1879,38 +1931,79 @@
         }
     }
 
-    function getNextAnswerStatus() {
-        const value = ANSWER_STATUS_STEPS[_answerStatusIndex % ANSWER_STATUS_STEPS.length];
-        _answerStatusIndex += 1;
-        return value;
-    }
-
     function setAnswerCardStatus(root, statusText) {
         if (!root) {
             return;
         }
+        const inner = root.querySelector('.nw-goofy-pill-text');
+        if (inner) {
+            inner.textContent = statusText || STREAMING_WAIT_PHRASES[0];
+            return;
+        }
         const label = root.querySelector('.answer-status-pill');
         if (label) {
-            label.textContent = statusText || 'Thinking…';
+            label.textContent = statusText || STREAMING_WAIT_PHRASES[0];
         }
+    }
+
+    function pickStreamingWaitPhrase() {
+        return STREAMING_WAIT_PHRASES[Math.floor(Math.random() * STREAMING_WAIT_PHRASES.length)];
+    }
+
+    function crossfadeGoofyPhrase(root, newText) {
+        const textEl = root?.querySelector('.nw-goofy-pill-text');
+        if (!textEl || textEl.textContent === newText) {
+            return;
+        }
+        let settled = false;
+        const apply = () => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            textEl.textContent = newText;
+            textEl.classList.remove('nw-goofy-pill-text--out');
+        };
+        textEl.classList.remove('nw-goofy-pill-text--out');
+        void textEl.offsetWidth;
+        textEl.classList.add('nw-goofy-pill-text--out');
+        textEl.addEventListener('transitionend', (e) => {
+            if (e.propertyName === 'opacity') {
+                apply();
+            }
+        }, { once: true });
+        setTimeout(apply, GOOFY_CROSSFADE_MS + 120);
     }
 
     function stopAnswerStatusUpdates(finalStatus) {
-        if (_answerStatusInterval) {
-            clearInterval(_answerStatusInterval);
-            _answerStatusInterval = null;
+        if (_goofyPhraseInterval) {
+            clearInterval(_goofyPhraseInterval);
+            _goofyPhraseInterval = null;
         }
-        if (currentStreamMsg) {
-            setAnswerCardStatus(currentStreamMsg, finalStatus || 'Answer ready');
+        if (currentStreamMsg && typeof finalStatus === 'string' && finalStatus.length > 0) {
+            setAnswerCardStatus(currentStreamMsg, finalStatus);
         }
     }
 
+    /** Slow phrase rotation with opacity crossfade; respects prefers-reduced-motion. */
     function startAnswerStatusUpdates(root) {
         stopAnswerStatusUpdates();
-        setAnswerCardStatus(root, getNextAnswerStatus());
-        _answerStatusInterval = setInterval(() => {
-            setAnswerCardStatus(root, getNextAnswerStatus());
-        }, 1600);
+        const textEl = root?.querySelector('.nw-goofy-pill-text');
+        if (!textEl) {
+            setAnswerCardStatus(root, pickStreamingWaitPhrase());
+            return;
+        }
+        let idx = Math.floor(Math.random() * STREAMING_WAIT_PHRASES.length);
+        textEl.classList.remove('nw-goofy-pill-text--out');
+        textEl.textContent = STREAMING_WAIT_PHRASES[idx];
+        const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+        if (reduceMotion) {
+            return;
+        }
+        _goofyPhraseInterval = setInterval(() => {
+            idx = (idx + 1) % STREAMING_WAIT_PHRASES.length;
+            crossfadeGoofyPhrase(root, STREAMING_WAIT_PHRASES[idx]);
+        }, GOOFY_ROTATE_MS);
     }
 
     // ── DOM helpers ───────────────────────────────────────────────────────────
@@ -1924,11 +2017,9 @@
         if (w) { w.remove(); }
     }
 
-    // Show the animated pill (Analysing… / Pondering… / …) immediately on
-    // user send, instead of the legacy 3-dot indicator. The streaming card
-    // this creates is also `currentStreamMsg`, so when the real answer text
-    // starts arriving via appendStream, it flows into the same container
-    // without a jarring swap.
+    // Streaming placeholder card: same DOM node is adopted by appendStream on
+    // first token — do not call hideTypingIndicator() before appendStream or
+    // the empty card is removed and recreated (visible flash).
     function showTypingIndicator() {
         hideWelcome();
         if (currentStreamMsg) { return; }
@@ -1936,7 +2027,7 @@
         const div = document.createElement('div');
         div.className = 'msg nw-response nw-streaming nw-streaming-placeholder';
         div.dataset.agent = 'orchestrator';
-        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: ANSWER_STATUS_STEPS[0], streaming: true })}</div>`;
+        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { streaming: true })}</div>`;
         _groupAppend(div);
         currentStreamMsg = div;
         _typingIndicatorEl = div;
@@ -1945,20 +2036,47 @@
     }
 
     function hideTypingIndicator() {
-        // Only remove the placeholder if it never got real content.
-        // If appendStream has already written text into it, keep it —
-        // that's now the real streaming message.
-        if (_typingIndicatorEl) {
-            const content = _typingIndicatorEl.querySelector('.answer-content');
-            if (content && !content.textContent.trim()) {
-                stopAnswerStatusUpdates();
-                _typingIndicatorEl.remove();
-                if (currentStreamMsg === _typingIndicatorEl) {
-                    currentStreamMsg = null;
-                }
-            }
-            _typingIndicatorEl = null;
+        // Never remove the streaming card from here — that caused millisecond flashes
+        // when `thought` / `session_snapshot` / etc. ran before the first stream token.
+        // Cleanup is finalizeStream() or explicit error paths only.
+        _typingIndicatorEl = null;
+    }
+
+    function _streamLiveContentEl(root) {
+        return root?.querySelector('.answer-content-live') || null;
+    }
+
+    function _isStreamLiveEmpty(root) {
+        const live = _streamLiveContentEl(root);
+        return !!live && !live.textContent.trim();
+    }
+
+    /** Renders agent "Thought:" into the active streaming row (same bubble as the reply). */
+    function injectThoughtIntoStreamCard(thoughtText) {
+        if (!currentStreamMsg || !thoughtText) {
+            return;
         }
+        const body = currentStreamMsg.querySelector('.msg-body');
+        if (!body) {
+            return;
+        }
+        let slot = body.querySelector('.nw-stream-thought');
+        if (!slot) {
+            slot = document.createElement('div');
+            slot.className = 'nw-stream-thought';
+            const live = _streamLiveContentEl(currentStreamMsg);
+            const shell = currentStreamMsg.querySelector('.nw-streaming-reply-shell');
+            const anchorParent = shell && live && shell.contains(live) ? shell : body;
+            if (live) {
+                anchorParent.insertBefore(slot, live);
+            } else {
+                anchorParent.appendChild(slot);
+            }
+        }
+        const innerHtml = renderFormattedMessage(thoughtText.trim(), { collapsibleHeadings: false });
+        slot.innerHTML = `<div class="nw-thought-body">${innerHtml}</div>`;
+        renderPendingKatex(slot);
+        _lastThoughtDiv = slot;
     }
 
     function resetNoteweaveEventDedup() {
@@ -2168,37 +2286,76 @@
             currentStreamMsg.dataset.agent = agent;
             _typingIndicatorEl = null;   // stop treating it as a placeholder
         } else if (!currentStreamMsg || currentStreamMsg.dataset.agent !== agent) {
-            finalizeStream();
+            let rescuedThoughtBodyHtml = '';
+            if (currentStreamMsg && currentStreamMsg.dataset.agent !== agent && _isStreamLiveEmpty(currentStreamMsg)) {
+                const tb = currentStreamMsg.querySelector('.nw-stream-thought .nw-thought-body');
+                if (tb) {
+                    rescuedThoughtBodyHtml = tb.innerHTML;
+                }
+            }
+            finalizeStream({ discardEmptyShell: true });
             currentStreamMsg = document.createElement('div');
             currentStreamMsg.className = 'msg nw-response nw-streaming nw-streaming-placeholder';
             currentStreamMsg.dataset.agent = agent;
-            currentStreamMsg.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: ANSWER_STATUS_STEPS[0], streaming: true })}</div>`;
+            currentStreamMsg.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { streaming: true })}</div>`;
             _groupAppend(currentStreamMsg);
             startAnswerStatusUpdates(currentStreamMsg);
+            if (rescuedThoughtBodyHtml) {
+                const newBody = currentStreamMsg.querySelector('.msg-body');
+                const liveEl = _streamLiveContentEl(currentStreamMsg);
+                const shell = currentStreamMsg.querySelector('.nw-streaming-reply-shell');
+                const anchor = shell && liveEl && shell.contains(liveEl) ? shell : newBody;
+                if (anchor && liveEl) {
+                    const slot = document.createElement('div');
+                    slot.className = 'nw-stream-thought';
+                    slot.innerHTML = `<div class="nw-thought-body">${rescuedThoughtBodyHtml}</div>`;
+                    anchor.insertBefore(slot, liveEl);
+                    renderPendingKatex(slot);
+                    _lastThoughtDiv = slot;
+                }
+            }
         }
-        const contentEl = currentStreamMsg.querySelector('.answer-content');
+        const contentEl = _streamLiveContentEl(currentStreamMsg) || currentStreamMsg.querySelector('.answer-content');
         if (contentEl) {
             contentEl.textContent += text;
             if (String(text || '').trim().length > 0) {
                 currentStreamMsg.classList.remove('nw-streaming-placeholder');
             }
         }
-        scrollBottom();
+        scrollBottom({ instant: true });
     }
 
-    function finalizeStream() {
-        if (currentStreamMsg) {
-            const body = currentStreamMsg.querySelector('.msg-body');
-            if (body) {
-                stopAnswerStatusUpdates();
+    function finalizeStream(options) {
+        const opts = options || {};
+        const discardEmptyShell = !!opts.discardEmptyShell;
+
+        if (!currentStreamMsg) {
+            if (_currentSwitchRow) { _currentSwitchRow.classList.remove('streaming'); }
+            return;
+        }
+        const body = currentStreamMsg.querySelector('.msg-body');
+        if (!body) {
+            currentStreamMsg = null;
+            if (_currentSwitchRow) { _currentSwitchRow.classList.remove('streaming'); }
+            return;
+        }
+
+        const liveContent = _streamLiveContentEl(currentStreamMsg);
+        const streamRaw = liveContent?.textContent || '';
+        const streamTrim = streamRaw.trim();
+        const thoughtSlot = currentStreamMsg.querySelector('.nw-stream-thought');
+        const thoughtTrim = thoughtSlot?.textContent.trim() || '';
+
+        // No streamed tokens yet
+        if (!streamTrim) {
+            stopAnswerStatusUpdates();
+            if (thoughtTrim && !discardEmptyShell) {
+                // Thought-only turn (no model tokens) — commit without flashing a second shell
                 body.classList.remove('streaming', 'streaming-answer');
                 currentStreamMsg.classList.remove('nw-streaming', 'nw-streaming-placeholder');
-                const liveContent = currentStreamMsg.querySelector('.answer-content');
-                const finalText = liveContent?.textContent || '';
-                if (shouldSuppressNoteweaveStatusText(finalText)) {
+                if (shouldSuppressNoteweaveStatusText(thoughtTrim)) {
                     currentStreamMsg.remove();
-                } else if (_isSearchStatus(finalText)) {
-                    // Silently suppress search status messages
+                } else if (_isSearchStatus(thoughtTrim)) {
                     currentStreamMsg.remove();
                 } else {
                     const rendered = renderAssistantAnswer(finalText);
@@ -2221,12 +2378,42 @@
                     _pushSessionMsg({
                         type: 'agent',
                         agent: currentStreamMsg.dataset.agent || 'agent',
-                        text: finalText,
+                        text: thoughtTrim,
                     });
                 }
+            } else {
+                currentStreamMsg.remove();
             }
             currentStreamMsg = null;
+            if (_currentSwitchRow) { _currentSwitchRow.classList.remove('streaming'); }
+            return;
         }
+
+        stopAnswerStatusUpdates();
+        body.classList.remove('streaming', 'streaming-answer');
+        currentStreamMsg.classList.remove('nw-streaming', 'nw-streaming-placeholder');
+
+        if (shouldSuppressNoteweaveStatusText(streamRaw)) {
+            currentStreamMsg.remove();
+        } else if (_isSearchStatus(streamRaw)) {
+            currentStreamMsg.remove();
+        } else {
+            let sessionText = streamRaw;
+            let inner = renderAssistantAnswer(streamRaw);
+            if (thoughtTrim) {
+                sessionText = `${thoughtTrim}\n\n${streamRaw.trim()}`;
+                inner = `<div class="nw-thought-persist">${thoughtSlot.innerHTML}</div>${inner}`;
+            }
+            body.innerHTML = inner;
+            renderPendingKatex(body);
+            body.classList.add('formatted-answer');
+            currentSessionMsgs.push({
+                type: 'agent',
+                agent: currentStreamMsg.dataset.agent || 'agent',
+                text: sessionText,
+            });
+        }
+        currentStreamMsg = null;
         if (_currentSwitchRow) { _currentSwitchRow.classList.remove('streaming'); }
     }
 
@@ -2475,7 +2662,7 @@
             ? `<div class="plan-rationale">${rationale.replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))}</div>`
             : '';
         block.innerHTML = `
-            <div class="nw-plan-header"><span class="plan-dot"></span><span class="plan-title">Plan</span></div>
+            <div class="nw-plan-header"><span class="plan-title">Plan</span></div>
             ${rationaleHtml}
             ${checklistHtml}
             ${stepsHtml}
@@ -2820,11 +3007,16 @@
         scrollBottom();
     }
 
-    function scrollBottom() {
-        requestAnimationFrame(() => {
+    function scrollBottom(opts) {
+        const instant = !!(opts && opts.instant);
+        if (_scrollBottomRaf) {
+            cancelAnimationFrame(_scrollBottomRaf);
+        }
+        _scrollBottomRaf = requestAnimationFrame(() => {
+            _scrollBottomRaf = null;
             messagesEl.scrollTo({
                 top: messagesEl.scrollHeight,
-                behavior: 'smooth'
+                behavior: instant ? 'auto' : 'smooth',
             });
         });
     }
@@ -3234,10 +3426,16 @@
         let bodyHtml = renderFormattedMessage(extracted.content, { collapsibleHeadings: false });
         bodyHtml = _decorateSourceChips(bodyHtml);
         const contentClass = opts.streaming ? 'answer-content answer-content-live' : 'answer-content';
-        const statusHtml = opts.streaming
-            ? `<div class="answer-status-stack" aria-live="polite"><span class="answer-status-spinner" aria-hidden="true"></span><div class="answer-status-pill">${escapeHtml(opts.statusText || 'Thinking…')}</div></div>`
+        const pillInner = typeof opts.statusText === 'string' && opts.statusText.length
+            ? escapeHtml(opts.statusText)
             : '';
-        return `${statusHtml}<div class="${contentClass}">${bodyHtml}</div>`;
+        const statusHtml = opts.streaming
+            ? `<div class="answer-status-stack nw-streaming-wait" aria-hidden="true"><span class="answer-status-spinner"></span><div class="answer-status-pill nw-goofy-pill"><span class="nw-goofy-pill-text">${pillInner}</span></div></div>`
+            : '';
+        const streamBlock = opts.streaming
+            ? `<div class="nw-streaming-reply-shell"><div class="${contentClass}">${bodyHtml}</div></div>`
+            : `<div class="${contentClass}">${bodyHtml}</div>`;
+        return `${statusHtml}${streamBlock}`;
     }
 
     // ── LaTeX / KaTeX support ────────────────────────────────────────────────

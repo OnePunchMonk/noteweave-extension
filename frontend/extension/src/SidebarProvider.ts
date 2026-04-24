@@ -1100,8 +1100,14 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     <div id="messages">
       <div id="welcome-screen">
         <img class="welcome-logo" src="${wordmarkUri}" alt="Noteweave" />
-        <div class="welcome-title">Research with Noteweave</div>
-        <div class="welcome-sub">Plan research, search papers, analyze literature, and generate experiment plans.</div>
+        <div class="welcome-prompts-wrap">
+          <p class="welcome-try-heading" id="welcome-try-heading">Try these:</p>
+          <div class="welcome-starters" role="group" aria-labelledby="welcome-try-heading">
+            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Create an experiment plan"><span class="welcome-starter-label">Create an experiment plan</span><span class="welcome-starter-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span></button>
+            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Research on business goal"><span class="welcome-starter-label">Research on business goal</span><span class="welcome-starter-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span></button>
+            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Find scholarly papers on a specific topic and summarize the most relevant findings."><span class="welcome-starter-label">Find papers on a specific topic</span><span class="welcome-starter-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span></button>
+          </div>
+        </div>
       </div>
     </div>
 
