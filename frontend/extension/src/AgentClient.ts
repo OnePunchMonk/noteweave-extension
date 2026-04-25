@@ -52,6 +52,7 @@ const DISCONNECT_NOTIFY_THRESHOLD = 4;
 const BUFFERED_TYPES = new Set([
     'agent_switch', 'thought', 'action', 'stream', 'done', 'error',
     'user_message', 'draft_section', 'tool_call', 'tool_result', 'quota_exceeded',
+    'paper_progress', 'context_usage',
 ]);
 
 export class AgentClient {
@@ -264,7 +265,10 @@ export class AgentClient {
     }
 
     /** Start a pipeline run. */
-    async runPipeline(message: string): Promise<void> {
+    async runPipeline(
+        message: string,
+        opts: { modelOverrides?: Record<string, string> } = {},
+    ): Promise<void> {
         console.log(`[NW] runPipeline: ${message.slice(0, 80)}`);
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
             const ok = await this.connectWs();
@@ -275,7 +279,11 @@ export class AgentClient {
         }
         const scan = await this._scanWorkspace();
         this.sendWs({ type: 'workspace_path', path: this.workspacePath, workspace_summary: scan });
-        this.sendWs({ type: 'message', text: message });
+        const payload: any = { type: 'message', text: message };
+        if (opts.modelOverrides && Object.keys(opts.modelOverrides).length > 0) {
+            payload.model_overrides = opts.modelOverrides;
+        }
+        this.sendWs(payload);
         this._pipelineActive = true;
     }
 
@@ -325,6 +333,14 @@ export class AgentClient {
     sendStop(): void {
         console.log('[NW] sendStop');
         this.sendWs({ type: 'stop' }); this._pipelineActive = false;
+    }
+
+    /** Request immediate compaction of the conversation history. The
+     *  backend will summarize older turns into `session.state['history_summary']`
+     *  and emit a `context_usage` event so the meter drops back. */
+    sendCompactRequest(): void {
+        console.log('[NW] sendCompactRequest');
+        this.sendWs({ type: 'compact' });
     }
 
     /**

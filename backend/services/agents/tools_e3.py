@@ -51,7 +51,15 @@ async def run_e3_critic(
 
         # Pass 2 runs in the executor thread; marshal chunks back to the
         # main loop so we can await session.send_stream safely.
+        # NOTE: this callback also doubles as our cancellation hook.
+        # The base agent loop only checks is_cancelled() between LLM
+        # calls, but a single E3 streaming call can take 60+ seconds —
+        # if we don't bail mid-stream the user's Stop press is silently
+        # ignored. Raising here propagates up through the LLM provider's
+        # on_chunk dispatch and aborts the executor task.
         def _on_pass2_chunk(chunk: str) -> None:
+            if session.store.is_cancelled():
+                raise asyncio.CancelledError("E3 stream cancelled by user")
             if not chunk:
                 return
             try:
@@ -86,6 +94,11 @@ async def run_e3_critic(
         return await _llm_fallback_review(session, text)
 
     except Exception as e:
+        # If cancellation surfaced here (raised from _on_pass2_chunk), don't
+        # silently fall back to the LLM critic — the user pressed Stop.
+        if session.store.is_cancelled() or "cancelled by user" in str(e).lower():
+            logger.info("E3 review cancelled by user")
+            return "Analysis stopped."
         logger.exception("E3 review failed")
         return await _llm_fallback_review(session, text)
 

@@ -2,7 +2,7 @@
   "name": "noteweave",
   "displayName": "Noteweave",
   "description": "AI research agent: hypothesis → experiments → paper, inside VSCode.",
-  "version": "0.2.14",
+  "version": "0.2.18",
   "publisher": "noteweave",
   "icon": "media/icon.png",
   "repository": {
@@ -55,12 +55,12 @@
       "properties": {
         "noteweave.serverUrl": {
           "type": "string",
-          "default": "http://localhost:7432",
+          "default": "https://api.noteweave.io",
           "description": "Noteweave backend server URL (wss:// for WebSocket)"
         },
         "noteweave.dashboardUrl": {
           "type": "string",
-          "default": "http://localhost:3000",
+          "default": "https://apps.noteweave.io",
           "description": "Noteweave dashboard URL (for sign in / sign up)"
         }
       }
@@ -68,9 +68,10 @@
   },
   "packageManager": "pnpm@10.33.0",
   "scripts": {
-    "vscode:prepublish": "pnpm run compile",
+    "vscode:prepublish": "pnpm run build:lab && pnpm run compile",
     "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./"
+    "watch": "tsc -watch -p ./",
+    "build:lab": "bash scripts/build-pixel-lab.sh"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

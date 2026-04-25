@@ -57,6 +57,18 @@ class BaseSession(ABC):
     async def send_stream(self, agent: str, text: str) -> None: ...
 
     @abstractmethod
+    async def send_paper_progress(
+        self, *, slug: str, title: str, phase: str,
+        percent: int = 0, md_path: str = "",
+    ) -> None: ...
+
+    @abstractmethod
+    async def send_context_usage(
+        self, *, tokens_used: int, tokens_limit: int,
+        compacting: bool = False,
+    ) -> None: ...
+
+    @abstractmethod
     async def send_done(self, message: str = "Research complete.") -> None: ...
 
     @abstractmethod
@@ -179,6 +191,41 @@ class RedisSession(BaseSession):
     async def send_stream(self, agent: str, text: str) -> None:
         self.store.update_runtime(status="running", current_agent=agent)
         self._publish({"type": "stream", "agent": agent, "text": text})
+
+    async def send_paper_progress(
+        self, *, slug: str, title: str, phase: str,
+        percent: int = 0, md_path: str = "",
+    ) -> None:
+        """Emit a per-paper progress event for the loading-bar tray UI.
+
+        phase: "start" | "progress" | "done" | "error"
+        percent: 0-100, monotonic per slug
+        md_path: workspace-relative path written when phase=="done"
+        """
+        self._publish({
+            "type": "paper_progress",
+            "slug": slug,
+            "title": title,
+            "phase": phase,
+            "percent": int(percent),
+            "md_path": md_path,
+        })
+
+    async def send_context_usage(
+        self, *, tokens_used: int, tokens_limit: int,
+        compacting: bool = False,
+    ) -> None:
+        """Emit a context-usage event for the meter UI."""
+        used = max(0, int(tokens_used))
+        limit = max(1, int(tokens_limit))
+        pct = max(0, min(100, int(round((used / limit) * 100))))
+        self._publish({
+            "type": "context_usage",
+            "tokens_used": used,
+            "tokens_limit": limit,
+            "percent": pct,
+            "compacting": bool(compacting),
+        })
 
     async def send_done(self, message: str = "Research complete.") -> None:
         logger.info("[worker:%s] Pipeline done: %s", self.session_id, message)

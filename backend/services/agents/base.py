@@ -16,6 +16,7 @@ from services.agents.types import Tool, AgentResult  # noqa: F401 — re-exporte
 from services.agents.prompts.base import build_system_prompt
 from services.tools.common import plan_tool, plan_update_tool
 from services.tools.filesystem import file_tools, write_file_tool, bash_tool, finish_tool
+from services.tools.memory import read_memory_tool, write_memory_tool
 from services.tools.web import read_url_tool
 from utils.llm_utils import GENERAL_MODEL, CODING_MODEL
 
@@ -36,6 +37,9 @@ _UNGATED_TOOLS = {
     "route_to_agent", "run_continuation",
     # Brief finalization just persists a structured dict — no IO.
     "finalize_brief",
+    # Per-session memory — read/append to .noteweave/memory.md is bookkeeping
+    # for context continuity, not a user-visible side effect.
+    "read_memory", "write_memory",
 }
 
 logger = logging.getLogger(__name__)
@@ -65,6 +69,26 @@ class ReACTAgent:
         self.session = session
         self._tools: dict[str, Tool] = {}
 
+        # Per-agent model override. The frontend settings panel writes
+        # `model_overrides: {scoping: "gpt-5.4", exploration: "gpt-5.5", ...}`
+        # to session state on connect. Apply the matching entry now so the
+        # rest of __init__ + the LLM call sites see a consistent model.
+        # Provider is derived from the model id prefix — picking a Claude
+        # model on an OpenAI-default agent automatically routes through the
+        # Anthropic path.
+        overrides = (session.state.get("model_overrides") or {}) if session else {}
+        override_model = (overrides.get(self.name) or "").strip()
+        if override_model:
+            self.model_id = override_model
+            self.llm_provider = (
+                "anthropic" if override_model.lower().startswith("claude") else "openai"
+            )
+        else:
+            # Default to the constants for this provider. The OpenAI/Anthropic
+            # call sites still reference GENERAL_MODEL / CODING_MODEL when
+            # `self.model_id` is empty, preserving prior behavior.
+            self.model_id = ""
+
         if self.enable_read_file:
             for t in file_tools():
                 self.register_tool(t)
@@ -75,6 +99,10 @@ class ReACTAgent:
         # read_url is universal — every agent can fetch a URL's text, chunked
         # via offset/limit. Uses Tavily /extract primary, raw HTML fallback.
         self.register_tool(read_url_tool())
+        # Persistent per-session memory — every agent can read/write
+        # .noteweave/memory.md to carry durable context across turns.
+        self.register_tool(read_memory_tool(self.name))
+        self.register_tool(write_memory_tool(self.name))
         self.register_tool(finish_tool())
         if self.enable_plan:
             self.register_tool(plan_tool(self.name))
@@ -303,11 +331,75 @@ class ReACTAgent:
 
         return observation
 
+    # ── Context-usage meter + compaction trigger ─────────────────────────────
+
+    async def _after_llm_usage(
+        self, input_tokens: int, output_tokens: int, model: str,
+    ) -> None:
+        """Publish a context_usage event and run compaction if we're over
+        threshold. Called from both the OpenAI and Anthropic paths after
+        every LLM call. Fire-and-forget — never raises.
+
+        `model` is the exact model id we just called; the per-model
+        context limit comes from MODEL_CONTEXT_LIMITS so the ring shows
+        the right denominator for whichever provider this agent uses.
+        """
+        from utils.llm_utils import COMPACT_AT_FRACTION, context_limit_for_model
+
+        used = int(input_tokens or 0)
+        if used <= 0:
+            return
+
+        limit = context_limit_for_model(model)
+
+        # Track session-level rolling input usage. Per-call input counts are
+        # not cumulative — each LLM call sees only the prompt sent for that
+        # call. We treat the most recent input_tokens as the meter value
+        # because that's literally what's sitting in the model's context
+        # right now. (After compaction, the next call's input_tokens will
+        # drop because the prompt got shorter.)
+        try:
+            await self.session.send_context_usage(
+                tokens_used=used, tokens_limit=limit,
+            )
+        except Exception:
+            pass
+
+        # Trigger compaction when we cross the threshold. Idempotent — the
+        # compactor reads current history every time, so if this races with
+        # another trigger it just re-summarizes.
+        if used >= int(limit * COMPACT_AT_FRACTION):
+            # Avoid back-to-back compaction on every call once over threshold —
+            # only compact if we've added meaningful new content since the last
+            # one (≥10K input tokens).
+            last_at = int(self.session.state.get("history_summary_at_tokens", 0) or 0)
+            if used - last_at < 10_000:
+                return
+            try:
+                await self.session.send_context_usage(
+                    tokens_used=used, tokens_limit=limit, compacting=True,
+                )
+                from utils.compaction import compact_history
+                summary = await compact_history(self.session)
+                if summary:
+                    self.session.state["history_summary_at_tokens"] = used
+                    # After compaction, the meter shows the post-compaction
+                    # estimate (summary + 2 recent turns). Best-effort guess
+                    # — accurate count comes on the next real LLM call.
+                    estimate = max(2_000, len(summary) // 4 + 4_000)
+                    await self.session.send_context_usage(
+                        tokens_used=estimate, tokens_limit=limit,
+                    )
+            except Exception:
+                pass
+
     # ── OpenAI loop ──────────────────────────────────────────────────────────
 
     async def _run_openai(self, task: str) -> AgentResult:
         import asyncio
         from utils.llm_utils import _openai_client, _resolve_key
+        # Resolve once: per-agent override wins, otherwise the module default.
+        model_id = self.model_id or GENERAL_MODEL
 
         system_prompt = self._build_system_prompt()
         tools_schema = self._openai_tools()
@@ -345,18 +437,28 @@ class ReACTAgent:
             # via the `stream` WS event type. Tool-call fragments arrive
             # interleaved with text deltas; we buffer them and only invoke
             # tools after the stream closes.
+            #
+            # gpt-5 / gpt-5-mini / gpt-5-nano / gpt-5.5 reject any non-default
+            # temperature ("Unsupported value: 'temperature' does not support
+            # 0.7 with this model"). Pass it conditionally.
+            from utils.llm_utils import supports_custom_temperature
+            include_temp = supports_custom_temperature(model_id)
+
             def _open_stream(msgs=messages, tc=tool_choice):
                 import time
                 client = _openai_client(api_key)
                 last_err = None
                 for attempt in range(5):
                     try:
-                        return client.chat.completions.create(
-                            model=GENERAL_MODEL, messages=msgs,
-                            tools=tools_schema, tool_choice=tc, temperature=0.7,
+                        kwargs: dict = dict(
+                            model=model_id, messages=msgs,
+                            tools=tools_schema, tool_choice=tc,
                             stream=True,
                             stream_options={"include_usage": True},
                         )
+                        if include_temp:
+                            kwargs["temperature"] = 0.7
+                        return client.chat.completions.create(**kwargs)
                     except Exception as e:
                         last_err = e
                         if attempt < 4:
@@ -391,6 +493,17 @@ class ReACTAgent:
 
             stream_iter = iter(stream)
             while True:
+                # Mid-stream cancellation. Without this Stop only takes
+                # effect at iteration boundaries, which can be 30+ seconds
+                # away on a long answer. Closing the iterator drops the
+                # underlying HTTP connection.
+                if self.session.store.is_cancelled():
+                    log.info("agent.stream_cancelled", agent=self.name, provider="openai")
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+                    return AgentResult(output="Pipeline stopped by user.", error="")
                 chunk, done = await loop.run_in_executor(None, _next_chunk, stream_iter)
                 if done:
                     break
@@ -436,19 +549,22 @@ class ReACTAgent:
             # Log token usage (include_usage gives us a final usage chunk)
             if usage_data:
                 from utils.llm_utils import log_token_usage
+                in_t = getattr(usage_data, "prompt_tokens", 0) or 0
+                out_t = getattr(usage_data, "completion_tokens", 0) or 0
                 await log_token_usage(
                     user_id=self.session.user.get("user_id", ""),
                     session_id=self.session.session_id,
                     agent=self.name,
-                    model=GENERAL_MODEL,
-                    input_tokens=getattr(usage_data, "prompt_tokens", 0) or 0,
-                    output_tokens=getattr(usage_data, "completion_tokens", 0) or 0,
+                    model=model_id,
+                    input_tokens=in_t,
+                    output_tokens=out_t,
                 )
+                await self._after_llm_usage(in_t, out_t, model_id)
                 log.info(
                     "llm.call",
                     agent=self.name,
                     provider="openai",
-                    model=GENERAL_MODEL,
+                    model=model_id,
                     input_tokens=getattr(usage_data, "prompt_tokens", 0) or 0,
                     output_tokens=getattr(usage_data, "completion_tokens", 0) or 0,
                     duration_ms=llm_ms,
@@ -456,7 +572,7 @@ class ReACTAgent:
                     streamed=True,
                 )
             else:
-                log.info("llm.call", agent=self.name, provider="openai", model=GENERAL_MODEL, duration_ms=llm_ms, iteration=i, streamed=True)
+                log.info("llm.call", agent=self.name, provider="openai", model=model_id, duration_ms=llm_ms, iteration=i, streamed=True)
 
             # Materialize the streamed result into the shape the rest of the
             # loop expects (mirrors the old non-streaming response).
@@ -553,6 +669,8 @@ class ReACTAgent:
         import asyncio
         import anthropic
         from utils.llm_utils import _resolve_key
+        # Per-agent override wins, otherwise default Sonnet 4.6.
+        model_id = self.model_id or CODING_MODEL
 
         system_prompt = self._build_system_prompt()
         tools_schema = self._anthropic_tools()
@@ -602,7 +720,7 @@ class ReACTAgent:
                     stop_reason = None
 
                     async with client.messages.stream(
-                        model=CODING_MODEL,
+                        model=model_id,
                         max_tokens=16384,
                         system=system_prompt,
                         messages=messages,
@@ -611,6 +729,11 @@ class ReACTAgent:
                         temperature=0.7,
                     ) as stream:
                         async for event in stream:
+                            # Mid-stream cancellation — exit the async-for
+                            # so the context manager closes the connection.
+                            if self.session.store.is_cancelled():
+                                log.info("agent.stream_cancelled", agent=self.name, provider="anthropic")
+                                return AgentResult(output="Pipeline stopped by user.", error="")
                             # content_block_delta events carry text / input_json fragments
                             if event.type == "content_block_delta":
                                 delta = event.delta
@@ -656,15 +779,16 @@ class ReACTAgent:
                     user_id=self.session.user.get("user_id", ""),
                     session_id=self.session.session_id,
                     agent=self.name,
-                    model=CODING_MODEL,
+                    model=model_id,
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
                 )
+                await self._after_llm_usage(input_tokens, output_tokens, model_id)
                 log.info(
                     "llm.call",
                     agent=self.name,
                     provider="anthropic",
-                    model=CODING_MODEL,
+                    model=model_id,
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
                     duration_ms=llm_ms,
@@ -672,7 +796,7 @@ class ReACTAgent:
                     streamed=True,
                 )
             else:
-                log.info("llm.call", agent=self.name, provider="anthropic", model=CODING_MODEL, duration_ms=llm_ms, iteration=i, streamed=True)
+                log.info("llm.call", agent=self.name, provider="anthropic", model=model_id, duration_ms=llm_ms, iteration=i, streamed=True)
 
             messages.append({"role": "assistant", "content": assistant_content})
 

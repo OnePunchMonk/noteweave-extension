@@ -492,6 +492,35 @@ class AsyncSessionStore:
     async def clear_cancelled(self) -> None:
         await self.redis.delete(cancelled_key(self.session_id))
 
+    async def set_model_overrides(self, overrides: dict) -> None:
+        """Merge per-agent model overrides into the persisted pipeline state.
+
+        The agent loop (RedisSession.__init__ via load_pipeline_state) reads
+        `state['model_overrides']` and applies the matching entry to each
+        agent on init. Format: {agent_name: model_id} e.g. {"scoping": "gpt-5.5"}.
+        Pass an empty dict / None to clear the overrides.
+        """
+        from core.session_store import pipeline_state_key  # local self-import safe
+        key = pipeline_state_key(self.session_id)
+        raw = await self.redis.get(key)
+        try:
+            current = json.loads(raw) if raw else {}
+        except Exception:
+            current = {}
+        # Drop blanks so we don't pin non-existent models.
+        clean: dict[str, str] = {}
+        if isinstance(overrides, dict):
+            for agent, model in overrides.items():
+                m = (str(model) if model is not None else "").strip()
+                a = (str(agent) if agent is not None else "").strip()
+                if a and m:
+                    clean[a] = m
+        if clean:
+            current["model_overrides"] = clean
+        else:
+            current.pop("model_overrides", None)
+        await self.redis.set(key, json.dumps(current), ex=SESSION_TTL)
+
     async def push_observation(self, result: Any) -> None:
         if isinstance(result, dict):
             result = json.dumps(result)

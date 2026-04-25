@@ -28,6 +28,14 @@ class OrchestratorAgent(ReACTAgent):
 
     def __init__(self, session) -> None:
         super().__init__(session)
+        # Orchestrator only makes routing decisions — it never writes long
+        # answers, never analyzes papers. Use the cheapest gpt-5 model so
+        # auto-mode routing is near-free. Picker doesn't expose this; it's
+        # internal. If the user already pinned an override (unusual but
+        # possible via a future power-user surface), respect that.
+        if not self.model_id:
+            self.model_id = "gpt-5-nano"
+            self.llm_provider = "openai"
         self._agent_registry: dict = {}
 
         # route_to_agent needs custom execute (accesses agent registry)

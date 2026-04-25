@@ -62,9 +62,13 @@ def run_pipeline_job(session_id: str, message: str, user: dict) -> None:
         # Persist error to Redis buffer so it survives WS drops and is
         # replayed on reconnect. append_event writes to msg_buffer first
         # (reliable), then publishes to the live channel (best-effort).
+        # NEVER include the exception text in the user-facing message —
+        # it's been a source of prompt-fragment / key leaks. Real details
+        # are in the structured log line above.
+        from services.pipeline import SAFE_USER_ERROR_MESSAGE
         try:
             store.append_event(
-                {"type": "error", "message": f"Pipeline failed: {e}"},
+                {"type": "error", "message": SAFE_USER_ERROR_MESSAGE},
                 publish_live=True,
             )
         except Exception as buf_exc:

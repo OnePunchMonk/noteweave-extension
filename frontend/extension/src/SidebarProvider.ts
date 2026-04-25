@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { AgentClient } from './AgentClient';
+import { PixelLabPanel } from './PixelLabPanel';
 import { track, identify, clearIdentity } from './analytics';
 
 const SECRET_TOKEN = 'noteweave.authToken';
@@ -150,6 +151,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         if (this.client) {
             await this.client.switchSession(newSessionId);
         }
+        // New session → wipe characters from the lab too (no-op when closed).
+        try { PixelLabPanel.onSessionReset(); } catch { /* never break the chat path */ }
     }
 
     // ── Client-side chat history helpers ─────────────────────────────────────
@@ -297,6 +300,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     }
 
                     const agent = msg.target_agent ?? 'auto';
+                    const modelOverrides = (msg.model_overrides && typeof msg.model_overrides === 'object')
+                        ? msg.model_overrides as Record<string, string>
+                        : undefined;
 
                     track(this.context, 'pipeline_started', { agent });
 
@@ -304,10 +310,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     // and routes correctly (new job vs user answer to running agent)
                     if (agent !== 'auto') {
                         // Specific agent selected → direct call (skip orchestrator)
-                        await this.client?.runPipeline(`[DIRECT:${agent}] ${messageWithFiles}`);
+                        await this.client?.runPipeline(`[DIRECT:${agent}] ${messageWithFiles}`, { modelOverrides });
                     } else {
                         // auto mode → server decides: new job or route to running pipeline
-                        await this.client?.runPipeline(messageWithFiles);
+                        await this.client?.runPipeline(messageWithFiles, { modelOverrides });
                     }
                     break;
                 }
@@ -517,6 +523,19 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
                 case 'voice_stop':
                     await this._stopVoiceRecording();
+                    break;
+
+                case 'open_lab':
+                    PixelLabPanel.show(this.context.extensionPath);
+                    break;
+
+                case 'request_compact':
+                    // User clicked the context-meter ring → ask the backend
+                    // to summarize older turns now (don't wait for the 75%
+                    // threshold). Forwarded over WS as a typed message.
+                    if (this.client) {
+                        this.client.sendCompactRequest();
+                    }
                     break;
 
                 case 'open_file': {
@@ -867,6 +886,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             } else if ((msg as any).type === 'error') {
               track(this.context, 'pipeline_errored', { message: String((msg as any).message || '').slice(0, 200) });
             }
+            // Mirror to the Pixel Lab panel (no-op when the panel is closed).
+            try { PixelLabPanel.onAgentEvent(msg as any); } catch { /* never break the chat path */ }
             this._postToWebview(msg);
           },
             workspacePath,
@@ -1025,6 +1046,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       <span id="chat-pill-badge" title="Current research domain pill"></span>
       <span id="status-badge" class="hidden" title="All services are operational"><span class="status-badge-dot"></span>Operational</span>
       <div class="header-right">
+        <button id="btn-open-lab" class="header-icon-btn" title="Open Lab — watch your agents work"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/></svg></button>
         <button id="btn-new-chat" class="header-icon-btn" title="New session"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
         <div class="more-menu-wrap">
           <button id="btn-more" class="header-icon-btn" title="More options"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
@@ -1032,6 +1054,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             <div class="more-menu-item" id="btn-status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg><span>Pipeline Status</span></div>
             <div class="more-menu-item" id="btn-history"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span>Session History</span></div>
             <div class="more-menu-item" id="btn-keys"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span>API Keys</span></div>
+            <div class="more-menu-item" id="btn-agent-models"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6"/><path d="M12 16v6"/><path d="M4.93 4.93l4.24 4.24"/><path d="M14.83 14.83l4.24 4.24"/><path d="M2 12h6"/><path d="M16 12h6"/><path d="M4.93 19.07l4.24-4.24"/><path d="M14.83 9.17l4.24-4.24"/></svg><span>Agent Models</span></div>
             <div class="more-menu-item" id="btn-login"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg><span>Login</span></div>
           </div>
         </div>
@@ -1059,6 +1082,45 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         <div class="keys-footer">
           <span id="keys-status"></span>
           <button id="btn-save-keys">Save</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Agent Models panel -->
+    <div id="agent-models-panel" class="hidden panel-overlay">
+      <div class="panel-header">
+        <span class="panel-title">Agent Models</span>
+        <div class="panel-header-actions">
+          <button class="panel-close-btn" data-panel="agent-models-panel" title="Close"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div class="agent-models-hint">Pick the model each agent uses. Defaults are tuned for the typical task — tweak if you want faster, smarter, or longer-context.</div>
+        <label class="agent-model-row">
+          <span class="agent-model-name">Scoping</span>
+          <select id="model-scoping" class="agent-model-select">
+            <option value="gpt-5-nano">Fast (gpt-5-nano)</option>
+            <option value="gpt-5.4" selected>Balanced (gpt-5.4)</option>
+            <option value="gpt-5.5">Smart (gpt-5.5)</option>
+            <option value="claude-sonnet-4-6">Long-context (sonnet-4-6)</option>
+          </select>
+        </label>
+        <label class="agent-model-row">
+          <span class="agent-model-name">Exploration</span>
+          <select id="model-exploration" class="agent-model-select">
+            <option value="gpt-5-nano">Fast (gpt-5-nano)</option>
+            <option value="gpt-5.4" selected>Balanced (gpt-5.4)</option>
+            <option value="gpt-5.5">Smart (gpt-5.5)</option>
+            <option value="claude-sonnet-4-6">Long-context (sonnet-4-6)</option>
+          </select>
+        </label>
+        <div class="agent-model-row disabled">
+          <span class="agent-model-name">Execution</span>
+          <span class="agent-model-coming-soon">Coming soon</span>
+        </div>
+        <div class="keys-footer">
+          <span id="agent-models-status"></span>
+          <button id="btn-save-agent-models">Save</button>
         </div>
       </div>
     </div>
@@ -1150,6 +1212,14 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         <button id="btn-tool-deny" class="hidden"></button>
       </div>
     </div>
+      <!-- Paper analysis tray — loading bars per paper, click to open .md when done -->
+      <div id="paper-tray" class="hidden" aria-label="Paper analysis progress">
+        <button id="paper-tray-toggle" class="paper-tray-toggle" type="button" aria-expanded="true">
+          <svg class="paper-tray-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          <span class="paper-tray-summary"></span>
+        </button>
+        <div id="paper-tray-list" class="paper-tray-list"></div>
+      </div>
       <div id="file-chips" class="hidden"></div>
       <div class="input-text-row">
         <textarea id="input" placeholder="What do you want to research?" rows="2"></textarea>
@@ -1194,6 +1264,25 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             </div>
           </div>
           <span id="file-context" class="file-context hidden" title="Current file context"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13H8"/><path d="M16 17H8"/><path d="M16 13h-2"/></svg><span id="file-context-text"></span></span>
+          <span id="ctx-meter" class="ctx-meter idle" aria-label="Context usage" tabindex="0">
+            <svg class="ctx-meter-ring" width="14" height="14" viewBox="0 0 16 16">
+              <circle class="ctx-meter-track" cx="8" cy="8" r="6" fill="none" stroke-width="2"/>
+              <circle class="ctx-meter-fill"  cx="8" cy="8" r="6" fill="none" stroke-width="2"
+                stroke-dasharray="37.7" stroke-dashoffset="37.7" stroke-linecap="round"
+                transform="rotate(-90 8 8)"/>
+            </svg>
+            <span class="ctx-meter-pct">0%</span>
+            <div id="ctx-meter-tooltip" class="ctx-meter-tooltip" role="tooltip" aria-hidden="true">
+              <div class="ctx-meter-tooltip-status"></div>
+              <div class="ctx-meter-tooltip-hint">Click to compact now.</div>
+              <div class="ctx-meter-tooltip-bar"><div class="ctx-meter-tooltip-bar-fill"></div></div>
+              <div class="ctx-meter-tooltip-stats">
+                <span class="ctx-meter-tooltip-used">0</span>
+                <span class="ctx-meter-tooltip-sep">/</span>
+                <span class="ctx-meter-tooltip-limit">— tokens</span>
+              </div>
+            </div>
+          </span>
         </div>
         <div class="input-right-actions">
           <div class="mode-select-wrap">

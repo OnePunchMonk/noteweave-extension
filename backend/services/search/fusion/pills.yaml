@@ -35,13 +35,9 @@ fusion_pills:
         - cs.NE
         - cs.RO
         - stat.ML
-      biorxiv:
-        - bioinformatics
-        - systems-biology
-      medrxiv:
-        - Health Informatics
-      chemrxiv:
-        - Theoretical and Computational Chemistry
+      # s2 + huggingface are auto-added by fusion.py for AI queries.
+      # bio/med/chem rxiv intentionally omitted — they dilute AI search
+      # results with off-topic preprints. AI ⊂ {arxiv, openalex, s2, huggingface}.
 
   - key: computer_science
     label: "Computer Science & Software Engineering"

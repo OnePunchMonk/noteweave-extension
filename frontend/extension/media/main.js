@@ -181,6 +181,14 @@
     const keyS2         = document.getElementById('key-s2');
     const modeRadios    = document.querySelectorAll('input[name="keys-mode"]');
 
+    // Agent Models panel elements
+    const btnAgentModels      = document.getElementById('btn-agent-models');
+    const agentModelsPanel    = document.getElementById('agent-models-panel');
+    const modelScopingSel     = document.getElementById('model-scoping');
+    const modelExplorationSel = document.getElementById('model-exploration');
+    const btnSaveAgentModels  = document.getElementById('btn-save-agent-models');
+    const agentModelsStatus   = document.getElementById('agent-models-status');
+
     // History panel elements
     const btnHistory    = document.getElementById('btn-history');
     const historyPanel  = document.getElementById('history-panel');
@@ -260,6 +268,13 @@
     const GOOFY_CROSSFADE_MS = 700;
     let _goofyPhraseInterval = null;
     let _scrollBottomRaf = null;
+    // True when the user is currently pinned to the bottom of the chat.
+    // Updated on every scroll event; gates auto-scroll during streaming so
+    // we don't yank them down while they're reading earlier content.
+    let _userAtBottom = true;
+    // Pixels of slack — if within this distance of the bottom we still
+    // count as "at bottom" (smooth scroll, sub-pixel rounding, etc.).
+    const _SCROLL_PIN_SLOP_PX = 64;
 
     // ── Pipeline bar ──────────────────────────────────────────────────────────
     const AGENT_TO_STAGE = {
@@ -505,32 +520,90 @@
         vscode.postMessage({ type: 'list_chats_request' });
     }
 
-    // Streamed text often concatenates chunks without the blank lines markdown
-    // needs. On re-render (history replay), each "N. " line without a blank
-    // line before it starts a NEW <ol start="1">, so a 12-item list renders as
-    // "1, 1, 1, 1" instead of "1..12". Inject a blank line before any ordered-
-    // list item that follows a non-list / non-blank line so markdown-it sees a
-    // single list. Harmless on text that was already well-formed.
+    // LLMs (especially smaller variants) regularly emit "1. foo\n\n1. bar\n\n1. baz"
+    // even when the prompt forbids it — the blank lines split markdown into
+    // separate one-item ordered lists, so the rendered output is "1.\n1.\n1."
+    // instead of "1.\n2.\n3.". This rewriter detects those broken sequences
+    // and renumbers them in-place.
+    //
+    // Heuristic: walk lines; whenever we see two ordered-list items in a row
+    // (allowing intervening blank/indented continuation lines) where the
+    // numbering doesn't strictly increment, rebuild the sequence as 1..N.
+    // Conservative — only touches groups of ≥2 numbered items.
     function _normalizeStoredMarkdown(text) {
         if (!text || typeof text !== 'string') { return text || ''; }
         const lines = text.split('\n');
-        const out = [];
-        const orderedItem = /^\s*\d+\.\s+\S/;
+        const orderedItem = /^(\s*)(\d+)\.\s+(\S.*)$/;
+
+        // Pass 1: tag each line with whether it's an ordered-list item, plus
+        // its indent + content. Group consecutive items (allowing blank lines
+        // and indented continuations between them) into runs.
+        const runs = [];   // [{startIdx, endIdx, items: [{lineIdx, indent, content}]}]
+        let cur = null;
         for (let i = 0; i < lines.length; i++) {
-            const line = lines[i];
-            if (i > 0 && orderedItem.test(line)) {
-                const prev = lines[i - 1];
-                const prevIsBlank = prev.trim() === '';
-                const prevIsOrdered = orderedItem.test(prev);
-                // Continuation lines of the previous list item (indented) are fine.
-                const prevIsIndented = /^\s{2,}\S/.test(prev);
-                if (!prevIsBlank && !prevIsOrdered && !prevIsIndented) {
-                    out.push('');
+            const m = orderedItem.exec(lines[i]);
+            if (m) {
+                if (!cur) {
+                    cur = { startIdx: i, endIdx: i, items: [] };
+                    runs.push(cur);
                 }
+                cur.items.push({ lineIdx: i, indent: m[1] || '', content: m[3] });
+                cur.endIdx = i;
+                continue;
             }
-            out.push(line);
+            // Allow blank lines and indented continuations to belong to the run
+            // (don't break it). Anything else closes the run.
+            if (cur) {
+                const blank = lines[i].trim() === '';
+                const indented = /^\s{2,}\S/.test(lines[i]);
+                if (blank || indented) {
+                    cur.endIdx = i;
+                    continue;
+                }
+                cur = null;
+            }
         }
-        return out.join('\n');
+
+        // Pass 2: for each run with ≥2 items where numbering isn't strictly
+        // 1, 2, 3, …, rewrite as 1..N. Strictly: items[k] should be k+1.
+        const out = lines.slice();
+        for (const run of runs) {
+            if (run.items.length < 2) { continue; }
+            let needsFix = false;
+            for (let k = 0; k < run.items.length; k++) {
+                const expected = k + 1;
+                const actual = parseInt(orderedItem.exec(lines[run.items[k].lineIdx])[2], 10);
+                if (actual !== expected) { needsFix = true; break; }
+            }
+            if (!needsFix) { continue; }
+            // Rewrite each numbered line. Also collapse double blank lines
+            // BETWEEN items to a single blank line so markdown-it joins them
+            // into one <ol> instead of N separate ones.
+            for (let k = 0; k < run.items.length; k++) {
+                const it = run.items[k];
+                const m = orderedItem.exec(lines[it.lineIdx]);
+                out[it.lineIdx] = `${m[1]}${k + 1}. ${m[3]}`;
+            }
+        }
+
+        // Pass 3: collapse blank lines that sit between two ordered-list
+        // items (any indent). markdown-it CommonMark joins items separated
+        // by ONE blank line into a single list; two+ blank lines split.
+        const final = [];
+        for (let i = 0; i < out.length; i++) {
+            if (
+                out[i].trim() === '' &&
+                i > 0 && i + 1 < out.length &&
+                orderedItem.test(out[i - 1]) &&
+                out[i + 1].trim() === '' &&
+                i + 2 < out.length &&
+                orderedItem.test(out[i + 2])
+            ) {
+                continue;  // drop the second blank in a "blank, blank, item" run
+            }
+            final.push(out[i]);
+        }
+        return final.join('\n');
     }
 
     // Pick a readable preview string from the first user entry in the export.
@@ -791,6 +864,11 @@
         setStatus('ready', 'connected');
         setAgent('system');
         resetPipelineBar();
+        // Wipe per-session UI state — context meter, paper tray. Without
+        // these resets the new chat would inherit stale percentages and
+        // any in-flight loading bars from the previous session.
+        clearCtxMeter();
+        clearPaperTray();
         _currentGroup = _currentGroupContent = _currentSwitchRow = null;
         vscode.postMessage({ type: 'new_session' });
     }
@@ -799,6 +877,11 @@
     document.getElementById('btn-new-chat')?.addEventListener('click', () => {
         historyPanel.classList.add('hidden');
         startNewSession();
+    });
+
+    // ── Open Lab button ───────────────────────────────────────────────────────
+    document.getElementById('btn-open-lab')?.addEventListener('click', () => {
+        vscode.postMessage({ type: 'open_lab' });
     });
 
     btnLogin?.addEventListener('click', () => {
@@ -1073,10 +1156,54 @@
         keysPanel.classList.toggle('hidden');
         if (!keysPanel.classList.contains('hidden')) {
             historyPanel.classList.add('hidden');
+            agentModelsPanel?.classList.add('hidden');
             showKeysStatus('');
             vscode.postMessage({ type: 'load_keys' });
         }
     });
+
+    // ── Agent Models panel ────────────────────────────────────────────────────
+    // Source of truth lives in vscode.getState() under `agentModels`. Backend
+    // gets a copy on every send — see `runPipeline` callers below.
+    function _loadAgentModelsFromState() {
+        const st = vscode.getState() || {};
+        const overrides = (st.agentModels && typeof st.agentModels === 'object') ? st.agentModels : {};
+        if (modelScopingSel && overrides.scoping) { modelScopingSel.value = overrides.scoping; }
+        if (modelExplorationSel && overrides.exploration) { modelExplorationSel.value = overrides.exploration; }
+    }
+    function _currentAgentModels() {
+        // Read directly from the dropdowns so an unsaved change is included.
+        return {
+            scoping: modelScopingSel ? modelScopingSel.value : '',
+            exploration: modelExplorationSel ? modelExplorationSel.value : '',
+        };
+    }
+    if (btnAgentModels && agentModelsPanel) {
+        btnAgentModels.addEventListener('click', () => {
+            moreMenu?.classList.add('hidden');
+            hideTokenLimitPopup();
+            agentModelsPanel.classList.toggle('hidden');
+            if (!agentModelsPanel.classList.contains('hidden')) {
+                keysPanel?.classList.add('hidden');
+                historyPanel?.classList.add('hidden');
+                if (agentModelsStatus) { agentModelsStatus.textContent = ''; }
+                _loadAgentModelsFromState();
+            }
+        });
+    }
+    if (btnSaveAgentModels) {
+        btnSaveAgentModels.addEventListener('click', () => {
+            const overrides = _currentAgentModels();
+            const st = vscode.getState() || {};
+            vscode.setState({ ...st, agentModels: overrides });
+            if (agentModelsStatus) {
+                agentModelsStatus.textContent = 'Saved. Applies to your next message.';
+                setTimeout(() => { if (agentModelsStatus) { agentModelsStatus.textContent = ''; } }, 2200);
+            }
+        });
+    }
+    // Load once on startup so the dropdowns reflect persisted choices.
+    _loadAgentModelsFromState();
 
     // ── Panel close buttons ───────────────────────────────────────────────────
     document.querySelectorAll('.panel-close-btn').forEach(btn => {
@@ -1323,6 +1450,7 @@
             effort:        currentEffort,
             target_agent:  currentTargetAgent,
             context_files: _selectedFiles.slice(),
+            model_overrides: _currentAgentModels(),
         });
         inputEl.value = '';
         _selectedFiles = [];
@@ -1339,6 +1467,14 @@
             vscode.postMessage({ type: 'stop_pipeline' });
             _setPipelineActive(false);
             setStatus('stopped', 'error');
+            // CRITICAL: clear the "waiting for ask_user answer" flag.
+            // If the agent was paused on an ask_user when the user stopped
+            // it, that question is now dead — the worker is gone. Without
+            // this reset the NEXT message would be misrouted as an answer
+            // to the dead question, get pushed into a Redis queue with no
+            // listener, and silently disappear.
+            _waitingForAnswer = false;
+            _lastAskUserQuestion = '';
         } else {
             sendMessage();
         }
@@ -1416,6 +1552,8 @@
                     // Re-add welcome screen
                     messagesEl.innerHTML = welcomeScreenMarkup();
                     currentSessionMsgs = [];
+                    clearPaperTray();
+                    clearCtxMeter();
                     inputEl.focus();
                     return;
                 }
@@ -1439,7 +1577,12 @@
                     setSlashCmd(cmd);
                     currentTargetAgent = mapping.agent;
                     vscode.setState({ ...(vscode.getState() || {}), targetAgent: currentTargetAgent });
-                    inputEl.value = mapping.text;
+                    // Preserve the user's draft when switching agents mid-compose.
+                    // Only seed `mapping.text` if the input is empty AND the
+                    // mapping actually carries seed text (currently none do).
+                    if (mapping.text && !inputEl.value) {
+                        inputEl.value = mapping.text;
+                    }
                     inputEl.focus();
                 }
             });
@@ -1511,6 +1654,8 @@
                 _waitingForAnswer = false;
                 _typingIndicatorEl = null;
                 _lastAskUserQuestion = '';
+                clearPaperTray();
+                clearCtxMeter();
                 break;
 
             case 'restore_end':
@@ -1608,6 +1753,14 @@
 
             case 'stream':
                 appendStream(msg.agent, msg.text);
+                break;
+
+            case 'paper_progress':
+                handlePaperProgress(msg);
+                break;
+
+            case 'context_usage':
+                handleContextUsage(msg);
                 break;
 
             case 'thought': {
@@ -2192,7 +2345,10 @@
         if (options.store !== false) {
             _pushSessionMsg({ type: 'user', text: displayText });
         }
-        scrollBottom();
+        // User just sent a message — they want to see it land at the
+        // bottom regardless of where they were scrolled.
+        _userAtBottom = true;
+        scrollBottom({ force: true });
     }
 
     function _appendUserMsgEl(text) {
@@ -2322,6 +2478,13 @@
             contentEl.textContent += text;
             if (String(text || '').trim().length > 0) {
                 currentStreamMsg.classList.remove('nw-streaming-placeholder');
+                // First real content chunk arrived — kill the goofy/spinner
+                // indicator immediately. Otherwise it keeps blinking
+                // alongside the streamed text (or briefly flashes for fast
+                // replies where streaming starts a few tokens in).
+                stopAnswerStatusUpdates();
+                const waitEl = currentStreamMsg.querySelector('.nw-streaming-wait');
+                if (waitEl) { waitEl.remove(); }
             }
         }
         scrollBottom({ instant: true });
@@ -2400,10 +2563,16 @@
         } else if (_isSearchStatus(streamRaw)) {
             currentStreamMsg.remove();
         } else {
-            let sessionText = streamRaw;
-            let inner = renderAssistantAnswer(streamRaw);
+            // Renumber any 1./1./1. / 1./2./1. sequences before rendering.
+            // LLMs sometimes ignore the prompt's "use a single list" rule;
+            // the markdown-it renderer otherwise emits multiple <ol start="1">
+            // blocks side-by-side. _normalizeStoredMarkdown rewrites and
+            // collapses extra blank lines so the rendered output is clean.
+            const cleanStream = _normalizeStoredMarkdown(streamRaw);
+            let sessionText = cleanStream;
+            let inner = renderAssistantAnswer(cleanStream);
             if (thoughtTrim) {
-                sessionText = `${thoughtTrim}\n\n${streamRaw.trim()}`;
+                sessionText = `${thoughtTrim}\n\n${cleanStream.trim()}`;
                 inner = `<div class="nw-thought-persist">${thoughtSlot.innerHTML}</div>${inner}`;
             }
             body.innerHTML = inner;
@@ -2957,14 +3126,32 @@
         scrollBottom();
     }
 
-    function appendErrorMessage(text) {
+    // Canonical user-facing message for any backend/api failure. Mirrors
+    // the backend's SAFE_USER_ERROR_MESSAGE constant in services/pipeline.py.
+    // We intentionally override whatever `text` was passed in — exception
+    // strings, prompt fragments, or LLM error bodies must never reach the
+    // user. Keep these two strings in sync if either changes.
+    const SAFE_USER_ERROR_HTML =
+        'There was an error on our side. Please contact ' +
+        '<a href="mailto:contact@noteweave.io">contact@noteweave.io</a> or ' +
+        '<a href="mailto:yashwardhan@resxiv.com">yashwardhan@resxiv.com</a> ' +
+        'with a screenshot.';
+    const SAFE_USER_ERROR_TEXT =
+        'There was an error on our side. Please contact ' +
+        'contact@noteweave.io or yashwardhan@resxiv.com with a screenshot.';
+
+    function appendErrorMessage(_text) {
+        // _text is logged for debugging but never rendered — see comment above.
+        if (_text) {
+            try { console.warn('[NW] backend error (suppressed):', String(_text).slice(0, 500)); } catch { /* noop */ }
+        }
         hideTypingIndicator();
         resetNoteweaveEventDedup();
         const div = document.createElement('div');
         div.className = 'msg error';
-        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
+        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body">${SAFE_USER_ERROR_HTML}</div>`;
         messagesEl.appendChild(div);
-        _pushSessionMsg({ type: 'system', text: `[error] ${text}` });
+        _pushSessionMsg({ type: 'system', text: `[error] ${SAFE_USER_ERROR_TEXT}` });
         scrollBottom();
     }
 
@@ -3010,7 +3197,13 @@
     }
 
     function scrollBottom(opts) {
+        const force = !!(opts && opts.force);
         const instant = !!(opts && opts.instant);
+        // If the user has scrolled up to read earlier content, don't yank
+        // them back down. They opt back in by scrolling near the bottom.
+        // Callers that explicitly want to override (e.g. user sends a new
+        // message, "Resume from session" click) pass force:true.
+        if (!force && !_userAtBottom) { return; }
         if (_scrollBottomRaf) {
             cancelAnimationFrame(_scrollBottomRaf);
         }
@@ -3022,6 +3215,241 @@
             });
         });
     }
+
+    // ── Paper analysis tray ──────────────────────────────────────────────────
+    // Loading bars per paper, docked above the input. Source of truth is a
+    // Map keyed by slug — backend emits paper_progress events with phase
+    // start|progress|done|error. Click a done bar → open the .md file.
+    const _paperTrayState = new Map();   // slug -> {title, percent, phase, mdPath}
+    let _paperTrayCollapsed = false;
+    // Debounce the render: deep_analysis_batch fires N "start" events
+    // within microseconds. Without coalescing the user briefly sees
+    // "0/1 done", then "0/2 done", etc. as papers spawn — visual noise.
+    // Wait 250ms after the last paper_progress event before painting so
+    // all spawn events from one batch coalesce into a single render.
+    let _paperTrayRenderTimer = null;
+    function _schedulePaperTrayRender() {
+        if (_paperTrayRenderTimer) { return; }
+        _paperTrayRenderTimer = setTimeout(() => {
+            _paperTrayRenderTimer = null;
+            renderPaperTray();
+        }, 250);
+    }
+    function handlePaperProgress(msg) {
+        const slug = msg && msg.slug;
+        if (!slug) { return; }
+        const prev = _paperTrayState.get(slug) || {};
+        const phase = msg.phase || prev.phase || 'progress';
+        // Percent is monotonic — never let a stale event reduce it.
+        const incomingPct = Math.max(0, Math.min(100, Number(msg.percent) || 0));
+        const percent = Math.max(prev.percent || 0, incomingPct);
+        _paperTrayState.set(slug, {
+            title: msg.title || prev.title || slug,
+            percent,
+            phase,
+            mdPath: msg.md_path || prev.mdPath || '',
+        });
+        // "done" / "error" are terminal — paint immediately so the user
+        // sees the checkmark / open link without delay. Spawn/progress
+        // events get debounced to avoid the 0/1 → 0/2 flicker.
+        if (phase === 'done' || phase === 'error') {
+            if (_paperTrayRenderTimer) {
+                clearTimeout(_paperTrayRenderTimer);
+                _paperTrayRenderTimer = null;
+            }
+            renderPaperTray();
+        } else {
+            _schedulePaperTrayRender();
+        }
+    }
+    function renderPaperTray() {
+        const tray = document.getElementById('paper-tray');
+        const list = document.getElementById('paper-tray-list');
+        const summaryEl = tray && tray.querySelector('.paper-tray-summary');
+        if (!tray || !list || !summaryEl) { return; }
+        if (_paperTrayState.size === 0) {
+            tray.classList.add('hidden');
+            list.innerHTML = '';
+            return;
+        }
+        tray.classList.remove('hidden');
+        // Summary line — "2 of 3 papers analyzed" or "Analyzing 3 papers"
+        let done = 0, errored = 0;
+        for (const v of _paperTrayState.values()) {
+            if (v.phase === 'done') { done++; }
+            else if (v.phase === 'error') { errored++; }
+        }
+        const total = _paperTrayState.size;
+        summaryEl.textContent = (done + errored === total)
+            ? `${done} of ${total} paper${total === 1 ? '' : 's'} analyzed${errored ? ` (${errored} failed)` : ''}`
+            : `Analyzing ${total} paper${total === 1 ? '' : 's'}… (${done}/${total} done)`;
+        // Body — one row per paper
+        const rows = [];
+        for (const [slug, v] of _paperTrayState.entries()) {
+            const isDone = v.phase === 'done';
+            const isError = v.phase === 'error';
+            const cls = ['paper-tray-row'];
+            if (isDone) { cls.push('done'); }
+            if (isError) { cls.push('error'); }
+            const pct = isError ? 100 : Math.round(v.percent);
+            const titleSafe = (v.title || '').replace(/[<>&"]/g, c =>
+                ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
+            const status = isError ? 'failed' : isDone ? 'open' : `${pct}%`;
+            rows.push(
+                `<div class="${cls.join(' ')}" data-slug="${slug}" data-md="${v.mdPath || ''}" data-done="${isDone ? '1' : '0'}" role="${isDone ? 'button' : 'status'}" tabindex="${isDone ? '0' : '-1'}" title="${isDone ? 'Open analysis' : titleSafe}">`
+                + `<div class="paper-tray-row-title">${titleSafe}</div>`
+                + `<div class="paper-tray-bar"><div class="paper-tray-bar-fill" style="width: ${pct}%"></div></div>`
+                + `<div class="paper-tray-row-status">${status}</div>`
+                + `</div>`
+            );
+        }
+        list.innerHTML = rows.join('');
+        list.classList.toggle('collapsed', _paperTrayCollapsed);
+        // Wire click handlers (re-bound on every render — cheap, N<=10)
+        list.querySelectorAll('.paper-tray-row').forEach(rowEl => {
+            const md = rowEl.getAttribute('data-md');
+            const isDone = rowEl.getAttribute('data-done') === '1';
+            if (!isDone || !md) { return; }
+            rowEl.addEventListener('click', () => {
+                vscode.postMessage({ type: 'open_file', path: md });
+            });
+            rowEl.addEventListener('keydown', e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    vscode.postMessage({ type: 'open_file', path: md });
+                }
+            });
+        });
+    }
+    // Tray collapse/expand toggle. Wire once on DOM ready.
+    function _wirePaperTray() {
+        const toggle = document.getElementById('paper-tray-toggle');
+        if (!toggle || toggle._nwWired) { return; }
+        toggle._nwWired = true;
+        toggle.addEventListener('click', () => {
+            _paperTrayCollapsed = !_paperTrayCollapsed;
+            toggle.setAttribute('aria-expanded', String(!_paperTrayCollapsed));
+            const tray = document.getElementById('paper-tray');
+            if (tray) { tray.classList.toggle('collapsed', _paperTrayCollapsed); }
+        });
+    }
+    _wirePaperTray();
+    // Clear the tray on session-clear / new chat. Hooked in when we find the
+    // /clear handler — for now expose a helper.
+    function clearPaperTray() {
+        _paperTrayState.clear();
+        _paperTrayCollapsed = false;
+        renderPaperTray();
+    }
+
+    // ── Context usage meter ──────────────────────────────────────────────────
+    // Tiny ring near the input. Backend emits `context_usage` after every
+    // LLM call with {tokens_used, tokens_limit, percent, compacting}. The
+    // ring fills clockwise, color goes amber at ≥75 (compaction trigger),
+    // and pulses while `compacting:true` is set.
+    const _CTX_RING_CIRCUMFERENCE = 37.7;  // 2π·r where r=6
+    function _formatTokens(n) {
+        if (!n) { return '0'; }
+        if (n >= 1000) { return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K`; }
+        return String(n);
+    }
+    function _updateCtxTooltip(pct, used, limit, compacting, isIdle) {
+        const root = document.getElementById('ctx-meter');
+        if (!root) { return; }
+        const tipBar = root.querySelector('.ctx-meter-tooltip-bar-fill');
+        const tipUsed = root.querySelector('.ctx-meter-tooltip-used');
+        const tipLimit = root.querySelector('.ctx-meter-tooltip-limit');
+        const tipStatus = root.querySelector('.ctx-meter-tooltip-status');
+        if (tipBar) { tipBar.style.width = `${pct}%`; }
+        if (tipUsed) { tipUsed.textContent = _formatTokens(used); }
+        if (tipLimit) {
+            tipLimit.textContent = limit ? `${_formatTokens(limit)} tokens` : '— tokens';
+        }
+        if (tipStatus) {
+            if (isIdle) {
+                tipStatus.textContent = 'Send a message to start tracking context usage.';
+            } else if (compacting) {
+                tipStatus.textContent = 'Summarizing older turns…';
+            } else {
+                const remaining = Math.max(0, 100 - pct);
+                tipStatus.textContent =
+                    `${remaining}% remaining until auto-compact.`;
+            }
+        }
+    }
+    function handleContextUsage(msg) {
+        const root = document.getElementById('ctx-meter');
+        const ring = root && root.querySelector('.ctx-meter-fill');
+        const pctEl = root && root.querySelector('.ctx-meter-pct');
+        if (!root || !ring || !pctEl) { return; }
+        const pct = Math.max(0, Math.min(100, Number(msg.percent) || 0));
+        const used = Number(msg.tokens_used) || 0;
+        const limit = Number(msg.tokens_limit) || 0;
+        const compacting = !!msg.compacting;
+        // Real data arrived — drop the idle state so the ring fills with
+        // the primary color instead of the muted outline.
+        root.classList.remove('hidden', 'idle');
+        const offset = _CTX_RING_CIRCUMFERENCE * (1 - pct / 100);
+        ring.style.strokeDashoffset = String(offset);
+        pctEl.textContent = `${pct}%`;
+        root.classList.toggle('warn', pct >= 75 && pct < 90);
+        root.classList.toggle('crit', pct >= 90);
+        root.classList.toggle('compacting', compacting);
+        _updateCtxTooltip(pct, used, limit, compacting, false);
+    }
+    function clearCtxMeter() {
+        // After a "+ New chat" / restore, drop back to the idle 0% state —
+        // the meter stays visible so the user can still hover or click to
+        // compact (no-op in idle), but it's clearly empty.
+        const root = document.getElementById('ctx-meter');
+        if (!root) { return; }
+        root.classList.remove('hidden', 'warn', 'crit', 'compacting');
+        root.classList.add('idle');
+        const ring = root.querySelector('.ctx-meter-fill');
+        const pctEl = root.querySelector('.ctx-meter-pct');
+        if (ring) { ring.style.strokeDashoffset = String(_CTX_RING_CIRCUMFERENCE); }
+        if (pctEl) { pctEl.textContent = '0%'; }
+        _updateCtxTooltip(0, 0, 0, false, true);
+    }
+    // First paint: prime the tooltip in idle state so a hover before any
+    // LLM call still shows useful copy instead of the empty static HTML.
+    _updateCtxTooltip(0, 0, 0, false, true);
+
+    // Click-to-compact — fires the `request_compact` message to the
+    // extension which forwards it to the backend. Disabled while idle
+    // (no usage to compact) and while already compacting.
+    document.getElementById('ctx-meter')?.addEventListener('click', () => {
+        const root = document.getElementById('ctx-meter');
+        if (!root) { return; }
+        if (root.classList.contains('idle') || root.classList.contains('compacting')) {
+            return;
+        }
+        vscode.postMessage({ type: 'request_compact' });
+        // Mark as compacting immediately for UX feedback — backend will
+        // also flip this when its compaction starts.
+        root.classList.add('compacting');
+        const tipStatus = root.querySelector('.ctx-meter-tooltip-status');
+        if (tipStatus) { tipStatus.textContent = 'Summarizing older turns…'; }
+    });
+
+    // Track whether the user is pinned near the bottom of the chat.
+    // Wire once after messagesEl exists. Listener is passive for perf —
+    // we only read scrollTop/scrollHeight, never preventDefault.
+    function _wireScrollTracking() {
+        if (!messagesEl || messagesEl._nwScrollTracked) { return; }
+        messagesEl._nwScrollTracked = true;
+        const recompute = () => {
+            const distFromBottom =
+                messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight;
+            _userAtBottom = distFromBottom <= _SCROLL_PIN_SLOP_PX;
+        };
+        messagesEl.addEventListener('scroll', recompute, { passive: true });
+        // Recompute on resize too — clientHeight changes when the input
+        // grows/shrinks, which can shift "near the bottom" boundary.
+        window.addEventListener('resize', recompute, { passive: true });
+        recompute();
+    }
+    _wireScrollTracking();
 
     // ── Dataset picker ────────────────────────────────────────────────────────
 

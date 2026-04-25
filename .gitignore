@@ -20,6 +20,9 @@ backend/logs/
 frontend/extension/node_modules/
 frontend/extension/out/
 frontend/extension/.vscode/
+# Pixel Lab — source is tracked, builds + nested deps are not.
+frontend/extension/pixel-lab/**/node_modules/
+frontend/extension/pixel-lab/dist/
 
 # Webapp (Next.js dashboard)
 frontend/webapp/node_modules/

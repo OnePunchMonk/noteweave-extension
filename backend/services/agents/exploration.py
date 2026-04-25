@@ -25,6 +25,7 @@ from services.tools.exploration_tools import (
     search_papers_tool,
     download_and_read_tool,
     deep_analysis_tool,
+    deep_analysis_batch_tool,
     write_instructions_tool,
 )
 
@@ -50,6 +51,7 @@ class ExplorationAgent(ReACTAgent):
         self.register_tool(search_papers_tool(self.name))
         self.register_tool(download_and_read_tool(self.name))
         self.register_tool(deep_analysis_tool(self.name))
+        self.register_tool(deep_analysis_batch_tool(self.name))
         self.register_tool(write_instructions_tool(self.name))
 
     async def _load_brief_from_context(self) -> dict:
@@ -102,9 +104,11 @@ class ExplorationAgent(ReACTAgent):
                 f"and year_from/year_to if the brief specifies them.\n"
                 f"2. Based on `depth`:\n"
                 f"     - quick_scan → list papers, then finish.\n"
-                f"     - thorough → download_and_read the top 2-3 and deep_analysis each.\n"
-                f"     - E3_on_top_papers → download_and_read top 5 and deep_analysis each.\n"
-                f"3. Pass pill='{scope.get('pill')}' to deep_analysis so the persona matches.\n"
+                f"     - thorough → download_and_read the top 2-3, then deep_analysis_batch on all of them in ONE call.\n"
+                f"     - E3_on_top_papers → download_and_read top 5, then deep_analysis_batch on all 5 in ONE call.\n"
+                f"3. Pass pill='{scope.get('pill')}' so the reviewer persona matches.\n"
+                f"   Always prefer `deep_analysis_batch(titles=[...])` over multiple "
+                f"`deep_analysis(title=...)` calls when you have 2+ papers — batch runs them in parallel.\n"
                 f"4. Optionally call write_instructions to produce a plan.\n"
                 f"\n"
                 f"IMPORTANT — end-of-turn rules:\n"

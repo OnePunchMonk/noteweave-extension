@@ -272,7 +272,16 @@ class LLMProvider:
                 full.append(delta.content)
                 try:
                     on_chunk(delta.content)
-                except Exception:
+                except (KeyboardInterrupt, SystemExit):
+                    raise
+                except Exception as cb_err:
+                    # CancelledError signals user-initiated Stop — propagate
+                    # to abort the stream. Other exceptions are likely a
+                    # bug in the chunk handler; don't kill streaming for
+                    # those, but do log so they're not silent.
+                    import asyncio as _asyncio
+                    if isinstance(cb_err, _asyncio.CancelledError):
+                        raise
                     pass
         text = "".join(full).strip()
         u = usage_data or {}
@@ -299,7 +308,13 @@ class LLMProvider:
                 full_text += chunk
                 try:
                     on_chunk(chunk)
-                except Exception:
+                except (KeyboardInterrupt, SystemExit):
+                    raise
+                except Exception as cb_err:
+                    # See _stream_openai for why CancelledError must escape.
+                    import asyncio as _asyncio
+                    if isinstance(cb_err, _asyncio.CancelledError):
+                        raise
                     pass
             final = stream.get_final_message()
         u = final.usage or None

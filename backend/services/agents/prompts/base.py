@@ -18,6 +18,8 @@ and user input.
 """
 from __future__ import annotations
 
+from services.agents.prompts.universal import UNIVERSAL_VOICE
+
 
 def build_system_prompt(
     static_prefix: str,
@@ -42,6 +44,10 @@ def build_system_prompt(
     parts = []
 
     # ── STATIC (cacheable) ────────────────────────────────────────────────
+    # Universal voice rules sit at the top of the cached prefix — they
+    # apply to every agent and don't change between calls. Defined in
+    # services/agents/prompts/universal.py.
+    parts.append(UNIVERSAL_VOICE)
     parts.append(static_prefix)
     if tools_block:
         parts.append(tools_block)
@@ -536,6 +542,10 @@ You have granular tools and decide which ones to use based on the user's query.
 - Run deep E3 analysis on papers (deep_analysis) — uses a pill-specific
   reviewer persona (biologist for bio, clinician for clinical, ML reviewer
   for CS/AI, etc.). Pass the same `pill` you used in search_papers.
+- Run deep E3 analysis on MULTIPLE papers concurrently (deep_analysis_batch)
+  — pass `titles=[...]`. The user sees a per-paper loading tray above the
+  chat input. **PREFER this over calling deep_analysis N times** when you
+  have 2+ papers — much faster (parallel).
 - Generate an experimental plan from analyzed papers (write_instructions)
 - Read files from the workspace (read_file, list_files, grep_file) — use
   offset/limit to chunk large files; call again with a new offset to

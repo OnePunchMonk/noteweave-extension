@@ -28,15 +28,16 @@ def search_datasets_tool(agent_name: str) -> Tool:
 
         lines = [f"Found {len(datasets)} datasets:\n"]
         for i, d in enumerate(datasets, 1):
-            lines.append(f"  {i}. [{d['source']}] {d['id']}")
+            # Bold-N format (not list marker) so the markdown renderer doesn't
+            # restart numbering on each item. Continuation lines indent by 4.
+            lines.append(f"**{i}.** [{d['source']}] {d['id']}")
             if d.get('title'):
-                lines.append(f"     {d['title'][:80]}")
+                lines.append(f"    {d['title'][:80]}")
             if d.get('snippet'):
-                lines.append(f"     {d['snippet'][:120]}")
-            lines.append("")
+                lines.append(f"    {d['snippet'][:120]}")
 
         session.state["dataset_search_results"] = datasets
-        return "\n".join(lines) + "\nAsk the user which dataset to use (by number), or if they want to specify a custom one."
+        return "\n".join(lines) + "\n\nAsk the user which dataset to use (by number), or if they want to specify a custom one."
 
     return Tool(
         name="search_datasets",
