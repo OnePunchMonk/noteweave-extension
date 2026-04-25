@@ -193,14 +193,16 @@ async def websocket_endpoint(
                 text = msg.get("text", "")
                 logger.info("[ws:%s] New message: %.80s", resolved_id, text)
 
-                # If a pipeline is already running OR the client explicitly
-                # flagged this as an interjection, route to the answer queue
-                # so the running agent's interjection listener can pick it up.
-                # The agent (not this handler) decides whether it's a reply to
-                # a pending ask_user or a new mid-run steer.
+                # If the client explicitly flagged this as an interjection,
+                # route to the answer queue so the running openclaude agent's
+                # interjection listener can pick it up.
+                # Non-interjection messages (e.g. explore mode starting a fresh
+                # query while a pipeline is technically still marked active) fall
+                # through to the normal pipeline-start path, which cancels any
+                # running job first.
                 assert bridge.store is not None
                 is_interject = bool(msg.get("interject"))
-                if is_interject or await bridge.store.is_pipeline_active():
+                if is_interject:
                     logger.info("[ws:%s] Routing mid-run message as interjection", resolved_id)
                     await bridge.record_user_message(text, source="interjection")
                     await bridge.store.push_answer(text)

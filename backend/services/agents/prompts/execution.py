@@ -98,6 +98,9 @@ Data dir: {data_dir}/       (read/write datasets here)
 Execution spec (JSON):
 {spec_json}
 
+Experimental plan from explore phase (follow this methodology — model architecture, training strategy, hyperparameters, etc.):
+{instructions_block}
+
 Artifacts already produced (path -> short stdout tail):
 {artifacts_block}
 

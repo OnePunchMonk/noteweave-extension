@@ -33,6 +33,11 @@ Thumbs.db
 # Graphify
 graphify-out/cache/
 
+# OpenClaude vendored clones — agent uses the CLI via `npx @gitlawb/openclaude`
+# or a globally installed `openclaude` on PATH, so the source tree is local-only.
+backend/openclaude/
+backend/services/openclaude/
+
 # Misc
 *.log
 *.tmp
@@ -46,3 +51,5 @@ docs/full-architecture.excalidraw
 backend/logs/events.jsonl
 backend/logs/events.errors.jsonl
 backend/logs/events.jsonl
+# Added by code-review-graph
+.code-review-graph/

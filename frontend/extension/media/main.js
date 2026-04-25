@@ -859,10 +859,10 @@
             return;
         }
 
-        // Pipeline running, no pending ask_user → this is an interjection.
-        // The backend routes it to the answer queue; the running agent's
-        // interjection listener picks it up, classifies, and re-plans.
-        if (_pipelineActive) {
+        // Openclaude running + no pending ask_user → interjection (mid-run steer).
+        // For other agents (explore, coding, etc.) a new message cancels the
+        // current run and starts fresh — fall through to the normal send path.
+        if (_pipelineActive && currentTargetAgent === 'openclaude') {
             appendUserMessage('⎆ ' + text);
             vscode.postMessage({ type: 'userMessage', text, interject: true });
             inputEl.value = '';
@@ -894,21 +894,26 @@
         showTypingIndicator();
     }
 
-    // Send button doubles as stop button when pipeline is active — UNLESS
-    // the user typed something, in which case we treat the click as sending
-    // an interjection to the running agent. Pure stop happens when the input
-    // is empty.
+    // Send button doubles as stop button when pipeline is active.
+    // For openclaude: typing sends an interjection; empty = stop.
+    // For other agents (explore etc.): any click stops the current run; if
+    // there is text, sendMessage() will then start a fresh pipeline.
     sendBtn.addEventListener('click', () => {
         if (_pipelineActive) {
             const hasText = inputEl.value.trim().length > 0;
-            if (hasText) {
+            if (hasText && currentTargetAgent === 'openclaude') {
                 sendMessage();            // routes as interjection (see sendMessage)
                 return;
             }
+            // Stop the running pipeline; for non-openclaude agents with text,
+            // sendMessage() falls through to start a fresh run below.
             _pendingNoteweaveEventKey = 'pipeline-stopped';
             vscode.postMessage({ type: 'stop_pipeline' });
             _setPipelineActive(false);
             setStatus('stopped', 'error');
+            if (hasText) {
+                sendMessage();            // fresh run after stopping
+            }
         } else {
             sendMessage();
         }
@@ -925,7 +930,11 @@
 
     // / button toggles slash command menu
     const slashMenu = document.getElementById('slash-menu');
-    let currentSlashCmd = '/explore';
+    const _agentToSlashCmd = {
+        exploration: '/explore', execution: '/execution',
+        smart_coding: '/coding', openclaude: '/openclaude',
+    };
+    let currentSlashCmd = _agentToSlashCmd[currentTargetAgent] ?? '/explore';
     if (btnSlash && slashMenu) {
         btnSlash.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -1036,7 +1045,10 @@
         // Toggle send button icon between ↑ (send) and ■ (stop)
         if (active) {
             sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>';
-            sendBtn.title = 'Type to interject, click (empty) to stop';
+            // openclaude supports mid-run interjections; other agents (explore etc.) do not.
+            sendBtn.title = currentTargetAgent === 'openclaude'
+                ? 'Type to interject, click (empty) to stop'
+                : 'Click to stop';
             sendBtn.classList.add('stop-active');
             sendBtn.disabled = false;
         } else {
@@ -1249,6 +1261,25 @@
                     qDiv.className = 'msg nw-response';
                     qDiv.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer"><div class="answer-content">${renderFormattedMessage(question)}</div></div>`;
                     renderPendingKatex(qDiv);
+                    // Render option chips if provided (e.g. approve/edit/cancel for plan gate)
+                    const options = msg.args?.options;
+                    if (Array.isArray(options) && options.length) {
+                        const chipsDiv = document.createElement('div');
+                        chipsDiv.className = 'ask-user-options';
+                        chipsDiv.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;padding:6px 0 0 36px;';
+                        options.forEach(opt => {
+                            const btn = document.createElement('button');
+                            btn.className = 'option-chip';
+                            btn.textContent = opt;
+                            btn.style.cssText = 'padding:4px 12px;border-radius:12px;border:1px solid var(--vscode-button-border,#555);background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);cursor:pointer;font-size:12px;';
+                            btn.addEventListener('click', () => {
+                                inputEl.value = opt;
+                                sendMessage();
+                            });
+                            chipsDiv.appendChild(btn);
+                        });
+                        qDiv.appendChild(chipsDiv);
+                    }
                     if (_currentGroupContent) {
                         _currentGroupContent.appendChild(qDiv);
                     } else {

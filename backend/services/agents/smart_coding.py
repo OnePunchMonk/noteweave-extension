@@ -86,6 +86,11 @@ class SmartCodingAgent(ReACTAgent):
     enable_bash = True
     enable_read_file = True
     enable_write_file = True
+    # Compact every 8 iterations; keep last 16 messages (~8 turns)
+    compaction_interval = 8
+    compaction_window = 16
+    # Truncate observations inside the kept window aggressively
+    compaction_obs_limit = 800
 
     def __init__(self, session) -> None:
         super().__init__(session)
@@ -218,8 +223,10 @@ class SmartCodingAgent(ReACTAgent):
         files: dict[str, str] = {}
         total = 0
         for name in md_names:
+            # instructions.md is the core experimental plan from /explore — give it 2× budget
+            file_char_limit = _MAX_MD_FILE_CHARS * 2 if name == "instructions.md" else _MAX_MD_FILE_CHARS
             content = await self._read_file_raw(
-                f".noteweave/{name}", limit=_MAX_MD_FILE_CHARS + 200
+                f".noteweave/{name}", limit=file_char_limit + 200
             )
             if not content or content.startswith("(file"):
                 continue
@@ -230,8 +237,8 @@ class SmartCodingAgent(ReACTAgent):
                         content = content[:idx].rstrip()
             if not content.strip():
                 continue
-            if len(content) > _MAX_MD_FILE_CHARS:
-                content = content[:_MAX_MD_FILE_CHARS] + "\n…(truncated)"
+            if len(content) > file_char_limit:
+                content = content[:file_char_limit] + "\n…(truncated)"
             if total + len(content) > _MAX_MD_TOTAL_CHARS:
                 break
             files[name] = content
@@ -457,6 +464,40 @@ class SmartCodingAgent(ReACTAgent):
         except Exception:
             pass
 
+    # ── pre-phase 2c: check for existing generated files ─────────────────────
+
+    async def _check_existing_code(self) -> dict[str, dict]:
+        """Return per-stage status: exists, complete (non-trivial content), size."""
+        results: dict[str, dict] = {}
+        for stage in STAGES_WITH_CODE:
+            path = f"{CODE_DIR}/{stage}.py"
+            content = await self._read_file_raw(path, limit=6000)
+            exists = bool(content and not content.startswith("(file"))
+            complete = exists and len(content) > 200 and "def " in content
+            results[stage] = {
+                "exists": exists,
+                "complete": complete,
+                "size": len(content) if exists else 0,
+            }
+        # Also check run_all.sh so we can extract retrieval_cmd later
+        sh = await self._read_file_raw(f"{CODE_DIR}/run_all.sh", limit=2000)
+        results["run_all.sh"] = {
+            "exists": bool(sh and not sh.startswith("(file")),
+            "content": sh if (sh and not sh.startswith("(file")) else "",
+        }
+        return results
+
+    def _extract_retrieval_cmd(self, run_sh_content: str) -> str:
+        """Pull the retrieval command out of an existing run_all.sh."""
+        for line in run_sh_content.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or line.startswith("echo") \
+                    or line.startswith("set ") or line.startswith("cd ") \
+                    or line.startswith("python "):
+                continue
+            return line
+        return f"echo 'No retrieval needed — data may already be present in {DATA_DIR}/'"
+
     # ── pre-phase 3: structured planning ─────────────────────────────────────
 
     async def _build_execution_spec(
@@ -512,9 +553,19 @@ class SmartCodingAgent(ReACTAgent):
     # ── pre-phase 4: code generation ─────────────────────────────────────────
 
     async def _generate_all_code(
-        self, spec: ExecutionSpec, workspace: str
+        self, spec: ExecutionSpec, workspace: str,
+        extra_md: dict[str, str] | None = None,
+        only_stages: list[str] | None = None,
     ) -> tuple[dict[str, str], str, str] | None:
         spec_dict = spec.model_dump()
+        extra_md = extra_md or {}
+        # Prefer instructions.md (explore output), fall back to context_exploration.md, then context_hypothesis.md
+        instructions_block = (
+            extra_md.get("instructions.md")
+            or extra_md.get("context_exploration.md")
+            or extra_md.get("context_hypothesis.md")
+            or "(no experimental plan from explore phase)"
+        )
         await self.session.send_stream(self.name, "## Generating experiment code\n\n")
         await self._bash_raw(f"mkdir -p {CODE_DIR} {DATA_DIR}")
 
@@ -556,15 +607,17 @@ class SmartCodingAgent(ReACTAgent):
 
         # stage scripts
         generated_code: dict[str, str] = {}
-        for i, stage in enumerate(STAGES_WITH_CODE, start=2):
+        stages_to_run = only_stages if only_stages is not None else list(STAGES_WITH_CODE)
+        for i, stage in enumerate(stages_to_run, start=2):
             await self.session.send_stream(
-                self.name, f"**Step {i}/4 — `{stage}.py`** (LLM)…\n"
+                self.name, f"**Step {i}/{len(stages_to_run) + 1} — `{stage}.py`** (LLM)…\n"
             )
             stage_user = STAGE_USER_TEMPLATE.format(
                 stage=stage,
                 code_dir=CODE_DIR,
                 data_dir=DATA_DIR,
                 spec_json=json.dumps(spec_dict, indent=2),
+                instructions_block=instructions_block,
                 artifacts_block="(none yet — code generation phase)",
             )
             try:
@@ -671,17 +724,77 @@ class SmartCodingAgent(ReACTAgent):
             )
         self.session.state["coding_env"] = coding_env
 
-        # Phase 3 — plan
+        # Phase 2c — check for existing generated files
+        await self.session.send_stream(self.name, f"Checking `{CODE_DIR}/` for existing scripts…\n")
+        existing = await self._check_existing_code()
+        stage_statuses = {s: existing[s] for s in STAGES_WITH_CODE}
+        complete_stages = [s for s, v in stage_statuses.items() if v["complete"]]
+        missing_stages  = [s for s, v in stage_statuses.items() if not v["exists"]]
+        incomplete_stages = [s for s, v in stage_statuses.items()
+                             if v["exists"] and not v["complete"]]
+
+        skip_codegen = False
+        retrieval_cmd_override: str | None = None
+
+        if complete_stages:
+            status_lines = "\n".join(
+                f"- `{s}.py` — {'complete ✓' if existing[s]['complete'] else 'incomplete ✗' if existing[s]['exists'] else 'missing'}"
+                f"{f' ({existing[s][\"size\"]} chars)' if existing[s].get('size') else ''}"
+                for s in STAGES_WITH_CODE
+            )
+            question = (
+                f"Found existing experiment scripts in `{CODE_DIR}/`:\n\n"
+                f"{status_lines}\n\n"
+                + (f"Missing: {', '.join(f'`{s}.py`' for s in missing_stages)}\n\n" if missing_stages else "")
+                + (f"Incomplete: {', '.join(f'`{s}.py`' for s in incomplete_stages)}\n\n" if incomplete_stages else "")
+                + "Reply:\n"
+                "- **`resume`** — skip code generation, go straight to execution\n"
+                "- **`regen`** — regenerate all scripts from scratch\n"
+                + ("- **`fill`** — generate only missing/incomplete scripts\n" if missing_stages or incomplete_stages else "")
+            )
+            await self.session.send_action(self.name, "ask_user", {"question": question, "kind": "free"})
+            reply = (await self.session.wait_user_answer(timeout=900) or "").strip().lower()
+
+            if reply in {"resume", "r", "yes", "y", "skip"}:
+                skip_codegen = True
+                sh_content = existing.get("run_all.sh", {}).get("content", "")
+                if sh_content:
+                    retrieval_cmd_override = self._extract_retrieval_cmd(sh_content)
+                await self.session.send_stream(
+                    self.name, "Resuming from existing scripts — skipping code generation.\n\n"
+                )
+            elif reply in {"fill", "f"} and (missing_stages or incomplete_stages):
+                # Mark only broken/missing stages for regeneration, treat complete ones as done
+                await self.session.send_stream(
+                    self.name,
+                    f"Will regenerate: {', '.join(f'`{s}.py`' for s in missing_stages + incomplete_stages)}\n\n"
+                )
+            else:
+                await self.session.send_stream(self.name, "Regenerating all scripts.\n\n")
+
+        # Phase 3 — plan (always run so we have spec for the enriched task)
         await self.session.send_stream(self.name, "Planning experiment (LLM)…\n")
         spec = await self._build_execution_spec(task, filtered_plan_md, filtered_extra)
         if spec is None:
             return AgentResult(error="smart_coding: planner LLM failed.")
 
-        # Phase 4 — codegen
-        gen_result = await self._generate_all_code(spec, workspace)
-        if gen_result is None:
-            return AgentResult(error="smart_coding: code generation failed.")
-        generated_code, retrieval_cmd, run_script = gen_result
+        # Phase 4 — codegen (skipped if resuming)
+        if skip_codegen:
+            sh_content = existing.get("run_all.sh", {}).get("content", "")
+            retrieval_cmd = retrieval_cmd_override or f"echo 'No retrieval needed — data may already be present in {DATA_DIR}/'"
+            run_script = sh_content or _build_run_script(workspace, retrieval_cmd)
+        else:
+            # fill path: only regenerate broken/missing; fresh run: all stages
+            if complete_stages and (missing_stages or incomplete_stages):
+                stages_to_generate: list[str] | None = missing_stages + incomplete_stages
+            else:
+                stages_to_generate = None  # generate all
+            gen_result = await self._generate_all_code(
+                spec, workspace, extra_md=filtered_extra, only_stages=stages_to_generate
+            )
+            if gen_result is None:
+                return AgentResult(error="smart_coding: code generation failed.")
+            _, retrieval_cmd, run_script = gen_result
 
         # Phase 5 — approval
         approved = await self._ask_approval(run_script)

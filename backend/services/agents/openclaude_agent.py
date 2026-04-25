@@ -426,7 +426,7 @@ class OpenClaudeAgent:
             self.name,
             "ask_user",
             {
-                "question": "Proceed with this plan?",
+                "question": "Proceed with this plan?\n\nReply **approve** to continue, **edit** to paste a revised plan, or **cancel** to abort.",
                 "kind": "free",
                 "options": ["approve", "edit", "cancel"],
             },
