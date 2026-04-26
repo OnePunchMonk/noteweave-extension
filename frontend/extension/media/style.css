@@ -2664,6 +2664,261 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
 .file-picker-item .fp-name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .file-picker-item .fp-check { flex-shrink: 0; color: var(--success); font-weight: 700; }
 
+/* ── Paper analysis tray (above composer) ──────────────────────────────── */
+/* Loading bars per paper while deep_analysis_batch runs. Click a done bar
+   to open its analysis.md. Tray collapses via its toggle button.        */
+#paper-tray {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    background: var(--surface-1);
+    border-bottom: 1px solid var(--border-soft);
+    padding: 6px 10px 4px;
+    font-size: 11.5px;
+}
+#paper-tray.hidden { display: none; }
+.paper-tray-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: transparent;
+    border: 0;
+    color: var(--text-2);
+    padding: 2px 0 4px;
+    cursor: pointer;
+    text-align: left;
+}
+.paper-tray-toggle:hover { color: var(--text-1); }
+.paper-tray-chevron {
+    transition: transform 120ms ease;
+}
+#paper-tray.collapsed .paper-tray-chevron,
+.paper-tray-toggle[aria-expanded="false"] .paper-tray-chevron {
+    transform: rotate(-90deg);
+}
+.paper-tray-summary {
+    font-weight: 500;
+    letter-spacing: 0.01em;
+}
+.paper-tray-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 180px;
+    overflow-y: auto;
+    transition: max-height 160ms ease, opacity 160ms ease;
+}
+.paper-tray-list.collapsed,
+#paper-tray.collapsed .paper-tray-list {
+    max-height: 0;
+    opacity: 0;
+    pointer-events: none;
+    overflow: hidden;
+}
+.paper-tray-row {
+    display: grid;
+    grid-template-columns: 1fr 80px 56px;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px;
+    border-radius: 4px;
+}
+.paper-tray-row.done { cursor: pointer; }
+.paper-tray-row.done:hover { background: var(--surface-2); }
+.paper-tray-row.done:focus-visible {
+    outline: 1px solid var(--primary);
+    outline-offset: 1px;
+}
+.paper-tray-row-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-1);
+}
+.paper-tray-bar {
+    height: 4px;
+    background: var(--surface-3, var(--surface-2));
+    border-radius: 2px;
+    overflow: hidden;
+}
+.paper-tray-bar-fill {
+    height: 100%;
+    background: var(--primary, #6aa9ff);
+    transition: width 280ms ease;
+}
+.paper-tray-row.done .paper-tray-bar-fill { background: var(--success, #3fb950); }
+.paper-tray-row.error .paper-tray-bar-fill { background: var(--danger, #f85149); }
+.paper-tray-row-status {
+    font-variant-numeric: tabular-nums;
+    color: var(--text-2);
+    text-align: right;
+    font-size: 10.5px;
+}
+.paper-tray-row.done .paper-tray-row-status {
+    color: var(--primary, #6aa9ff);
+    text-decoration: underline;
+}
+
+/* ── Agent Models panel ─────────────────────────────────────────────────── */
+.agent-models-hint {
+    color: var(--muted);
+    font-size: 12.5px;
+    margin-bottom: 6px;
+}
+.agent-model-row {
+    display: grid;
+    grid-template-columns: 110px 1fr;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 0;
+    font-size: 13px;
+}
+.agent-model-name {
+    color: var(--text);
+    font-weight: 500;
+}
+.agent-model-select {
+    background: var(--surface-2);
+    color: var(--text);
+    border: var(--nw-field-border);
+    border-radius: var(--radius-sm);
+    padding: 6px 8px;
+    font-size: 13px;
+    outline: none;
+    cursor: pointer;
+}
+.agent-model-row.disabled .agent-model-name {
+    color: var(--muted);
+}
+.agent-model-coming-soon {
+    color: var(--muted);
+    font-size: 12px;
+    font-style: italic;
+}
+
+/* ── Context usage meter (small ring next to file-context) ─────────────── */
+.ctx-meter {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 6px;
+    padding: 1px 5px 1px 3px;
+    border-radius: 9px;
+    background: var(--surface-2);
+    color: var(--text-2);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    cursor: pointer;
+}
+.ctx-meter.hidden { display: none; }
+/* Idle state — meter shown but no LLM call has reported usage yet.
+   Render the ring outline only (no fill) so the user can still hover. */
+.ctx-meter.idle .ctx-meter-fill { stroke: var(--border-soft, rgba(255,255,255,0.16)); }
+.ctx-meter.idle .ctx-meter-pct  { color: var(--muted); }
+.ctx-meter-ring { display: block; }
+.ctx-meter-track { stroke: var(--border-soft, #2a2a2a); }
+.ctx-meter-fill {
+    stroke: var(--primary, #6aa9ff);
+    transition: stroke-dashoffset 280ms ease;
+}
+.ctx-meter.warn .ctx-meter-fill { stroke: #f0a020; }
+.ctx-meter.crit .ctx-meter-fill { stroke: var(--danger, #f85149); }
+.ctx-meter.warn .ctx-meter-pct { color: #f0a020; }
+.ctx-meter.crit .ctx-meter-pct { color: var(--danger, #f85149); }
+.ctx-meter.compacting .ctx-meter-fill {
+    animation: ctx-meter-pulse 1.1s ease-in-out infinite;
+}
+@keyframes ctx-meter-pulse {
+    0%, 100% { opacity: 1; }
+    50%      { opacity: 0.35; }
+}
+
+/* Hover tooltip — VS Code-styled popup, anchored bottom-up off the meter.
+   The meter is positioned-relative (default for inline-flex), so the
+   absolutely-positioned tooltip resolves against it. */
+.ctx-meter { position: relative; }
+.ctx-meter-tooltip {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    right: 0;
+    width: 200px;
+    padding: 8px 10px;
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border-soft);
+    border-radius: 6px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+    font-size: 11px;
+    line-height: 1.45;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(2px);
+    transition: opacity 120ms ease, transform 120ms ease;
+    z-index: 12;
+    cursor: default;
+}
+.ctx-meter:hover .ctx-meter-tooltip,
+.ctx-meter:focus-within .ctx-meter-tooltip {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+}
+.ctx-meter-tooltip-bar {
+    height: 4px;
+    background: var(--border-soft, rgba(255,255,255,0.08));
+    border-radius: 2px;
+    overflow: hidden;
+    margin-top: 6px;
+    margin-bottom: 4px;
+}
+.ctx-meter-tooltip-bar-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--primary, #6aa9ff);
+    transition: width 280ms ease, background 200ms ease;
+}
+.ctx-meter.warn .ctx-meter-tooltip-bar-fill { background: #f0a020; }
+.ctx-meter.crit .ctx-meter-tooltip-bar-fill { background: var(--danger, #f85149); }
+.ctx-meter-tooltip-stats {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    margin-bottom: 4px;
+}
+.ctx-meter-tooltip-sep {
+    color: var(--muted);
+    opacity: 0.6;
+}
+.ctx-meter-tooltip-used {
+    font-weight: 600;
+}
+.ctx-meter-tooltip-limit {
+    color: var(--muted);
+}
+.ctx-meter-tooltip-status {
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1.4;
+    margin-bottom: 2px;
+}
+.ctx-meter.warn .ctx-meter-tooltip-status { color: #f0a020; }
+.ctx-meter.crit .ctx-meter-tooltip-status { color: var(--danger, #f85149); }
+.ctx-meter-tooltip-hint {
+    color: var(--muted);
+    font-size: 10.5px;
+    line-height: 1.4;
+}
+/* Idle and compacting both disable the click — hide "Click to compact" hint
+   so it doesn't lie about being interactive. */
+.ctx-meter.idle .ctx-meter-tooltip-hint,
+.ctx-meter.compacting .ctx-meter-tooltip-hint {
+    display: none;
+}
+
 /* ── Selected file chips ─────────────────────────────────────────────────────── */
 #file-chips {
     display: flex;
