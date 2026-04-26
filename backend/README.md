@@ -6,14 +6,16 @@ FastAPI server with Redis-backed sessions and RQ worker for running multi-agent 
 
 ![Backend Architecture](../docs/backend-architecture.png)
 
+The diagram traces the life of one WebSocket message from arrival through worker pickup to publish. Read the timeline left-to-right; the reference panels below document the agent registry, the three permission modes (auto/ask/plan), the Redis key shape, and the Postgres tables.
+
 ## Overview
 
 The backend consists of two processes that communicate via Redis:
 
 1. **FastAPI Web Process** — handles HTTP/WebSocket connections, auth, message routing
-2. **RQ Worker Process** — runs agent pipelines (orchestrator -> specialists -> LLM APIs)
+2. **RQ Worker Process** (×8 in prod) — runs agent pipelines (orchestrator → specialists → LLM APIs)
 
-`main.py` automatically spawns both processes. When the server stops, the worker is terminated too.
+`main.py` spawns the RQ workers as subprocesses in `--prod`. In `--local` no workers are spawned by default — set `NW_LOCAL_WORKERS=1` to enable. Local and prod use **separate queue names** (`noteweave_local` vs `noteweave`) so a local worker can never claim a prod job.
 
 ## Directory Structure
 
@@ -106,14 +108,34 @@ All session state lives in Redis with 24h TTL. No chat history is persisted to P
 
 ## Agent Pipeline
 
-| Agent | LLM | Max Iterations | Purpose |
-|-------|-----|----------------|---------|
-| Orchestrator | OpenAI gpt-5.4 | 25 | Routes between specialists |
-| Planner | OpenAI gpt-5.4 | 15 | Builds ResearchBrief interactively |
-| Hypothesis | OpenAI gpt-5.4 | 6 | Runs search pipeline, copies results to client |
-| Coding | Anthropic claude-sonnet-4-6 | 60 | Generates and runs experiments on client |
-| Draft | OpenAI gpt-5.4 | 50 | Sectional LaTeX paper writing |
-| Reviewer | OpenAI gpt-5.4 | 8 | E3 critic review, approve/cycle decision |
+Agents live under `services/agents/`. The orchestrator runs by default; users can also pin a specific agent via the `target_agent` field on `userMessage` (the extension's slash menu).
+
+| Agent | Module | Default Provider | Purpose |
+|-------|--------|------------------|---------|
+| Orchestrator | `orchestrator.py` | OpenAI | Routes among specialists; never touches tools directly |
+| Scoping | `scoping.py` | OpenAI | Asks clarifying questions, builds the research brief |
+| Exploration | `exploration.py` | OpenAI | Paper search + analysis (S2, arXiv, bioRxiv, medRxiv) |
+| Execution | `execution.py` | Anthropic | LangGraph experiment runner with artifact verification |
+| Smart Coding | `smart_coding.py` | Anthropic | Plan → generate code → approval → run experiment |
+| Coding | `coding.py` | Anthropic | Pure code generation in the agent loop |
+| Draft | `draft.py` | OpenAI | Sectional LaTeX paper writing |
+| Debug Loop | `debug_loop.py` | Anthropic | Interactive failure repair |
+
+All agents inherit the ReACT base in `services/agents/base.py` (streaming, plan-mode forcing, ask-mode permission gating, in-place compaction). Per-agent model overrides come from the extension's settings panel via `model_overrides` on the WebSocket message — pick a Claude model for an OpenAI-default agent and the loop transparently routes through the Anthropic path.
+
+### Modes (auto / ask / plan)
+
+| Mode | Behavior |
+|------|----------|
+| `auto`  | Tools run without prompting (default) |
+| `ask`   | Each non-trivial tool call requires user approval — `permission_request` → `wait_permission_decision` |
+| `plan`  | First turn must call `plan(...)` before any side-effecting tool |
+
+Tools that are *always* allowed even in ask mode: `ask_user`, `chat`, `finish`, `plan`, `plan_update`, `route_to_agent`, `read_memory`, `write_memory`, `finalize_brief`, `run_continuation`.
+
+### Mid-run interjection
+
+The client can send `{type: "message", interject: true}` while a pipeline is running. Instead of starting a fresh job, the message is pushed onto `answer_queue:{sid}` and picked up by the active agent's interjection listener. Useful for steering long-running runs without losing context.
 
 ## Running
 
