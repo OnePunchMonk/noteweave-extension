@@ -75,6 +75,13 @@ class ExecutionSpec(BaseModel):
     gaps: list[str] = Field(default_factory=list)
 
 
+class PreflightResult(BaseModel):
+    estimated_gpu_gb: float | None = None
+    estimated_ram_gb: float = 0.0
+    warnings: list[str] = Field(default_factory=list)
+    ok_to_proceed: bool = True
+
+
 # ── The agent ─────────────────────────────────────────────────────────────────
 
 
@@ -82,7 +89,7 @@ class SmartCodingAgent(ReACTAgent):
     name = "smart_coding"
     max_iterations = 60
     static_prompt = SMART_CODING_STATIC
-    llm_provider = "anthropic"
+    llm_provider = "openai"
     enable_bash = True
     enable_read_file = True
     enable_write_file = True
@@ -346,111 +353,256 @@ class SmartCodingAgent(ReACTAgent):
             pass
         return {}
 
+    # ── system probing ───────────────────────────────────────────────────────
+
+    async def _probe_system_info(self, python_path: str) -> dict:
+        """Collect GPU, CUDA, RAM, CPU info using the resolved python interpreter."""
+        gpu_r = await self._bash_raw(
+            "nvidia-smi --query-gpu=name,memory.total,memory.free "
+            "--format=csv,noheader,nounits 2>/dev/null || echo NO_GPU"
+        )
+        gpu_raw = (gpu_r.get("stdout") or "").strip()
+
+        cuda_r = await self._bash_raw(
+            f'"{python_path}" -c '
+            '"import torch; '
+            'print(\'CUDA:\', torch.cuda.is_available(), torch.cuda.device_count(), '
+            'torch.version.cuda if torch.cuda.is_available() else \'N/A\')" '
+            "2>/dev/null || echo NO_TORCH"
+        )
+        cuda_raw = (cuda_r.get("stdout") or "").strip()
+
+        ram_r = await self._bash_raw(
+            "free -m 2>/dev/null | awk '/^Mem:/{print \"RAM_TOTAL_MB:\", $2, \"RAM_FREE_MB:\", $7}' || "
+            "sysctl -n hw.memsize 2>/dev/null | awk '{print \"RAM_TOTAL_MB:\", $1/1024/1024}' || "
+            "echo RAM_UNKNOWN"
+        )
+        ram_raw = (ram_r.get("stdout") or "").strip()
+
+        cpu_r = await self._bash_raw("nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1")
+        cpu_raw = (cpu_r.get("stdout") or "1").strip().splitlines()[0]
+
+        cuda_available = "True" in cuda_raw and "NO_TORCH" not in cuda_raw
+        has_gpu = "NO_GPU" not in gpu_raw and gpu_raw
+
+        # Parse free VRAM (MiB) from nvidia-smi output: "name, total, free"
+        vram_free_mb: int | None = None
+        if has_gpu:
+            for line in gpu_raw.splitlines():
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) >= 3:
+                    try:
+                        vram_free_mb = int(parts[2])
+                        break
+                    except ValueError:
+                        pass
+
+        return {
+            "gpu_raw": gpu_raw if has_gpu else "No GPU detected",
+            "cuda_raw": cuda_raw,
+            "ram_raw": ram_raw,
+            "cpu_count": cpu_raw,
+            "cuda_available": cuda_available,
+            "vram_free_mb": vram_free_mb,
+        }
+
+    async def _discover_envs_llm(self, hint: str) -> str:
+        """List conda envs + common venv dirs, then ask the LLM to pick the best match."""
+        conda_r = await self._bash_raw(
+            "conda env list 2>/dev/null || "
+            "mamba env list 2>/dev/null || "
+            "echo NO_CONDA"
+        )
+        conda_list = (conda_r.get("stdout") or "").strip()
+
+        venv_r = await self._bash_raw(
+            r"find ~ /opt /usr/local -maxdepth 5 \( -name 'python3' -o -name 'python' \) 2>/dev/null "
+            "| grep -E '/(bin|Scripts)/' | head -30"
+        )
+        venv_list = (venv_r.get("stdout") or "").strip() or "(none found)"
+
+        prompt = (
+            f'The user wants a Python environment matching: "{hint}"\n\n'
+            f"Available conda environments:\n{conda_list}\n\n"
+            f"Python interpreters found on this machine:\n{venv_list}\n\n"
+            "Return ONLY the absolute path to the best-matching Python interpreter "
+            "(e.g. /home/user/miniconda3/envs/torchenv/bin/python). "
+            'If nothing matches, return the string "none".'
+        )
+        try:
+            text, _ = await llm_response(
+                prompt=prompt,
+                system="You are a Python environment resolver. Output only a single absolute path or 'none'. No prose.",
+                temperature=0.0,
+            )
+            return text.strip().strip('"').strip("'")
+        except Exception:
+            return "none"
+
+    async def _preflight_checks(self, spec: "ExecutionSpec", sys_info: dict) -> "PreflightResult":
+        """LLM estimates peak memory from spec + hardware and flags risks."""
+        prompt = (
+            "Given this ML experiment spec and system resources, estimate peak memory "
+            "and flag any risks.\n\n"
+            f"Spec:\n{json.dumps(spec.model_dump(), indent=2)}\n\n"
+            f"Hardware:\n"
+            f"  GPU: {sys_info.get('gpu_raw', 'unknown')}\n"
+            f"  CUDA: {sys_info.get('cuda_raw', 'unknown')}\n"
+            f"  RAM: {sys_info.get('ram_raw', 'unknown')}\n"
+            f"  CPUs: {sys_info.get('cpu_count', 'unknown')}\n"
+            f"  VRAM free (MiB): {sys_info.get('vram_free_mb', 'unknown')}\n\n"
+            "Return a PreflightResult JSON. "
+            "Only add warnings for genuine resource constraints. Be concise."
+        )
+        try:
+            result, _ = await llm_structured(
+                prompt=prompt,
+                response_model=PreflightResult,
+                system="You are an ML infrastructure engineer. Estimate memory and flag risks conservatively.",
+                temperature=0.1,
+            )
+            return result
+        except Exception as exc:
+            log.warning("smart_coding.preflight.failed", error=repr(exc))
+            return PreflightResult(warnings=[f"Preflight check unavailable: {exc}"])
+
     # ── pre-phase 2b: interactive env setup ──────────────────────────────────
 
+    async def _resolve_python_path(self, venv_path: str) -> str | None:
+        """Try bin/python then Scripts/python; return path or None."""
+        for candidate in (f"{venv_path}/bin/python", f"{venv_path}/Scripts/python"):
+            r = await self._bash_raw(f'"{candidate}" --version 2>&1')
+            if r.get("exit_code", 0) == 0:
+                return candidate
+        return None
+
     async def _setup_env_interactive(self) -> dict:
+        workspace = (self.session.workspace_path or ".").strip() or "."
+
+        # Discover available envs upfront so the user can pick by name/number
+        await self.session.send_stream(self.name, "Scanning for Python environments…\n")
+        conda_r = await self._bash_raw(
+            "conda env list 2>/dev/null || mamba env list 2>/dev/null || echo NO_CONDA"
+        )
+        conda_raw = (conda_r.get("stdout") or "").strip()
+        conda_envs = [
+            ln for ln in conda_raw.splitlines()
+            if ln and not ln.startswith("#") and "NO_CONDA" not in ln
+        ]
+
+        options_block = (
+            "**Available conda/mamba environments:**\n"
+            + "\n".join(f"  {i+1}. {e}" for i, e in enumerate(conda_envs))
+            + "\n\n"
+            if conda_envs else ""
+        )
+
         await self.session.send_stream(
             self.name,
-            "**No Python environment found.**\n\n"
+            f"**No Python environment found in context.**\n\n"
+            f"{options_block}"
             "Choose:\n"
-            "- **(a)** Create a new `.venv` in your workspace\n"
-            "- **(b)** Enter the path to an existing venv or conda env\n"
-            "- **(c)** Use system python\n\n",
+            "- **`a`** — create a new `.venv` in your workspace\n"
+            "- **`c`** — use system python\n"
+            "- **A number** (from the list above) — use that conda env\n"
+            "- **A path or description** — e.g. `/opt/envs/myenv` or `torch env with cuda`\n\n",
         )
         await self.session.send_action(
             self.name, "ask_user",
-            {
-                "question": (
-                    "Python env: (a) create new .venv, "
-                    "(b) path to existing env, or (c) system python?"
-                )
-            },
+            {"question": "Python env: a / c / number / path / description?"},
         )
         reply = (await self.session.wait_user_answer(timeout=300) or "").strip()
         reply_lower = reply.lower()
-        workspace = (self.session.workspace_path or ".").strip() or "."
+
+        python_path: str | None = None
+        venv_path = ""
 
         if reply_lower in {"a", "create", "new"} or reply_lower.startswith("a "):
+            # Create new venv
             venv_path = f"{workspace}/.venv"
-            await self.session.send_stream(
-                self.name, f"Creating venv at `{venv_path}`…\n"
-            )
-            result = await self._bash_raw(f"python3 -m venv {venv_path}")
-            if result.get("exit_code", 0) != 0:
-                err = (result.get("stderr") or result.get("stdout") or "")[:400]
+            await self.session.send_stream(self.name, f"Creating venv at `{venv_path}`…\n")
+            r = await self._bash_raw(f"python3 -m venv {venv_path}")
+            if r.get("exit_code", 0) != 0:
+                err = (r.get("stderr") or r.get("stdout") or "")[:300]
                 await self.session.send_stream(
-                    self.name,
-                    f"Venv creation failed: `{err}`\n\n"
-                    "Please enter the path to an existing venv or conda environment:\n",
+                    self.name, f"Venv creation failed: `{err}`\nFalling back to system python.\n"
                 )
-                await self.session.send_action(
-                    self.name, "ask_user", {"question": "Path to venv/conda env:"}
-                )
-                venv_path = (
-                    await self.session.wait_user_answer(timeout=300) or ""
-                ).strip()
-        elif reply_lower in {"c", "system"} or "system" in reply_lower:
-            result = await self._bash_raw(
-                "which python3 2>/dev/null || which python 2>/dev/null || echo python"
-            )
-            python_path = (
-                (result.get("stdout") or "python").strip().splitlines() or ["python"]
-            )[0]
-            env: dict = {
-                "env_ready": True,
-                "venv_path": "",
-                "python_path": python_path,
-                "package_manager": "pip",
-                "gpu_info": "unknown",
-                "cuda_version": "unknown",
-            }
-            await self._persist_env(env)
-            await self.session.send_stream(
-                self.name, f"Using system python: `{python_path}`\n"
-            )
-            return env
-        else:
-            venv_path = reply.strip() or f"{workspace}/.venv"
-
-        # Validate venv_path
-        python_path = f"{venv_path}/bin/python"
-        result = await self._bash_raw(f'"{python_path}" --version 2>&1')
-        if result.get("exit_code", 0) != 0:
-            python_path_win = f"{venv_path}/Scripts/python"
-            result2 = await self._bash_raw(f'"{python_path_win}" --version 2>&1')
-            if result2.get("exit_code", 0) == 0:
-                python_path = python_path_win
+                r2 = await self._bash_raw("which python3 2>/dev/null || which python || echo python")
+                python_path = (r2.get("stdout") or "python").strip().splitlines()[0]
+                venv_path = ""
             else:
-                err_msg = (
-                    result.get("stdout") or result.get("stderr") or ""
-                )[:300]
-                await self.session.send_stream(
-                    self.name,
-                    f"Could not find Python at `{python_path}`: `{err_msg}`\n"
-                    "Please enter the correct path to your venv/conda env:\n",
-                )
-                await self.session.send_action(
-                    self.name,
-                    "ask_user",
-                    {"question": "Full path to venv/conda env:"},
-                )
-                venv_path = (
-                    await self.session.wait_user_answer(timeout=300) or ""
-                ).strip()
-                python_path = f"{venv_path}/bin/python"
+                python_path = await self._resolve_python_path(venv_path)
 
-        env = {
+        elif reply_lower in {"c", "system"} or reply_lower.startswith("system"):
+            r = await self._bash_raw("which python3 2>/dev/null || which python || echo python")
+            python_path = (r.get("stdout") or "python").strip().splitlines()[0]
+            venv_path = ""
+
+        elif reply.isdigit() and conda_envs:
+            # User picked by number from the discovered list
+            idx = int(reply) - 1
+            if 0 <= idx < len(conda_envs):
+                # conda env list line format: "name  *  /path" or "name  /path"
+                parts = conda_envs[idx].split()
+                env_path = parts[-1] if parts else ""
+                python_path = await self._resolve_python_path(env_path)
+                venv_path = env_path
+                if not python_path:
+                    # Path from conda list couldn't be resolved — use env name as hint
+                    env_name = parts[0] if parts else reply
+                    await self.session.send_stream(
+                        self.name, f"Could not find python in `{env_path}`. Trying LLM discovery for `{env_name}`…\n"
+                    )
+                    discovered = await self._discover_envs_llm(env_name)
+                    if discovered and discovered != "none" and discovered.startswith("/"):
+                        python_path = discovered
+                        venv_path = discovered.replace("/bin/python", "").replace("/Scripts/python", "")
+
+        if not python_path:
+            # reply is a path or a fuzzy description — try direct first, then LLM
+            looks_like_path = reply.startswith(("/", "~", ".")) or "/" in reply
+            if looks_like_path:
+                venv_path = reply
+                python_path = await self._resolve_python_path(venv_path)
+
+            if not python_path:
+                await self.session.send_stream(
+                    self.name, f"Looking up `{reply}` via LLM env discovery…\n"
+                )
+                discovered = await self._discover_envs_llm(reply)
+                if discovered and discovered != "none" and discovered.startswith("/"):
+                    python_path = discovered
+                    venv_path = discovered.replace("/bin/python", "").replace("/Scripts/python", "")
+                    await self.session.send_stream(
+                        self.name, f"Resolved to: `{python_path}`\n"
+                    )
+                else:
+                    # Last resort: system python
+                    r = await self._bash_raw("which python3 2>/dev/null || which python || echo python")
+                    python_path = (r.get("stdout") or "python").strip().splitlines()[0]
+                    venv_path = ""
+                    await self.session.send_stream(
+                        self.name, f"No match found — falling back to system python: `{python_path}`\n"
+                    )
+
+        # Probe system info now that we have a confirmed python
+        await self.session.send_stream(self.name, "Probing system hardware…\n")
+        sys_info = await self._probe_system_info(python_path)
+        cuda_line = (
+            f"CUDA available: {sys_info['cuda_available']} | "
+            f"GPU: {sys_info['gpu_raw'].splitlines()[0] if sys_info['gpu_raw'] != 'No GPU detected' else 'none'}"
+        )
+        await self.session.send_stream(self.name, f"{cuda_line}\n\n")
+
+        env: dict = {
             "env_ready": True,
             "venv_path": venv_path,
             "python_path": python_path,
             "package_manager": "pip",
-            "gpu_info": "unknown",
-            "cuda_version": "unknown",
+            **sys_info,
         }
         await self._persist_env(env)
-        await self.session.send_stream(
-            self.name, f"Environment ready: `{python_path}`\n"
-        )
+        await self.session.send_stream(self.name, f"Environment ready: `{python_path}`\n")
         return env
 
     async def _persist_env(self, env: dict) -> None:
@@ -556,16 +708,25 @@ class SmartCodingAgent(ReACTAgent):
         self, spec: ExecutionSpec, workspace: str,
         extra_md: dict[str, str] | None = None,
         only_stages: list[str] | None = None,
+        sys_info: dict | None = None,
     ) -> tuple[dict[str, str], str, str] | None:
         spec_dict = spec.model_dump()
         extra_md = extra_md or {}
-        # Prefer instructions.md (explore output), fall back to context_exploration.md, then context_hypothesis.md
+        sys_info = sys_info or {}
         instructions_block = (
             extra_md.get("instructions.md")
             or extra_md.get("context_exploration.md")
             or extra_md.get("context_hypothesis.md")
             or "(no experimental plan from explore phase)"
         )
+        # Build a concise hardware summary for the stage prompts
+        sys_info_block = (
+            f"- CUDA available: {sys_info.get('cuda_available', 'unknown')}\n"
+            f"- GPU: {(sys_info.get('gpu_raw') or 'none').splitlines()[0]}\n"
+            f"- VRAM free (MiB): {sys_info.get('vram_free_mb', 'unknown')}\n"
+            f"- RAM: {sys_info.get('ram_raw', 'unknown')}\n"
+            f"- CPUs: {sys_info.get('cpu_count', 'unknown')}"
+        ) if sys_info else "(hardware info not available)"
         await self.session.send_stream(self.name, "## Generating experiment code\n\n")
         await self._bash_raw(f"mkdir -p {CODE_DIR} {DATA_DIR}")
 
@@ -616,6 +777,7 @@ class SmartCodingAgent(ReACTAgent):
                 stage=stage,
                 code_dir=CODE_DIR,
                 data_dir=DATA_DIR,
+                sys_info_block=sys_info_block,
                 spec_json=json.dumps(spec_dict, indent=2),
                 instructions_block=instructions_block,
                 artifacts_block="(none yet — code generation phase)",
@@ -624,7 +786,8 @@ class SmartCodingAgent(ReACTAgent):
                 code_text, _ = await llm_response(
                     prompt=stage_user,
                     system=STAGE_SYSTEM.format(
-                        code_dir=CODE_DIR, data_dir=DATA_DIR
+                        code_dir=CODE_DIR, data_dir=DATA_DIR,
+                        sys_info_block=sys_info_block,
                     ),
                     temperature=0.2,
                 )
@@ -663,9 +826,34 @@ class SmartCodingAgent(ReACTAgent):
 
     # ── pre-phase 5: approval gate ────────────────────────────────────────────
 
-    async def _ask_approval(self, run_script: str) -> bool:
+    async def _ask_approval(
+        self, run_script: str, spec: "ExecutionSpec | None", sys_info: dict
+    ) -> bool:
+        # Pre-flight checks before showing the approval prompt
+        await self.session.send_stream(self.name, "Running pre-flight checks…\n")
+        preflight = await self._preflight_checks(spec, sys_info) if spec is not None \
+            else PreflightResult(warnings=[], ok_to_proceed=True)
+
+        preflight_block = ""
+        if preflight.warnings:
+            lines = "\n".join(f"- ⚠ {w}" for w in preflight.warnings)
+            preflight_block = f"**Pre-flight warnings:**\n{lines}\n\n"
+        if preflight.estimated_ram_gb:
+            preflight_block += (
+                f"Estimated peak RAM: **{preflight.estimated_ram_gb:.1f} GB**"
+                + (f" | GPU VRAM: **{preflight.estimated_gpu_gb:.1f} GB**" if preflight.estimated_gpu_gb else "")
+                + "\n\n"
+            )
+        if preflight_block:
+            await self.session.send_stream(self.name, preflight_block)
+
+        proceed_note = "" if preflight.ok_to_proceed else (
+            "> ⚠ Pre-flight check suggests resources may be insufficient. "
+            "Proceed with caution.\n\n"
+        )
         question = (
             "All code has been generated and previewed above.\n\n"
+            f"{proceed_note}"
             "This will run shell commands and write files in your workspace.\n"
             "Reply **`yes`** to start execution, or **`no`** to abort."
         )
@@ -714,20 +902,36 @@ class SmartCodingAgent(ReACTAgent):
             self.name, "Checking Python environment…\n"
         )
         coding_env = await self._load_env_from_context()
-        if not coding_env.get("env_ready"):
+        is_resume = bool(coding_env.get("env_ready"))  # cached env = prior session
+        if not is_resume:
             coding_env = await self._setup_env_interactive()
         else:
+            python_path_cached = coding_env.get("python_path") or "python3"
             await self.session.send_stream(
                 self.name,
-                f"Environment ready (from context): "
-                f"`{coding_env.get('python_path', coding_env.get('venv_path', 'python'))}`\n\n",
+                f"Environment ready (from context): `{python_path_cached}`\n",
             )
+            # Re-probe hardware — GPU/RAM state may have changed since last run
+            await self.session.send_stream(self.name, "Re-probing system hardware…\n")
+            fresh_sys = await self._probe_system_info(python_path_cached)
+            coding_env.update(fresh_sys)
+            cuda_line = (
+                f"CUDA available: {fresh_sys['cuda_available']} | "
+                f"GPU: {fresh_sys['gpu_raw'].splitlines()[0] if fresh_sys['gpu_raw'] != 'No GPU detected' else 'none'}\n\n"
+            )
+            await self.session.send_stream(self.name, cuda_line)
+            await self._persist_env(coding_env)
         self.session.state["coding_env"] = coding_env
+        sys_info = {k: coding_env.get(k) for k in (
+            "gpu_raw", "cuda_raw", "ram_raw", "cpu_count", "cuda_available", "vram_free_mb"
+        )}
 
-        # Phase 2c — check for existing generated files
-        await self.session.send_stream(self.name, f"Checking `{CODE_DIR}/` for existing scripts…\n")
-        existing = await self._check_existing_code()
-        stage_statuses = {s: existing[s] for s in STAGES_WITH_CODE}
+        # Phase 2c — check for existing generated files (resume sessions only)
+        existing: dict = {}
+        if is_resume:
+            await self.session.send_stream(self.name, f"Checking `{CODE_DIR}/` for existing scripts…\n")
+            existing = await self._check_existing_code()
+        stage_statuses = {s: existing.get(s, {"exists": False, "complete": False}) for s in STAGES_WITH_CODE}
         complete_stages = [s for s, v in stage_statuses.items() if v["complete"]]
         missing_stages  = [s for s, v in stage_statuses.items() if not v["exists"]]
         incomplete_stages = [s for s, v in stage_statuses.items()
@@ -738,8 +942,11 @@ class SmartCodingAgent(ReACTAgent):
 
         if complete_stages:
             status_lines = "\n".join(
-                f"- `{s}.py` — {'complete ✓' if existing[s]['complete'] else 'incomplete ✗' if existing[s]['exists'] else 'missing'}"
-                f"{f' ({existing[s][\"size\"]} chars)' if existing[s].get('size') else ''}"
+                "- `{s}.py` — {state}{size}".format(
+                    s=s,
+                    state="complete ✓" if existing[s]["complete"] else "incomplete ✗" if existing[s]["exists"] else "missing",
+                    size=" ({} chars)".format(existing[s]["size"]) if existing[s].get("size") else "",
+                )
                 for s in STAGES_WITH_CODE
             )
             question = (
@@ -772,43 +979,55 @@ class SmartCodingAgent(ReACTAgent):
             else:
                 await self.session.send_stream(self.name, "Regenerating all scripts.\n\n")
 
-        # Phase 3 — plan (always run so we have spec for the enriched task)
-        await self.session.send_stream(self.name, "Planning experiment (LLM)…\n")
-        spec = await self._build_execution_spec(task, filtered_plan_md, filtered_extra)
-        if spec is None:
-            return AgentResult(error="smart_coding: planner LLM failed.")
+        spec: ExecutionSpec | None = None
 
-        # Phase 4 — codegen (skipped if resuming)
         if skip_codegen:
+            # Phase 3 skipped — scripts exist, go straight to execution
             sh_content = existing.get("run_all.sh", {}).get("content", "")
             retrieval_cmd = retrieval_cmd_override or f"echo 'No retrieval needed — data may already be present in {DATA_DIR}/'"
             run_script = sh_content or _build_run_script(workspace, retrieval_cmd)
         else:
-            # fill path: only regenerate broken/missing; fresh run: all stages
+            # Phase 3 — plan
+            await self.session.send_stream(self.name, "Planning experiment (LLM)…\n")
+            spec = await self._build_execution_spec(task, filtered_plan_md, filtered_extra)
+            if spec is None:
+                return AgentResult(error="smart_coding: planner LLM failed.")
+
+            # Phase 4 — codegen
             if complete_stages and (missing_stages or incomplete_stages):
                 stages_to_generate: list[str] | None = missing_stages + incomplete_stages
             else:
                 stages_to_generate = None  # generate all
             gen_result = await self._generate_all_code(
-                spec, workspace, extra_md=filtered_extra, only_stages=stages_to_generate
+                spec, workspace, extra_md=filtered_extra,
+                only_stages=stages_to_generate, sys_info=sys_info,
             )
             if gen_result is None:
                 return AgentResult(error="smart_coding: code generation failed.")
             _, retrieval_cmd, run_script = gen_result
 
-        # Phase 5 — approval
-        approved = await self._ask_approval(run_script)
+        # Phase 5 — approval (includes pre-flight checks)
+        approved = await self._ask_approval(run_script, spec=spec, sys_info=sys_info)
         if not approved:
             return AgentResult(output={"aborted": True})
 
-        # Phase 6 — enter ReACT loop with enriched task
-        enriched_task = _build_enriched_task(
-            original_task=task,
-            filtered_files=filtered,
-            coding_env=coding_env,
-            spec=spec,
-            retrieval_cmd=retrieval_cmd,
-        )
+        # Phase 6 — enter ReACT loop
+        if spec is not None:
+            enriched_task = _build_enriched_task(
+                original_task=task,
+                filtered_files=filtered,
+                coding_env=coding_env,
+                spec=spec,
+                retrieval_cmd=retrieval_cmd,
+            )
+        else:
+            enriched_task = _build_resume_task(
+                original_task=task,
+                filtered_files=filtered,
+                coding_env=coding_env,
+                existing_stages=complete_stages,
+                retrieval_cmd=retrieval_cmd,
+            )
         log.info(
             "smart_coding.react_loop_start",
             enriched_chars=len(enriched_task),
@@ -954,4 +1173,50 @@ def _build_enriched_task(
         f"to confirm the result JSON is correct.\n"
         f"Fix failures inline (read error → patch script → re-run, max 3 attempts).\n"
         f"When all stages are done, call `finish` with a metrics summary.\n"
+    )
+
+
+def _build_resume_task(
+    original_task: str,
+    filtered_files: dict[str, str],
+    coding_env: dict,
+    existing_stages: list[str],
+    retrieval_cmd: str,
+) -> str:
+    """Minimal enriched task for the resume path — scripts already exist."""
+    ctx_parts = [f"### {n}\n{c}" for n, c in filtered_files.items()]
+    context_block = "\n\n".join(ctx_parts) or "(no .noteweave context files found)"
+
+    venv_path = coding_env.get("venv_path", "")
+    python_path = coding_env.get("python_path", "python")
+    if venv_path:
+        run_python = f"source {venv_path}/bin/activate && python"
+        install_cmd = f"source {venv_path}/bin/activate && pip install <pkg>"
+    else:
+        run_python = python_path
+        install_cmd = f"{python_path} -m pip install <pkg>"
+
+    stages_block = "\n".join(
+        f"{i+1}. **{s}**: `{run_python} {CODE_DIR}/{s}.py`"
+        for i, s in enumerate(existing_stages)
+    )
+
+    return (
+        f"{original_task}\n\n"
+        f"---\n\n"
+        f"## Workspace context (.noteweave/)\n\n"
+        f"{context_block}\n\n"
+        f"---\n\n"
+        f"## Resume — scripts already exist and were approved by the user\n\n"
+        f"All stage scripts in `{CODE_DIR}/` are present. Do NOT regenerate them.\n"
+        f"Execute in order:\n\n"
+        f"0. **Retrieval**: `{retrieval_cmd}`\n"
+        f"{stages_block}\n\n"
+        f"## Environment (DO NOT re-create)\n\n"
+        f"- python: `{python_path}`\n"
+        f"- run with: `{run_python} {CODE_DIR}/<stage>.py`\n"
+        f"- install: `{install_cmd}`\n\n"
+        f"After each stage exits 0, call `verify_stage_artifacts(stage='<name>')`.\n"
+        f"Fix failures inline (read error → patch → re-run, max 3 attempts per stage).\n"
+        f"When all stages complete, call `finish` with a metrics summary.\n"
     )

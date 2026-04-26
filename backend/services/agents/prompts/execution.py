@@ -82,6 +82,9 @@ Results files (MANDATORY — the report step reads these from disk; stdout tails
 - After writing each JSON file, print exactly one stdout line so logs capture outcomes:
   a line starting with `RESULT_JSON: ` followed by the same one-line JSON (no embedded newlines).
 
+Hardware environment (detected at runtime — honour this):
+{sys_info_block}
+
 Rules:
 - The script MUST run with: `python {code_dir}/<stage>.py` from the workspace root.
 - Read inputs from `{data_dir}/` and previous stages' `results_*.json` under `{code_dir}/`.
@@ -89,11 +92,15 @@ Rules:
 - Print clear progress. Do not require input().
 - Handle common errors (missing files, small dataset slices) gracefully.
 - Only use packages installable from PyPI; if you need one, `os.system('pip install <pkg>')` at the top is fine.
-- Keep code focused on THIS stage only (do not re-implement other stages)."""
+- Keep code focused on THIS stage only (do not re-implement other stages).
+- For training/inference: set `device` from `torch.cuda.is_available()` — never hardcode cpu or cuda."""
 
 STAGE_USER_TEMPLATE = """Stage: {stage}
 Code dir: {code_dir}/       (write your file here: {code_dir}/{stage}.py)
 Data dir: {data_dir}/       (read/write datasets here)
+
+Hardware:
+{sys_info_block}
 
 Execution spec (JSON):
 {spec_json}

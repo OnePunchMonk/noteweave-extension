@@ -1011,12 +1011,21 @@ class ExecutionAgent:
             stage=stage,
             code_dir=CODE_DIR,
             data_dir=DATA_DIR,
+            sys_info_block="(hardware info not available — use torch.cuda.is_available() for device selection)",
             spec_json=json.dumps(spec, indent=2),
+            instructions_block="(no explore-phase plan available)",
             artifacts_block=_fmt_artifacts_block(artifacts),
         )
         t0 = time.monotonic()
         try:
-            text, _ = await llm_response(prompt=user, system=STAGE_SYSTEM, temperature=0.2)
+            text, _ = await llm_response(
+                prompt=user,
+                system=STAGE_SYSTEM.format(
+                    code_dir=CODE_DIR, data_dir=DATA_DIR,
+                    sys_info_block="(hardware info not available — use torch.cuda.is_available() for device selection)",
+                ),
+                temperature=0.2,
+            )
         except Exception as exc:
             log.error("execution.stage.llm_failed", stage=stage, error=repr(exc))
             return ""
