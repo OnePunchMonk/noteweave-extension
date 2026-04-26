@@ -29,7 +29,7 @@ from utils.llm_utils import GENERAL_MODEL, CODING_MODEL
 # file writes, shell, downloads, analysis, search) and will be gated.
 _UNGATED_TOOLS = {
     # User-interaction / control flow
-    "ask_user", "chat", "finish",
+    "ask_user", "ask_user_batch", "chat", "finish",
     # Plan scaffolding (the plan itself is a user-visible block, not an action)
     "plan", "plan_update",
     # Orchestrator-internal routing — handing a task off to another agent is
@@ -619,12 +619,16 @@ class ReACTAgent:
                     return AgentResult(output=result)
                 continue
 
-            # If the LLM batched ask_user with action tools in one response,
-            # run only ask_user and reject the siblings. Otherwise the sibling
-            # tools (e.g. search_papers) would execute with arguments the LLM
-            # generated *before* the user answered — classic race.
-            has_ask_user = any(c.function.name == "ask_user" for c in message.tool_calls)
-            siblings_rejected = has_ask_user and len(message.tool_calls) > 1
+            # If the LLM batched ask_user / ask_user_batch with action tools
+            # in one response, run only the user-question tool and reject the
+            # siblings. Otherwise the sibling tools (e.g. search_papers) would
+            # execute with arguments the LLM generated *before* the user
+            # answered — classic race.
+            _ASK_TOOLS = {"ask_user", "ask_user_batch"}
+            ask_tool_call = next((c for c in message.tool_calls if c.function.name in _ASK_TOOLS), None)
+            has_ask = ask_tool_call is not None
+            siblings_rejected = has_ask and len(message.tool_calls) > 1
+            ask_tool_name = ask_tool_call.function.name if ask_tool_call else ""
 
             for tc in message.tool_calls:
                 tool_name = tc.function.name
@@ -633,12 +637,12 @@ class ReACTAgent:
                 except json.JSONDecodeError:
                     tool_args = {}
 
-                if siblings_rejected and tool_name != "ask_user":
+                if siblings_rejected and tool_name not in _ASK_TOOLS:
                     messages.append({
                         "role": "tool",
                         "tool_call_id": tc.id,
                         "content": (
-                            "Skipped: you called ask_user in the same turn. "
+                            f"Skipped: you called {ask_tool_name} in the same turn. "
                             "Wait for the user's answer, then re-plan this tool call "
                             "with the arguments their answer implies."
                         ),
@@ -879,10 +883,13 @@ class ReACTAgent:
                     return AgentResult(output=result)
                 continue
 
-            # Reject siblings when ask_user is batched with action tools — see
-            # the equivalent block in _run_openai for rationale.
-            has_ask_user = any(b.name == "ask_user" for b in tool_uses)
-            siblings_rejected = has_ask_user and len(tool_uses) > 1
+            # Reject siblings when ask_user / ask_user_batch is batched with
+            # action tools — see the equivalent block in _run_openai.
+            _ASK_TOOLS_A = {"ask_user", "ask_user_batch"}
+            ask_block = next((b for b in tool_uses if b.name in _ASK_TOOLS_A), None)
+            has_ask = ask_block is not None
+            siblings_rejected = has_ask and len(tool_uses) > 1
+            ask_tool_name = ask_block.name if ask_block else ""
 
             # Process tool calls
             tool_results = []
@@ -890,12 +897,12 @@ class ReACTAgent:
                 tool_name = block.name
                 tool_args = block.input or {}
 
-                if siblings_rejected and tool_name != "ask_user":
+                if siblings_rejected and tool_name not in _ASK_TOOLS_A:
                     tool_results.append({
                         "type": "tool_result",
                         "tool_use_id": block.id,
                         "content": (
-                            "Skipped: you called ask_user in the same turn. "
+                            f"Skipped: you called {ask_tool_name} in the same turn. "
                             "Wait for the user's answer, then re-plan this tool call "
                             "with the arguments their answer implies."
                         ),

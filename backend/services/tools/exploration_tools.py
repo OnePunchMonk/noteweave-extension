@@ -465,6 +465,19 @@ async def _run_deep_analysis_for_paper(
 
     slug = PaperRecord.slug_from_title(title)
 
+    # Idempotency: if this paper was analyzed earlier in the session, return
+    # the cached review instead of re-running E3. The user often follows up
+    # with "open / tell me about that analysis" which used to spawn a fresh
+    # deep_analysis loop, costing tokens AND wiping the existing tray card.
+    cached_analyses = session.state.get("analyses", {}) or {}
+    cached = cached_analyses.get(title)
+    if cached:
+        md_path = f".noteweave/papers/{slug}/analysis.md"
+        await session.send_paper_progress(
+            slug=slug, title=title, phase="done", percent=100, md_path=md_path,
+        )
+        return cached
+
     if not text:
         paper_texts = session.state.get("paper_texts", {})
         text = paper_texts.get(slug, "")

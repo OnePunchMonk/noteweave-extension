@@ -30,6 +30,149 @@ def ask_user_tool(agent_name: str) -> Tool:
     )
 
 
+def ask_user_batch_tool(agent_name: str) -> Tool:
+    """Create an ask_user_batch tool — emits ONE questionnaire card with N
+    questions, waits for the user to submit, returns all answers as a JSON
+    string the calling agent should parse.
+
+    Used by the scoping agent in place of single ask_user calls. The webview
+    renders a form (single-select chips, multi-select chips, text, textarea)
+    and submits the whole batch back through the same `user_answer` queue
+    `wait_user_answer` already listens to — so no new WS plumbing is needed.
+
+    Answers shape returned to the agent (as a JSON string):
+        {
+          "research_domain": "AI/ML",
+          "year_range": "_skip",                  # user skipped → agent picks
+          "keywords": ["transformers", "scaling"], # multi_select
+          "extra_notes": "_other:custom text",     # 'Other' input prefixed
+          "depth": ""                              # text question, empty
+        }
+
+    Sentinels:
+      - "_skip"   → user explicitly skipped this question; agent picks default
+      - "_other:" → user typed an "Other..." override; what follows is the text
+    """
+    import json as _json
+
+    _ALLOWED_TYPES = {"single_select", "multi_select", "text", "textarea"}
+
+    def _validate(questions) -> str | None:
+        """Return error string on bad input, else None."""
+        if not isinstance(questions, list) or not questions:
+            return "questions must be a non-empty list."
+        seen_ids = set()
+        for i, q in enumerate(questions):
+            if not isinstance(q, dict):
+                return f"question[{i}] must be an object."
+            qid = q.get("id")
+            if not qid or not isinstance(qid, str):
+                return f"question[{i}].id must be a non-empty string."
+            if qid in seen_ids:
+                return f"duplicate question id {qid!r}."
+            seen_ids.add(qid)
+            if not q.get("label"):
+                return f"question[{i}].label is required."
+            qtype = q.get("type")
+            if qtype not in _ALLOWED_TYPES:
+                return (
+                    f"question[{i}].type must be one of {sorted(_ALLOWED_TYPES)}, "
+                    f"got {qtype!r}."
+                )
+            if qtype in ("single_select", "multi_select"):
+                opts = q.get("options")
+                if not isinstance(opts, list) or len(opts) < 2:
+                    return f"question[{i}].options must be a list of 2+ strings."
+                for o in opts:
+                    if not isinstance(o, str) or not o.strip():
+                        return f"question[{i}].options must contain non-empty strings."
+        return None
+
+    async def _ask_user_batch(session, questions: list | None = None) -> str:
+        if questions is None:
+            return "Error: questions parameter is required."
+        err = _validate(questions)
+        if err:
+            return f"Error: {err} Fix the schema and call ask_user_batch again."
+        # The ReACT dispatcher (_execute_tool in agents/base.py) already emits
+        # the generic `action` event with our args (the question schema), so
+        # the webview can render the card from that payload — no extra
+        # send_action here. We just block until the user submits.
+        raw = await session.wait_user_answer()
+        # The webview submits a JSON string with answers keyed by question id.
+        # If anything else arrived (legacy message, malformed payload), fall
+        # back to returning the raw string so the agent at least sees it.
+        try:
+            parsed = _json.loads(raw)
+            if isinstance(parsed, dict):
+                return raw
+        except (_json.JSONDecodeError, TypeError):
+            pass
+        return raw
+
+    return Tool(
+        name="ask_user_batch",
+        description=(
+            "Ask the user MULTIPLE clarifying questions in ONE form (questionnaire). "
+            "Use this instead of asking questions one-by-one — much better UX. "
+            "Each question has: id (stable key), label, type ('single_select' | "
+            "'multi_select' | 'text' | 'textarea'), options (for *_select), and "
+            "optional allow_other (adds 'Other...' text input), help (hint text), "
+            "placeholder (for text). The user can skip any question — answer for "
+            "skipped fields will be '_skip', meaning YOU should pick a sensible "
+            "default. 'Other...' answers are prefixed with '_other:' so you can "
+            "tell custom inputs apart from preset choices. Returns a JSON object "
+            "string keyed by question id; parse and act on it."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "questions": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "type": "string",
+                                "description": "Stable key — used as the answer key. lowercase_snake.",
+                            },
+                            "label": {
+                                "type": "string",
+                                "description": "Short question text shown to the user.",
+                            },
+                            "type": {
+                                "type": "string",
+                                "enum": ["single_select", "multi_select", "text", "textarea"],
+                            },
+                            "options": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "For *_select types — 2+ choices.",
+                            },
+                            "allow_other": {
+                                "type": "boolean",
+                                "description": "Add an 'Other...' free-text input. Default false.",
+                            },
+                            "help": {
+                                "type": "string",
+                                "description": "Optional one-line hint under the label.",
+                            },
+                            "placeholder": {
+                                "type": "string",
+                                "description": "Placeholder for text/textarea types.",
+                            },
+                        },
+                        "required": ["id", "label", "type"],
+                    },
+                    "description": "List of questions to bundle into one form.",
+                },
+            },
+            "required": ["questions"],
+        },
+        execute=_ask_user_batch,
+    )
+
+
 def plan_tool(agent_name: str) -> Tool:
     """Create a plan tool bound to the given agent name.
 

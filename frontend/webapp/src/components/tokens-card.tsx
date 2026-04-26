@@ -1,18 +1,12 @@
 "use client";
 
-import { useState } from "react";
-import { Key, Plus, Copy, Trash2, Loader2, Check, AlertTriangle } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Key, Plus, Copy, Trash2, Loader2, Check, AlertTriangle, Info } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { generateToken, revokeToken, type ExtTokenListItem } from "@/lib/api";
-
-type Props = {
-  tokens: ExtTokenListItem[];
-  sessionToken: string;
-  onRefresh: () => void;
-};
 
 const WARN_DAYS = 7;
 
@@ -22,34 +16,47 @@ function daysUntil(iso: string | null): number | null {
   return Math.ceil(ms / (1000 * 60 * 60 * 24));
 }
 
-export function TokensCard({ tokens, sessionToken, onRefresh }: Props) {
-  const [showNew, setShowNew] = useState(false);
-  const [newName, setNewName] = useState("default");
+// ──────────────────────────────────────────────────────────────────────────
+// Create-token card — single-purpose: pick a name, hit Generate, see the
+// fresh token once, copy it, dismiss. Lives separately from the list so
+// users don't confuse "this is the new one" with "these are existing ones."
+// ──────────────────────────────────────────────────────────────────────────
+type CreateProps = {
+  sessionToken: string;
+  existingNames: string[];   // active token names — drive the dup-name warning
+  onCreated: () => void;     // refresh the list card
+};
+
+export function CreateTokenCard({ sessionToken, existingNames, onCreated }: CreateProps) {
+  const [name, setName] = useState("default");
   const [newToken, setNewToken] = useState("");
   const [newExpiresAt, setNewExpiresAt] = useState<string | null>(null);
+  const [rotatedCount, setRotatedCount] = useState(0);
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  // Lowercase set for case-insensitive matching — typical user mistake is
+  // "Default" vs "default", which the backend would treat as distinct names.
+  const existingSet = useMemo(
+    () => new Set(existingNames.map((n) => n.trim().toLowerCase())),
+    [existingNames],
+  );
+  const trimmed = name.trim();
+  const dupName = trimmed.length > 0 && existingSet.has(trimmed.toLowerCase());
+
   async function handleGenerate() {
+    if (!trimmed) return;
     setLoading(true);
     try {
-      const res = await generateToken(sessionToken, newName);
+      const res = await generateToken(sessionToken, trimmed);
       setNewToken(res.token);
       setNewExpiresAt(res.expires_at);
-      onRefresh();
+      setRotatedCount(res.rotated_count || 0);
+      onCreated();
     } catch {
-      // ignore
+      // ignore — user will see the unchanged form and can retry
     } finally {
       setLoading(false);
-    }
-  }
-
-  async function handleRevoke(tokenId: string) {
-    try {
-      await revokeToken(sessionToken, tokenId);
-      onRefresh();
-    } catch {
-      // ignore
     }
   }
 
@@ -59,45 +66,56 @@ export function TokensCard({ tokens, sessionToken, onRefresh }: Props) {
     setTimeout(() => setCopied(false), 2000);
   }
 
+  function handleDone() {
+    setNewToken("");
+    setNewExpiresAt(null);
+    setRotatedCount(0);
+    setName("default");
+  }
+
   return (
     <Card>
       <CardHeader className="pb-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Key className="h-4 w-4 text-muted-foreground" />
-            <CardTitle className="text-lg font-semibold">Extension Tokens</CardTitle>
-          </div>
-          {!showNew && (
-            <Button variant="outline" size="sm" onClick={() => { setShowNew(true); setNewToken(""); }}>
-              <Plus className="mr-1 h-4 w-4" /> New
-            </Button>
-          )}
+        <div className="flex items-center gap-2">
+          <Plus className="h-4 w-4 text-muted-foreground" />
+          <CardTitle className="text-lg font-semibold">Create token</CardTitle>
         </div>
       </CardHeader>
-      <CardContent className="space-y-4">
-        {/* Generate new token */}
-        {showNew && !newToken && (
-          <div className="space-y-2 rounded-lg border border-dashed p-4">
-            <Label htmlFor="token-name">Token name</Label>
-            <Input
-              id="token-name"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="my-laptop"
-            />
+      <CardContent className="space-y-3">
+        {!newToken && (
+          <>
+            <div className="space-y-2">
+              <Label htmlFor="token-name">Token name</Label>
+              <Input
+                id="token-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="my-laptop"
+              />
+              <p className="text-xs text-muted-foreground">
+                Give each device a different name (e.g. <code>laptop</code>,
+                {" "}<code>desktop</code>). Reusing a name will revoke older
+                tokens with that name.
+              </p>
+              {dupName && (
+                <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
+                  <span>
+                    A token named <code>{trimmed}</code> already exists.
+                    Generating will revoke it. Use a different name to keep both.
+                  </span>
+                </div>
+              )}
+            </div>
             <div className="flex gap-2">
-              <Button onClick={handleGenerate} size="sm" disabled={loading}>
+              <Button onClick={handleGenerate} size="sm" disabled={loading || !trimmed}>
                 {loading && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
                 Generate
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => setShowNew(false)}>
-                Cancel
-              </Button>
             </div>
-          </div>
+          </>
         )}
 
-        {/* Show generated token (once) */}
         {newToken && (
           <div className="space-y-2 rounded-lg border border-primary/20 bg-primary/5 p-4">
             <p className="text-xs font-medium text-primary">
@@ -121,16 +139,58 @@ export function TokensCard({ tokens, sessionToken, onRefresh }: Props) {
               <br />
               Or CLI: <code className="text-xs">noteweave login</code> → choose &quot;token&quot;
             </p>
-            <Button variant="ghost" size="sm" onClick={() => { setShowNew(false); setNewToken(""); setNewExpiresAt(null); }}>
+            {rotatedCount > 0 && (
+              <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                <Info className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
+                <span>
+                  Revoked {rotatedCount} older token{rotatedCount === 1 ? "" : "s"}
+                  {" "}named <code>{name.trim()}</code>. Devices using those tokens
+                  will be signed out.
+                </span>
+              </div>
+            )}
+            <Button variant="ghost" size="sm" onClick={handleDone}>
               Done
             </Button>
           </div>
         )}
+      </CardContent>
+    </Card>
+  );
+}
 
-        {/* Existing tokens */}
-        {tokens.length === 0 && !showNew && (
+// ──────────────────────────────────────────────────────────────────────────
+// Tokens-list card — read-only view of active tokens with a delete control.
+// No "New" button here — that lives in CreateTokenCard above.
+// ──────────────────────────────────────────────────────────────────────────
+type ListProps = {
+  tokens: ExtTokenListItem[];
+  sessionToken: string;
+  onChanged: () => void;
+};
+
+export function TokensListCard({ tokens, sessionToken, onChanged }: ListProps) {
+  async function handleRevoke(tokenId: string) {
+    try {
+      await revokeToken(sessionToken, tokenId);
+      onChanged();
+    } catch {
+      // ignore
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader className="pb-4">
+        <div className="flex items-center gap-2">
+          <Key className="h-4 w-4 text-muted-foreground" />
+          <CardTitle className="text-lg font-semibold">Your tokens</CardTitle>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {tokens.length === 0 && (
           <p className="text-sm text-muted-foreground">
-            No extension tokens yet. Generate one to connect VS Code or CLI.
+            No active tokens. Create one above to connect VS Code or CLI.
           </p>
         )}
 

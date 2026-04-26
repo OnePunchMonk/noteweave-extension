@@ -2,7 +2,7 @@
   "name": "noteweave",
   "displayName": "Noteweave",
   "description": "AI research agent: hypothesis → experiments → paper, inside VSCode.",
-  "version": "0.2.18",
+  "version": "0.2.19",
   "publisher": "noteweave",
   "icon": "media/icon.png",
   "repository": {
@@ -36,7 +36,9 @@
         {
           "type": "webview",
           "id": "noteweave.chatView",
-          "name": "Research Agent"
+          "name": "Research Agent",
+          "icon": "media/icon.svg",
+          "contextualTitle": "Noteweave"
         }
       ]
     },
@@ -68,20 +70,26 @@
   },
   "packageManager": "pnpm@10.33.0",
   "scripts": {
-    "vscode:prepublish": "pnpm run build:lab && pnpm run compile",
+    "vscode:prepublish": "pnpm run build:lab && pnpm run build:vendor && pnpm run compile",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "build:lab": "bash scripts/build-pixel-lab.sh"
+    "build:lab": "bash scripts/build-pixel-lab.sh",
+    "build:vendor": "bash scripts/build-vendor.sh"
   },
   "devDependencies": {
+    "@types/dompurify": "^3.2.0",
+    "@types/markdown-it": "^14.1.2",
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.85.0",
     "@types/ws": "^8.18.1",
     "@vscode/vsce": "2.32.0",
+    "esbuild": "^0.28.0",
     "typescript": "^5.3.0"
   },
   "dependencies": {
+    "dompurify": "^3.4.1",
     "katex": "^0.16.45",
+    "markdown-it": "^14.1.1",
     "ws": "^8.20.0"
   }
 }

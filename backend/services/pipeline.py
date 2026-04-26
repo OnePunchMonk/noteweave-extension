@@ -33,10 +33,15 @@ SAFE_USER_ERROR_MESSAGE = (
 )
 
 # Execution graph deps (langgraph/langchain-core) load inside execution.py at run() time.
-_DIRECT_AGENT_NAMES = frozenset({"exploration", "execution", "smart_coding"})
+_DIRECT_AGENT_NAMES = frozenset({"scoping", "exploration", "execution", "smart_coding"})
 
 
 def _make_direct_agent(name: str, session: Session):
+    if name == "scoping":
+        # User picked /scope explicitly — run the scoping agent directly so
+        # it can emit its questionnaire (ask_user_batch) instead of having
+        # the orchestrator reroute to exploration → search_papers.
+        return ScopingAgent(session)
     if name == "exploration":
         return ExplorationAgent(session)
     if name == "execution":

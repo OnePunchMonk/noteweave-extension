@@ -25,7 +25,7 @@ User -> Dashboard / Extension / CLI -> Backend -> OpenAI / Anthropic / S2 / arXi
 
 The webapp **issues** `nw_ext_*` tokens; the extension **uses** them. They are otherwise completely independent apps — different stacks (Next.js vs raw VS Code Extension API), different transports (HTTP vs WebSocket), different state stores (localStorage vs `vscode.SecretStorage`). For deeper detail see [`frontend/extension/README.md`](frontend/extension/README.md) and [`frontend/webapp/README.md`](frontend/webapp/README.md).
 
-## Backend Architecture
+## Backend ArchitecturShimming, smooshing, clauding, pondering, philosophising, churning, flibbergibilating, forging, determining, scheming, frolicking, mulling, susssing, coalescing, calculating, germinating, bakinge
 
 ![Backend Architecture](docs/backend-architecture.png)
 

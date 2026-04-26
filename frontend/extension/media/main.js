@@ -22,19 +22,6 @@
     let _pipelineActive = false;
 
     messagesEl?.addEventListener('click', (event) => {
-        const starterEl = event.target instanceof Element ? event.target.closest('.welcome-starter-btn') : null;
-        const starterPrompt = starterEl?.dataset?.welcomePrompt;
-        if (starterEl && starterPrompt) {
-            event.preventDefault();
-            if (viewingHistory || _pipelineActive) {
-                return;
-            }
-            inputEl.value = starterPrompt;
-            updateSendBtn();
-            sendMessage();
-            return;
-        }
-
         const target = event.target instanceof Element ? event.target.closest('[data-file-link="true"]') : null;
         if (!target) {
             return;
@@ -146,22 +133,10 @@
         return img ? img.getAttribute('src') : '';
     })();
 
-    // Lucide `arrow-up-right` (matches lucide-react icon paths)
-    const _welcomeArrowSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>';
-
     function welcomeScreenMarkup() {
         const src = _welcomeLogoSrc || '';
-        const a = _welcomeArrowSvg;
         return `<div id="welcome-screen">
         <img class="welcome-logo" src="${src}" alt="Noteweave" />
-        <div class="welcome-prompts-wrap">
-          <p class="welcome-try-heading" id="welcome-try-heading">Try these:</p>
-          <div class="welcome-starters" role="group" aria-labelledby="welcome-try-heading">
-            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Create an experiment plan"><span class="welcome-starter-label">Create an experiment plan</span><span class="welcome-starter-icon" aria-hidden="true">${a}</span></button>
-            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Research on business goal"><span class="welcome-starter-label">Research on business goal</span><span class="welcome-starter-icon" aria-hidden="true">${a}</span></button>
-            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Find scholarly papers on a specific topic and summarize the most relevant findings."><span class="welcome-starter-label">Find papers on a specific topic</span><span class="welcome-starter-icon" aria-hidden="true">${a}</span></button>
-          </div>
-        </div>
       </div>`;
     }
 
@@ -256,14 +231,69 @@
     let _lastNoteweaveEventEl = null;
     let _lastNoteweaveEventSessionIndex = -1;
     let _pendingNoteweaveEventKey = null;
-    /** Shown while streaming; one phrase at a time, crossfades slowly (see startAnswerStatusUpdates). */
-    const STREAMING_WAIT_PHRASES = [
-        'Bla bli blu ing',
-        'kinda-cooking',
-        'hmm-ing',
-        'doodling',
-        'shmooping',
-    ];
+    /** Shown while streaming; one phrase at a time, crossfades slowly (see startAnswerStatusUpdates).
+     *  Phrases are grouped by what the agent is actually doing — the picker
+     *  biases toward the active stage (see _stageForCurrentAgent +
+     *  pickStreamingWaitPhrase) so a scoping turn shows mostly scoping vibes,
+     *  an analysis turn shows analysis vibes, etc.
+     *
+     *  `vibes` is always mixed in regardless of stage — it's the personality
+     *  layer that keeps the loading state from feeling clinical.
+     */
+    const WAIT_PHRASES_BY_STAGE = {
+        vibes: [
+            'Bla bli blu-ing…',
+            'Kinda-cooking…',
+            'Hmm-ing…',
+            'Doodling…',
+            'Output Maxing…',
+            'Aura Farming…',
+            'Rizzing…',
+            'Locked in…',
+            'Cracking the case…',
+            'Brewing thoughts…',
+        ],
+        scoping: [
+            'Sharpening the question…',
+            'Picking the right pill…',
+            'Mapping the scope…',
+            'Drafting the brief…',
+            'Picking keywords…',
+        ],
+        exploration: [
+            'Sweeping arXiv…',
+            'Pinging 12 providers…',
+            'Hunting citations…',
+            'Cross-referencing sources…',
+            'Deduping results…',
+            'Yanking PDFs…',
+            'Skimming abstracts…',
+            'Parsing figures…',
+            'Reading like a grad student…',
+            'Running E3…',
+            'Channeling the reviewer…',
+            'Stress-testing claims…',
+            'Synthesizing findings…',
+            'Connecting the dots…',
+            'Drafting the plan…',
+        ],
+        coding: [
+            'Wiring the experiment…',
+            'Sketching the code…',
+            'Wrangling dependencies…',
+            'Lining up the run…',
+            'Polishing the answer…',
+        ],
+        // Catch-all for orchestrator / route_to_agent / unknown.
+        general: [
+            'Locked in…',
+            'Polishing the answer…',
+            'Brewing thoughts…',
+        ],
+    };
+    // Flat fallback (used when stage bias is off or phrases run out). Kept as
+    // a name some callers reach for; resolves to every phrase across stages.
+    const STREAMING_WAIT_PHRASES = Object.values(WAIT_PHRASES_BY_STAGE).flat();
     const GOOFY_ROTATE_MS = 5200;
     const GOOFY_CROSSFADE_MS = 700;
     let _goofyPhraseInterval = null;
@@ -957,12 +987,12 @@
     const VALID_TARGET_AGENTS = new Set(['auto', 'exploration', 'scoping', 'execution', 'smart_coding']);
     let currentTargetAgent = VALID_TARGET_AGENTS.has(_savedState.targetAgent)
         ? _savedState.targetAgent
-        : 'exploration';
+        : 'auto';
     if (currentTargetAgent !== _savedState.targetAgent) {
         vscode.setState({ ..._savedState, targetAgent: currentTargetAgent });
     }
 
-    const MODE_LABELS = { ask: 'Permission mode', auto: 'Auto mode', plan: 'Plan mode' };
+    const MODE_LABELS = { ask: 'Permission mode', auto: 'Blend', plan: 'Plan mode' };
     // Lucide paths — must match SidebarProvider mode-item SVGs (button is 14px, panel 16px).
     const MODE_ICONS = {
         auto: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>',
@@ -1083,6 +1113,33 @@
         return i === -1 ? t : t.slice(0, i).trim();
     }
 
+    // Human-readable noun phrase for each permission-gated tool. Keep these
+    // short — they go straight into "Allow <noun>?" so the whole prompt fits
+    // on one line. Falls back to the tool name with underscores replaced.
+    const _TOOL_PERMISSION_NOUNS = {
+        search_papers:        'paper search',
+        deep_analysis:        'paper analysis',
+        deep_analysis_batch:  'batch paper analysis',
+        download_and_read:    'paper download',
+        write_instructions:   'instructions write',
+        search_datasets:      'dataset search',
+        read_url:             'URL fetch',
+        bash:                 'shell command',
+        run_code:             'code run',
+        run_bfts:             'BFTS run',
+        prepare_bfts:         'BFTS setup',
+        write_file:           'file write',
+        write_file_binary:    'paper download',
+        read_file:            'file read',
+        list_files:           'file listing',
+        grep_file:            'in-file search',
+        grep:                 'workspace search',
+    };
+    function _permissionNounForTool(tool) {
+        if (!tool) { return 'this action'; }
+        return _TOOL_PERMISSION_NOUNS[tool] || String(tool).replace(/_/g, ' ');
+    }
+
     function showPermissionRequest(msg) {
         _pendingPermissionTool = msg.tool || '';
         _pendingToolCallId = null;
@@ -1094,11 +1151,15 @@
         const argsEl  = toolApprovalPanel.querySelector('.tool-approval-args');
         const iconEl  = toolApprovalPanel.querySelector('.tool-approval-icon');
         const rememberLabel = toolApprovalPanel.querySelector('.choice-tool-name');
-        if (titleEl) { titleEl.textContent = `Allow this ${msg.tool || 'tool'} call?`; }
+        // Single-line ask: "Allow paper search?" — the body line that used to
+        // explain "Agent wants to call X" is redundant once the title speaks
+        // human, so we hide the body row entirely (CSS via the
+        // `.tool-approval-permission` modifier).
+        if (titleEl) {
+            titleEl.textContent = `Allow ${_permissionNounForTool(msg.tool)}?`;
+        }
         if (nameEl) {
-            const summaryLine = msg.summary ? _firstLine(String(msg.summary).trim()) : '';
-            const line = summaryLine || `Agent wants to call ${msg.tool || 'a tool'}.`;
-            nameEl.textContent = line;
+            nameEl.textContent = '';
             nameEl.classList.remove('tool-approval-primary-arg');
         }
         if (argsEl) { argsEl.textContent = ''; }
@@ -1106,7 +1167,7 @@
         if (iconEl) {
             iconEl.innerHTML = '';
         }
-        if (rememberLabel) { rememberLabel.textContent = msg.tool || 'this tool'; }
+        if (rememberLabel) { rememberLabel.textContent = _permissionNounForTool(msg.tool); }
 
         toolApprovalPanel.classList.remove('hidden');
         document.addEventListener('keydown', _toolApprovalKeyHandler, true);
@@ -1134,6 +1195,12 @@
         } catch (_) {}
 
         toolApprovalPanel.classList.remove('tool-approval-permission');
+        // Reset the title — without this, an ask-mode prompt that follows a
+        // permission-mode prompt would still show the previous "Allow X?"
+        // string. Stays generic for ask-mode since the body box already
+        // displays the tool + args.
+        const titleEl = document.getElementById('tool-approval-title');
+        if (titleEl) { titleEl.textContent = 'Allow this tool call?'; }
         const legacyIconEl = toolApprovalPanel.querySelector('.tool-approval-icon');
         if (legacyIconEl) {
             legacyIconEl.style.display = '';
@@ -1248,11 +1315,34 @@
     const filePickerList  = document.getElementById('file-picker-list');
     const fileChipsEl     = document.getElementById('file-chips');
 
-    let _allFiles      = [];     // full workspace file list (fetched on @)
+    let _allFiles      = [];     // full workspace file list (fetched at boot + on @)
     let _selectedFiles = [];     // list of selected relative paths
     let _atActive      = false;  // is @ picker open?
     let _atStart       = -1;     // cursor position where @ was typed (reserved for inline replace)
     let _focusedIdx    = -1;     // keyboard navigation index
+
+    // Indexes built from _allFiles for fast lookup. Rebuilt whenever the host
+    // sends a fresh files_list event. Used by the inline-prose linkifier so
+    // we never render a clickable file pill for a path that doesn't exist.
+    let _filesByPath     = new Set();   // exact relative paths
+    let _filesByBasename = new Set();   // basename only (e.g. "instructions.md")
+    function _rebuildFileIndex() {
+        _filesByPath = new Set(_allFiles);
+        _filesByBasename = new Set(_allFiles.map(f => f.split('/').pop()));
+    }
+    function _isKnownWorkspaceFile(path) {
+        if (!path) { return false; }
+        const p = String(path).replace(/^\.\//, '');
+        if (_filesByPath.has(p)) { return true; }
+        // Match by basename so the agent saying "see instructions.md" still
+        // resolves when the actual file lives at ".noteweave/instructions.md".
+        const base = p.split('/').pop();
+        if (base && _filesByBasename.has(base)) { return true; }
+        return false;
+    }
+    // Eagerly fetch the workspace file list at boot so links are gated even
+    // before the user types `@` to open the picker.
+    vscode.postMessage({ type: 'list_files_request' });
 
     function openFilePicker() {
         _atActive = true;
@@ -1273,6 +1363,15 @@
         filePicker.classList.add('hidden');
         btnAttach?.classList.remove('open');
         inputEl.focus();
+    }
+
+    const filePickerCloseBtn = document.getElementById('file-picker-close');
+    if (filePickerCloseBtn) {
+        filePickerCloseBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            closeFilePicker();
+        });
     }
 
     function triggerAtFilePicker() {
@@ -1310,7 +1409,7 @@
             const parts = f.split('/');
             const name  = parts.pop();
             const dir   = parts.join('/');
-            item.innerHTML = `<span class="fp-icon"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg></span>
+            item.innerHTML = `<span class="fp-icon">${_iconForFile(f, 12)}</span>
                 <span class="fp-name" title="${escapeHtml(f)}">
                   ${escapeHtml(name)}<span class="fp-dir"> ${escapeHtml(dir)}</span>
                 </span>
@@ -1343,7 +1442,7 @@
             const chip = document.createElement('div');
             chip.className = 'file-chip';
             const name = path.split('/').pop();
-            chip.innerHTML = `<span class="fp-icon"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg></span>
+            chip.innerHTML = `<span class="fp-icon">${_iconForFile(path, 10)}</span>
                 <span class="file-chip-name" title="${escapeHtml(path)}">${escapeHtml(name)}</span>
                 <button class="file-chip-remove" title="Remove"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>`;
             chip.querySelector('.file-chip-remove').addEventListener('click', () => {
@@ -1419,6 +1518,12 @@
         const text = inputEl.value.trim();
         if (!text && _selectedFiles.length === 0) { return; }
         closeFilePicker();
+
+        // New user turn → clear any plan-card pointer from the previous turn.
+        // Without this, a `plan` event in this turn would replace the LAST
+        // turn's plan card. We only want in-turn replacement.
+        _currentPlanBlock = null;
+        _currentPlanItems = [];
 
         // If agent asked ask_user, route as answer
         if (_waitingForAnswer) {
@@ -1502,10 +1607,10 @@
     // / button toggles slash command menu
     const slashMenu = document.getElementById('slash-menu');
     const _agentToSlashCmd = {
-        exploration: '/explore', execution: '/execution',
+        auto: '/auto', exploration: '/explore', execution: '/execution',
         smart_coding: '/coding',
     };
-    let currentSlashCmd = _agentToSlashCmd[currentTargetAgent] ?? '/explore';
+    let currentSlashCmd = _agentToSlashCmd[currentTargetAgent] ?? '/auto';
     if (btnSlash && slashMenu) {
         btnSlash.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -1805,8 +1910,9 @@
                     thoughtText = msg.text.trim();
                 }
 
-                // Skip rendering entirely if action is ask_user — the action block shows the question
-                if (actionText === 'ask_user') { break; }
+                // Skip rendering entirely for ask_user / ask_user_batch — the
+                // action block (question / questionnaire) is the visual itself.
+                if (actionText === 'ask_user' || actionText === 'ask_user_batch') { break; }
 
                 if (thoughtText) {
                     // Keep the waiting / streaming shell: inject thought into the same card
@@ -1876,6 +1982,20 @@
                     inputEl.focus();
                     setStatus('waiting', 'waiting for answer');
                     _waitingForAnswer = true;
+                } else if (msg.tool === 'ask_user_batch') {
+                    // Multi-question form — render as a single questionnaire
+                    // card. The whole form is submitted as one user_answer
+                    // event (JSON-stringified dict keyed by question id).
+                    if (_lastThoughtDiv) {
+                        _lastThoughtDiv.remove();
+                        _lastThoughtDiv = null;
+                    }
+                    renderQuestionnaireCard(msg.args || {});
+                    _pushSessionMsg({ type: 'questionnaire', args: msg.args || {} });
+                    setStatus('waiting', 'waiting for answer');
+                    // Don't set _waitingForAnswer — typing in the chat input
+                    // would route as a free-form ask_user reply. The card has
+                    // its own Submit button that wraps the answers and sends.
                 } else if (msg.tool === 'plan') {
                     renderPlanChecklist(msg.args || {});
                     _pushSessionMsg({ type: 'plan', args: msg.args || {} });
@@ -1948,6 +2068,7 @@
 
             case 'files_list':
                 _allFiles = msg.files || [];
+                _rebuildFileIndex();
                 renderFilePickerList(fileSearchInput.value);
                 break;
 
@@ -2148,8 +2269,30 @@
         }
     }
 
+    // Track the last shown phrase so we never repeat back-to-back — even with
+    // a 30+ phrase pool a Math.random() pick can collide and the user notices.
+    let _lastWaitPhrase = '';
     function pickStreamingWaitPhrase() {
-        return STREAMING_WAIT_PHRASES[Math.floor(Math.random() * STREAMING_WAIT_PHRASES.length)];
+        const stage = _stageForCurrentAgent();
+        const stagePhrases = WAIT_PHRASES_BY_STAGE[stage] || WAIT_PHRASES_BY_STAGE.general;
+        const vibes = WAIT_PHRASES_BY_STAGE.vibes;
+        // 70% stage, 30% vibes. A pure-vibes day for general stage too — that
+        // group already maps to a tiny pool, so the vibes fold-in keeps it
+        // from getting stale.
+        const useVibes = Math.random() < 0.30;
+        const pool = useVibes ? vibes : stagePhrases;
+        for (let attempt = 0; attempt < 4; attempt++) {
+            const pick = pool[Math.floor(Math.random() * pool.length)];
+            if (pick && pick !== _lastWaitPhrase) {
+                _lastWaitPhrase = pick;
+                return pick;
+            }
+        }
+        // Pool was tiny and we kept hitting the previous phrase; just take
+        // anything from the full list.
+        const pick = STREAMING_WAIT_PHRASES[Math.floor(Math.random() * STREAMING_WAIT_PHRASES.length)];
+        _lastWaitPhrase = pick;
+        return pick;
     }
 
     function crossfadeGoofyPhrase(root, newText) {
@@ -2195,23 +2338,43 @@
             setAnswerCardStatus(root, pickStreamingWaitPhrase());
             return;
         }
-        let idx = Math.floor(Math.random() * STREAMING_WAIT_PHRASES.length);
         textEl.classList.remove('nw-goofy-pill-text--out');
-        textEl.textContent = STREAMING_WAIT_PHRASES[idx];
+        textEl.textContent = pickStreamingWaitPhrase();
         const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
         if (reduceMotion) {
             return;
         }
         _goofyPhraseInterval = setInterval(() => {
-            idx = (idx + 1) % STREAMING_WAIT_PHRASES.length;
-            crossfadeGoofyPhrase(root, STREAMING_WAIT_PHRASES[idx]);
+            crossfadeGoofyPhrase(root, pickStreamingWaitPhrase());
         }, GOOFY_ROTATE_MS);
     }
 
     // ── DOM helpers ───────────────────────────────────────────────────────────
 
+    // Most recently active backend agent. The agent badge was removed but we
+    // still need this for stage-biased wait phrases.
+    let _activeAgent = '';
     function setAgent(agent) {
-        // Agent badge removed — no-op
+        _activeAgent = String(agent || '');
+    }
+
+    // Map backend agent names → wait-phrase stage. Anything unmapped falls
+    // through to 'general'. The 'auto' / 'orchestrator' route shows mostly
+    // vibes since the user hasn't committed to a specific phase yet.
+    const _AGENT_TO_STAGE = {
+        scoping: 'scoping',
+        exploration: 'exploration',
+        execution: 'coding',
+        smart_coding: 'coding',
+        coding: 'coding',
+        orchestrator: 'general',
+        auto: 'general',
+    };
+    function _stageForCurrentAgent() {
+        // Prefer the live backend signal; fall back to the user's selected
+        // target agent in the sidebar (set when they pick from the slash menu).
+        const a = _activeAgent || currentTargetAgent || 'auto';
+        return _AGENT_TO_STAGE[a] || 'general';
     }
 
     function hideWelcome() {
@@ -2752,6 +2915,10 @@
         read_file:   { active: 'Reading',  done: 'Read' },
         list_files:  { active: 'Listing',  done: 'Listed' },
         write_file:  { active: 'Saving',   done: 'Saved' },
+        // write_file_binary is the bridge action download_and_read uses to
+        // persist a paper PDF on the client. Show it as a paper download
+        // since that's what the user actually cares about.
+        write_file_binary: { active: 'Downloading paper', done: 'Downloaded paper' },
         grep_file:   { active: 'Searching in', done: 'Searched' },
         grep:        { active: 'Searching', done: 'Searched' },
         bash:        { active: 'Running',  done: 'Ran' },
@@ -2808,7 +2975,19 @@
         } catch (_) { return ''; }
     }
 
-    function _renderToolActionRow(tool, argsJson, state) {
+    // Cheap signal that a tool observation reported "file not found" or another
+    // error. We don't want to render an openable pill for a path the agent
+    // failed to read — clicking it just opens an empty editor + warning toast.
+    const _TOOL_ERROR_RE = /\b(error|errno|not\s*found|no\s*such\s*file|cannot|could\s*not|failed)\b/i;
+    function _toolResultIsError(result) {
+        if (result == null) { return false; }
+        const s = String(result);
+        if (!s) { return false; }
+        // First ~200 chars is enough — tool outputs put errors at the top.
+        return _TOOL_ERROR_RE.test(s.slice(0, 200));
+    }
+
+    function _renderToolActionRow(tool, argsJson, state, result) {
         // state: 'active' | 'done'
         const verbs = _TOOL_ACTIONS[tool] || { active: tool, done: tool };
         const verb = verbs[state] || verbs.active;
@@ -2816,8 +2995,14 @@
         const command  = _toolCommandFromArgs(tool, argsJson);
         let chip = '';
         if (filePath) {
-            // Files are openable for read/write/list
-            const openable = ['read_file', 'write_file', 'list_files', 'grep_file'].includes(tool);
+            // Files are openable for read/write/list — UNLESS the observation
+            // came back with an error (e.g. read_file on a missing path). In
+            // that case render a disabled span so the user can't click into a
+            // non-existent file. While the call is still 'active' we
+            // optimistically allow the click.
+            const toolAllowsOpen = ['read_file', 'write_file', 'list_files', 'grep_file'].includes(tool);
+            const failed = state === 'done' && _toolResultIsError(result);
+            const openable = toolAllowsOpen && !failed;
             chip = _filePillHtml(filePath, openable);
         } else if (command) {
             chip = _commandPillHtml(command);
@@ -2868,8 +3053,6 @@
         const rationale = String(args.rationale || '');
         _currentPlanItems = checklist;
 
-        const block = document.createElement('div');
-        block.className = 'msg nw-plan-block';
         const stepsHtml = steps.length
             ? `<div class="plan-section-label">Steps</div><ol class="plan-steps">${steps.map(s => `<li>${String(s).replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))}</li>`).join('')}</ol>`
             : '';
@@ -2879,15 +3062,286 @@
         const rationaleHtml = rationale
             ? `<div class="plan-rationale">${rationale.replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))}</div>`
             : '';
-        block.innerHTML = `
+        const innerHtml = `
             <div class="nw-plan-header"><span class="plan-title">Plan</span></div>
             ${rationaleHtml}
             ${checklistHtml}
             ${stepsHtml}
         `;
+
+        // In-turn replacement: if the agent already emitted a plan card this
+        // turn, the LLM is revising — overwrite the existing card instead of
+        // stacking a second one. _currentPlanBlock is reset per turn in
+        // sendMessage(), so cross-turn plans still get their own card.
+        if (_currentPlanBlock && _currentPlanBlock.isConnected) {
+            _currentPlanBlock.innerHTML = innerHtml;
+            // Brief visual ping so the user notices the card was updated
+            // rather than thinking it just sat there.
+            _currentPlanBlock.classList.remove('nw-plan-revised');
+            // force reflow so the animation re-triggers
+            void _currentPlanBlock.offsetWidth;
+            _currentPlanBlock.classList.add('nw-plan-revised');
+            scrollBottom();
+            return;
+        }
+
+        const block = document.createElement('div');
+        block.className = 'msg nw-plan-block';
+        block.innerHTML = innerHtml;
         _groupAppend(block);
         _currentPlanBlock = block;
         scrollBottom();
+    }
+
+    // ── Questionnaire (ask_user_batch) ───────────────────────────────────────
+    // Scoping agent emits ONE batch of questions in a single tool call.
+    // Render them as a form (single-select chips, multi-select chips, text,
+    // textarea) with skip-per-question + submit-all. Answers are
+    // JSON.stringified into the user_answer event so the backend tool's
+    // wait_user_answer() resolves with the whole batch at once.
+    //
+    // Sentinels in the submitted dict (the agent prompt knows to look for):
+    //   "_skip"       → user skipped; agent should pick a sensible default
+    //   "_other:..."  → user typed a custom value into the "Other..." input
+    function renderQuestionnaireCard(args) {
+        hideTypingIndicator();
+        finalizeStream();
+        const questions = Array.isArray(args.questions) ? args.questions : [];
+        if (!questions.length) { return; }
+
+        const block = document.createElement('div');
+        block.className = 'msg nw-questionnaire-block';
+        const headerHtml = `
+            <div class="nw-questionnaire-header">
+                <span class="nw-questionnaire-title">Quick questions</span>
+                <span class="nw-questionnaire-hint">Pick or skip — I'll fill in defaults for skipped fields.</span>
+            </div>
+        `;
+
+        const sectionsHtml = questions.map((q, idx) => _renderQuestionSection(q, idx)).join('');
+        const footerHtml = `
+            <div class="nw-questionnaire-footer">
+                <button class="nw-questionnaire-submit" type="button">Continue</button>
+            </div>
+        `;
+        block.innerHTML = headerHtml + `<div class="nw-questionnaire-body">${sectionsHtml}</div>` + footerHtml;
+        _groupAppend(block);
+        scrollBottom();
+
+        _wireQuestionnaireCard(block, questions);
+    }
+
+    function _renderQuestionSection(q, idx) {
+        const safeId = String(q.id || '').replace(/[^a-zA-Z0-9_-]/g, '_') || `q${idx}`;
+        const labelEsc = escapeHtml(String(q.label || ''));
+        const helpEsc  = q.help ? `<div class="nw-q-help">${escapeHtml(String(q.help))}</div>` : '';
+        const allowOther = !!q.allow_other;
+        const placeholder = escapeAttribute(String(q.placeholder || ''));
+
+        let bodyHtml = '';
+        if (q.type === 'single_select' || q.type === 'multi_select') {
+            const options = Array.isArray(q.options) ? q.options : [];
+            const chips = options.map((opt, i) => {
+                const optEsc = escapeHtml(String(opt));
+                return `<button type="button" class="nw-q-chip" data-q="${safeId}" data-opt-idx="${i}" data-opt-value="${escapeAttribute(String(opt))}">${optEsc}</button>`;
+            }).join('');
+            const otherChip = allowOther
+                ? `<button type="button" class="nw-q-chip nw-q-chip-other" data-q="${safeId}" data-opt-other="1">Other…</button>`
+                : '';
+            const otherInput = allowOther
+                ? `<input type="text" class="nw-q-other-input hidden" data-q="${safeId}" placeholder="Type your own…" />`
+                : '';
+            const skipChip = `<button type="button" class="nw-q-chip nw-q-chip-skip" data-q="${safeId}" data-opt-skip="1">Skip</button>`;
+            bodyHtml = `<div class="nw-q-chips">${chips}${otherChip}${skipChip}</div>${otherInput}`;
+        } else if (q.type === 'textarea') {
+            bodyHtml = `
+                <textarea class="nw-q-textarea" data-q="${safeId}" rows="3" placeholder="${placeholder}"></textarea>
+                <div class="nw-q-actions">
+                    <button type="button" class="nw-q-skip-btn" data-q="${safeId}">Skip</button>
+                </div>
+            `;
+        } else {
+            // text (single line) — also default for unknown types
+            bodyHtml = `
+                <input type="text" class="nw-q-text" data-q="${safeId}" placeholder="${placeholder}" />
+                <div class="nw-q-actions">
+                    <button type="button" class="nw-q-skip-btn" data-q="${safeId}">Skip</button>
+                </div>
+            `;
+        }
+
+        return `
+            <div class="nw-q-section" data-q-section="${safeId}" data-q-type="${escapeAttribute(String(q.type || 'text'))}">
+                <div class="nw-q-label">${labelEsc}</div>
+                ${helpEsc}
+                ${bodyHtml}
+            </div>
+        `;
+    }
+
+    function _wireQuestionnaireCard(block, questions) {
+        // For each section, manage selection state on the chips. Multi-select
+        // toggles, single-select swaps. Skip button clears + marks skipped.
+        // "Other…" reveals the text input and deselects other chips (single)
+        // or coexists with multi.
+        const sections = block.querySelectorAll('.nw-q-section');
+        const sectionState = new Map();   // qid -> {type, value, skipped}
+        questions.forEach(q => {
+            const safeId = String(q.id || '').replace(/[^a-zA-Z0-9_-]/g, '_') || '';
+            sectionState.set(safeId, { type: q.type, value: null, skipped: false });
+        });
+
+        function setActive(qid, opts) {
+            const sec = block.querySelector(`[data-q-section="${qid}"]`);
+            if (!sec) { return; }
+            // Clear active states for non-skip chips first
+            sec.querySelectorAll('.nw-q-chip').forEach(el => el.classList.remove('selected'));
+            if (opts.activeIndices) {
+                opts.activeIndices.forEach(i => {
+                    const el = sec.querySelector(`.nw-q-chip[data-opt-idx="${i}"]`);
+                    if (el) { el.classList.add('selected'); }
+                });
+            }
+            if (opts.activeOther) {
+                const el = sec.querySelector('.nw-q-chip[data-opt-other="1"]');
+                if (el) { el.classList.add('selected'); }
+            }
+            if (opts.activeSkip) {
+                const el = sec.querySelector('.nw-q-chip[data-opt-skip="1"]');
+                if (el) { el.classList.add('selected'); }
+            }
+            sec.classList.toggle('skipped', !!opts.activeSkip);
+        }
+
+        sections.forEach(sec => {
+            const qid = sec.getAttribute('data-q-section');
+            const qtype = sec.getAttribute('data-q-type');
+            const state = sectionState.get(qid);
+            if (!state) { return; }
+
+            const otherInput = sec.querySelector('.nw-q-other-input');
+
+            sec.querySelectorAll('.nw-q-chip').forEach(chip => {
+                chip.addEventListener('click', () => {
+                    state.skipped = false;
+                    if (chip.dataset.optSkip) {
+                        // Skip
+                        state.value = '_skip';
+                        state.skipped = true;
+                        if (otherInput) { otherInput.classList.add('hidden'); otherInput.value = ''; }
+                        setActive(qid, { activeSkip: true });
+                        return;
+                    }
+                    if (chip.dataset.optOther) {
+                        // Other → reveal input. For single, deselect option chips.
+                        if (otherInput) {
+                            otherInput.classList.remove('hidden');
+                            otherInput.focus();
+                        }
+                        if (qtype === 'single_select') {
+                            state.value = '_other:';   // pending; updated on input
+                            setActive(qid, { activeOther: true });
+                        } else {
+                            // multi_select: keep prior chips selected; mark Other active
+                            const arr = Array.isArray(state.value) ? state.value : [];
+                            if (!arr.some(v => typeof v === 'string' && v.startsWith('_other:'))) {
+                                arr.push('_other:');
+                            }
+                            state.value = arr;
+                            const activeIndices = arr
+                                .map((v, i) => v && !String(v).startsWith('_other:') ? sec.querySelector(`.nw-q-chip[data-opt-value="${CSS.escape(String(v))}"]`) : null)
+                                .filter(Boolean)
+                                .map(el => Number(el.dataset.optIdx));
+                            setActive(qid, { activeIndices, activeOther: true });
+                        }
+                        return;
+                    }
+                    // Regular option chip
+                    if (otherInput) { otherInput.classList.add('hidden'); otherInput.value = ''; }
+                    const optValue = chip.dataset.optValue || '';
+                    if (qtype === 'multi_select') {
+                        const arr = Array.isArray(state.value) ? state.value.filter(v => v !== '_skip' && !(typeof v === 'string' && v.startsWith('_other:'))) : [];
+                        const present = arr.indexOf(optValue);
+                        if (present >= 0) {
+                            arr.splice(present, 1);
+                        } else {
+                            arr.push(optValue);
+                        }
+                        state.value = arr;
+                        const activeIndices = Array.from(sec.querySelectorAll('.nw-q-chip[data-opt-value]'))
+                            .filter(el => arr.includes(el.dataset.optValue))
+                            .map(el => Number(el.dataset.optIdx));
+                        setActive(qid, { activeIndices });
+                    } else {
+                        // single_select
+                        state.value = optValue;
+                        setActive(qid, { activeIndices: [Number(chip.dataset.optIdx)] });
+                    }
+                });
+            });
+
+            if (otherInput) {
+                otherInput.addEventListener('input', () => {
+                    const txt = otherInput.value;
+                    if (qtype === 'multi_select') {
+                        const arr = Array.isArray(state.value) ? state.value.filter(v => !(typeof v === 'string' && v.startsWith('_other:'))) : [];
+                        if (txt) { arr.push(`_other:${txt}`); }
+                        state.value = arr;
+                    } else {
+                        state.value = `_other:${txt}`;
+                    }
+                });
+            }
+
+            const textInput = sec.querySelector('.nw-q-text, .nw-q-textarea');
+            if (textInput) {
+                textInput.addEventListener('input', () => {
+                    state.value = textInput.value;
+                    state.skipped = false;
+                    sec.classList.remove('skipped');
+                });
+            }
+            const skipBtn = sec.querySelector('.nw-q-skip-btn');
+            if (skipBtn) {
+                skipBtn.addEventListener('click', () => {
+                    state.value = '_skip';
+                    state.skipped = true;
+                    if (textInput) { textInput.value = ''; }
+                    sec.classList.add('skipped');
+                });
+            }
+        });
+
+        const submitBtn = block.querySelector('.nw-questionnaire-submit');
+        submitBtn.addEventListener('click', () => {
+            // Collect answers. Empty / null → "_skip" (sentinel for "agent picks").
+            const answers = {};
+            for (const q of questions) {
+                const safeId = String(q.id || '').replace(/[^a-zA-Z0-9_-]/g, '_') || '';
+                const state = sectionState.get(safeId);
+                let v = state ? state.value : null;
+                if (v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0)) {
+                    v = '_skip';
+                }
+                answers[q.id] = v;
+            }
+
+            // Lock the card visually so the user can see what they submitted
+            // but can't re-edit (matches single-ask_user behavior — once
+            // answered, the bubble stays in chat as history).
+            block.classList.add('submitted');
+            block.querySelectorAll('button, input, textarea').forEach(el => {
+                el.disabled = true;
+            });
+            submitBtn.textContent = 'Submitted';
+
+            // Send as user_answer (JSON-stringified). Backend's
+            // ask_user_batch tool wraps wait_user_answer and returns this
+            // string straight to the agent.
+            vscode.postMessage({ type: 'user_answer', text: JSON.stringify(answers) });
+            setStatus('thinking', 'active');
+            showTypingIndicator();
+        });
     }
 
     // ── Scope brief (from scoping agent) ──────────────────────────────────────
@@ -2991,7 +3445,7 @@
         _pushSessionMsg({ type: 'tool_call', tool, agent: _agent || '', args: argsJson });
 
         // Suppress tool calls that just duplicate the actual chat response
-        const HIDDEN_TOOLS = ['chat', 'route_to_agent', 'ask_user', 'search_papers', 'search_datasets'];
+        const HIDDEN_TOOLS = ['chat', 'route_to_agent', 'ask_user', 'ask_user_batch', 'search_papers', 'search_datasets'];
         if (HIDDEN_TOOLS.includes(tool)) {
             _lastToolBlock = null;
             return;
@@ -3058,8 +3512,8 @@
         const argsJson = _lastToolBlock.dataset.argsJson || '';
         const row = _lastToolBlock.querySelector('.nw-tool-row');
         if (row) {
-            row.innerHTML = _renderToolActionRow(tool, argsJson, 'done');
-            _lastToolBlock.classList.add('done');
+            row.innerHTML = _renderToolActionRow(tool, argsJson, 'done', result);
+            _lastToolBlock.classList.add('done', _toolResultIsError(result) ? 'failed' : 'ok');
         }
         _lastToolBlock = null;
         scrollBottom();
@@ -3386,10 +3840,15 @@
             const cls = ['paper-tray-row'];
             if (isDone) { cls.push('done'); }
             if (isError) { cls.push('error'); }
-            const pct = isError ? 100 : Math.round(v.percent);
+            // Cap in-progress % at 95 — backend can emit 100% during the final
+            // synthesis step, but the analysis isn't actually openable until
+            // `phase: 'done'` lands. Showing "100%" then nothing-clickable
+            // confuses users; "Open" on done is the only true terminal state.
+            const rawPct = Math.round(v.percent);
+            const pct = isError ? 100 : isDone ? 100 : Math.min(95, rawPct);
             const titleSafe = (v.title || '').replace(/[<>&"]/g, c =>
                 ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
-            const status = isError ? 'failed' : isDone ? 'open' : `${pct}%`;
+            const status = isError ? 'failed' : isDone ? 'Open' : `${pct}%`;
             rows.push(
                 `<div class="${cls.join(' ')}" data-slug="${slug}" data-md="${v.mdPath || ''}" data-done="${isDone ? '1' : '0'}" role="${isDone ? 'button' : 'status'}" tabindex="${isDone ? '0' : '-1'}" title="${isDone ? 'Open analysis' : titleSafe}">`
                 + `<div class="paper-tray-row-title">${titleSafe}</div>`
@@ -3416,17 +3875,27 @@
             });
         });
     }
-    // Tray collapse/expand toggle. Wire once on DOM ready.
+    // Tray collapse/expand toggle + close. Wire once on DOM ready.
     function _wirePaperTray() {
         const toggle = document.getElementById('paper-tray-toggle');
-        if (!toggle || toggle._nwWired) { return; }
-        toggle._nwWired = true;
-        toggle.addEventListener('click', () => {
-            _paperTrayCollapsed = !_paperTrayCollapsed;
-            toggle.setAttribute('aria-expanded', String(!_paperTrayCollapsed));
-            const tray = document.getElementById('paper-tray');
-            if (tray) { tray.classList.toggle('collapsed', _paperTrayCollapsed); }
-        });
+        if (toggle && !toggle._nwWired) {
+            toggle._nwWired = true;
+            toggle.addEventListener('click', () => {
+                _paperTrayCollapsed = !_paperTrayCollapsed;
+                toggle.setAttribute('aria-expanded', String(!_paperTrayCollapsed));
+                const tray = document.getElementById('paper-tray');
+                if (tray) { tray.classList.toggle('collapsed', _paperTrayCollapsed); }
+            });
+        }
+        const closeBtn = document.getElementById('paper-tray-close');
+        if (closeBtn && !closeBtn._nwWired) {
+            closeBtn._nwWired = true;
+            closeBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                clearPaperTray();
+            });
+        }
     }
     _wirePaperTray();
     // Clear the tray on session-clear / new chat. Hooked in when we find the
@@ -3455,6 +3924,7 @@
         const tipUsed = root.querySelector('.ctx-meter-tooltip-used');
         const tipLimit = root.querySelector('.ctx-meter-tooltip-limit');
         const tipStatus = root.querySelector('.ctx-meter-tooltip-status');
+        const compactBtn = root.querySelector('#ctx-meter-compact-btn');
         if (tipBar) { tipBar.style.width = `${pct}%`; }
         if (tipUsed) { tipUsed.textContent = _formatTokens(used); }
         if (tipLimit) {
@@ -3470,6 +3940,14 @@
                 tipStatus.textContent =
                     `${remaining}% remaining until auto-compact.`;
             }
+        }
+        if (compactBtn) {
+            // Compaction is meaningful only when there's usage to compress AND
+            // we're not already compacting. Keep the button visible always so
+            // the panel layout doesn't jump — just disable when not actionable.
+            const canCompact = !isIdle && !compacting && pct > 0;
+            compactBtn.disabled = !canCompact;
+            compactBtn.textContent = compacting ? 'Compacting…' : 'Click to compact';
         }
     }
     function handleContextUsage(msg) {
@@ -3510,21 +3988,66 @@
     // LLM call still shows useful copy instead of the empty static HTML.
     _updateCtxTooltip(0, 0, 0, false, true);
 
-    // Click-to-compact — fires the `request_compact` message to the
-    // extension which forwards it to the backend. Disabled while idle
-    // (no usage to compact) and while already compacting.
-    document.getElementById('ctx-meter')?.addEventListener('click', () => {
-        const root = document.getElementById('ctx-meter');
-        if (!root) { return; }
-        if (root.classList.contains('idle') || root.classList.contains('compacting')) {
-            return;
-        }
-        vscode.postMessage({ type: 'request_compact' });
-        // Mark as compacting immediately for UX feedback — backend will
-        // also flip this when its compaction starts.
-        root.classList.add('compacting');
-        const tipStatus = root.querySelector('.ctx-meter-tooltip-status');
-        if (tipStatus) { tipStatus.textContent = 'Summarizing older turns…'; }
+    // ── Ctx meter: click-toggle the panel + dedicated compact button ──────────
+    //
+    // The meter is itself a click target — clicking the ring/% toggles the
+    // .open class which CSS uses to show the panel. The "Click to compact"
+    // CTA inside the panel is a real <button> that fires `request_compact`
+    // when usage > 0. This replaces the old hover-only tooltip which never
+    // worked on the small target and never gave the user a way to read
+    // current usage at 0%.
+    const _ctxMeterRoot = document.getElementById('ctx-meter');
+    const _ctxMeterTooltip = document.getElementById('ctx-meter-tooltip');
+    const _ctxMeterCompactBtn = document.getElementById('ctx-meter-compact-btn');
+
+    function _closeCtxMeterPanel() {
+        if (!_ctxMeterRoot) { return; }
+        _ctxMeterRoot.classList.remove('open');
+        if (_ctxMeterTooltip) { _ctxMeterTooltip.setAttribute('aria-hidden', 'true'); }
+    }
+    function _toggleCtxMeterPanel() {
+        if (!_ctxMeterRoot) { return; }
+        const willOpen = !_ctxMeterRoot.classList.contains('open');
+        _ctxMeterRoot.classList.toggle('open', willOpen);
+        if (_ctxMeterTooltip) { _ctxMeterTooltip.setAttribute('aria-hidden', String(!willOpen)); }
+    }
+
+    if (_ctxMeterRoot) {
+        _ctxMeterRoot.addEventListener('click', (e) => {
+            // Clicks on the compact button (or any inner panel element) bubble
+            // up — we don't want those to toggle the panel itself. Close-on-
+            // outside-click is wired separately below.
+            if (_ctxMeterTooltip && _ctxMeterTooltip.contains(e.target)) { return; }
+            _toggleCtxMeterPanel();
+        });
+        _ctxMeterRoot.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                _toggleCtxMeterPanel();
+            } else if (e.key === 'Escape') {
+                _closeCtxMeterPanel();
+            }
+        });
+    }
+    if (_ctxMeterCompactBtn) {
+        _ctxMeterCompactBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (_ctxMeterCompactBtn.disabled) { return; }
+            vscode.postMessage({ type: 'request_compact' });
+            // Optimistic UI: flip to compacting immediately. Backend confirms
+            // via the next context_usage event.
+            if (_ctxMeterRoot) { _ctxMeterRoot.classList.add('compacting'); }
+            _ctxMeterCompactBtn.disabled = true;
+            _ctxMeterCompactBtn.textContent = 'Compacting…';
+            const tipStatus = _ctxMeterTooltip?.querySelector('.ctx-meter-tooltip-status');
+            if (tipStatus) { tipStatus.textContent = 'Summarizing older turns…'; }
+        });
+    }
+    // Close the panel on any click outside the meter.
+    document.addEventListener('click', (e) => {
+        if (!_ctxMeterRoot || !_ctxMeterRoot.classList.contains('open')) { return; }
+        if (_ctxMeterRoot.contains(e.target)) { return; }
+        _closeCtxMeterPanel();
     });
 
     // Track whether the user is pinned near the bottom of the chat.
@@ -3678,6 +4201,103 @@
         return escapeHtml(str).replace(/'/g, '&#39;');
     }
 
+    // ── File-extension icons ────────────────────────────────────────────────
+    // Returns an SVG markup string for a path. Inline (not <img>) so it picks
+    // up currentColor and the existing .fp-icon styling. Lucide-style strokes,
+    // 24x24 viewBox, callers pass the rendered size (12 for picker, 10 for chip).
+    const _ICON_GENERIC_FILE = (sz) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>`;
+
+    // Group → SVG. Each SVG is a file-base + a small glyph that hints the type.
+    const _ICON_BY_GROUP = {
+        code: (sz) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><polyline points="10 13 8 15 10 17"/><polyline points="14 13 16 15 14 17"/></svg>`,
+        markup: (sz) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15l-1 2 1 2"/><path d="M15 15l1 2-1 2"/></svg>`,
+        markdown: (sz) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 17v-4l2 2 2-2v4"/><path d="M15 13v4l-1.5-1.5"/><path d="M15 17l1.5-1.5"/></svg>`,
+        json: (sz) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13c-1 0-1.5.5-1.5 1.5S9 16 9 17s-.5 1.5-1.5 1.5"/><path d="M14 13c1 0 1.5.5 1.5 1.5S15 16 15 17s.5 1.5 1.5 1.5"/></svg>`,
+        config: (sz) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><circle cx="12" cy="16" r="2"/><path d="M12 13v1"/><path d="M12 18v1"/><path d="M9 16h1"/><path d="M14 16h1"/></svg>`,
+        image: (sz) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg>`,
+        pdf: (sz) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><text x="7" y="18" font-size="6" font-weight="700" fill="currentColor" stroke="none">PDF</text></svg>`,
+        archive: (sz) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>`,
+        notebook: (sz) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4"/><path d="M2 8h2"/><path d="M2 14h2"/><path d="M2 20h2"/></svg>`,
+        spreadsheet: (sz) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/><path d="M15 3v18"/></svg>`,
+        terminal: (sz) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`,
+        lock: (sz) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`,
+    };
+
+    // Extension → group. Anything unmatched falls through to the generic file
+    // icon. Keep the table compact: single-letter extensions handled via the
+    // group switch below for `.c`, `.h`, `.r`, `.go` etc.
+    const _EXT_TO_GROUP = {
+        // code
+        ts: 'code', tsx: 'code', js: 'code', jsx: 'code', mjs: 'code', cjs: 'code',
+        py: 'code', pyi: 'code', rs: 'code', go: 'code', java: 'code', kt: 'code',
+        kts: 'code', swift: 'code', cpp: 'code', cxx: 'code', cc: 'code', c: 'code',
+        h: 'code', hpp: 'code', hxx: 'code', cs: 'code', rb: 'code', php: 'code',
+        scala: 'code', dart: 'code', lua: 'code', vim: 'code', el: 'code',
+        // markup / web
+        html: 'markup', htm: 'markup', xml: 'markup', svg: 'markup', vue: 'markup', svelte: 'markup',
+        css: 'markup', scss: 'markup', sass: 'markup', less: 'markup',
+        // markdown
+        md: 'markdown', mdx: 'markdown', markdown: 'markdown', rst: 'markdown',
+        // json/yaml-ish
+        json: 'json', json5: 'json', jsonc: 'json', yaml: 'config', yml: 'config',
+        toml: 'config', ini: 'config', cfg: 'config', conf: 'config', env: 'config',
+        editorconfig: 'config', properties: 'config',
+        // images
+        png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image',
+        bmp: 'image', ico: 'image', tiff: 'image', avif: 'image',
+        // pdf / docs
+        pdf: 'pdf',
+        // archives
+        zip: 'archive', tar: 'archive', gz: 'archive', tgz: 'archive', bz2: 'archive',
+        xz: 'archive', '7z': 'archive', rar: 'archive',
+        // data
+        csv: 'spreadsheet', tsv: 'spreadsheet', xls: 'spreadsheet', xlsx: 'spreadsheet', parquet: 'spreadsheet',
+        // notebook
+        ipynb: 'notebook',
+        // shell / scripts
+        sh: 'terminal', bash: 'terminal', zsh: 'terminal', fish: 'terminal',
+        ps1: 'terminal', bat: 'terminal', cmd: 'terminal',
+        // lock files
+        lock: 'lock',
+    };
+
+    // Special filenames (no extension or ambiguous extension).
+    const _SPECIAL_FILENAMES = {
+        'dockerfile': 'config',
+        'makefile': 'terminal',
+        'license': 'markdown',
+        '.gitignore': 'config',
+        '.gitattributes': 'config',
+        '.dockerignore': 'config',
+        '.npmrc': 'config',
+        '.nvmrc': 'config',
+        'package.json': 'json',
+        'package-lock.json': 'lock',
+        'pnpm-lock.yaml': 'lock',
+        'yarn.lock': 'lock',
+        'cargo.lock': 'lock',
+        'poetry.lock': 'lock',
+        'requirements.txt': 'config',
+        'pyproject.toml': 'config',
+    };
+
+    function _iconForFile(path, size) {
+        const sz = size || 12;
+        const name = String(path || '').split('/').pop().toLowerCase();
+        if (_SPECIAL_FILENAMES[name]) {
+            return _ICON_BY_GROUP[_SPECIAL_FILENAMES[name]](sz);
+        }
+        const dotIdx = name.lastIndexOf('.');
+        if (dotIdx > 0 && dotIdx < name.length - 1) {
+            const ext = name.slice(dotIdx + 1);
+            const group = _EXT_TO_GROUP[ext];
+            if (group && _ICON_BY_GROUP[group]) {
+                return _ICON_BY_GROUP[group](sz);
+            }
+        }
+        return _ICON_GENERIC_FILE(sz);
+    }
+
     function shouldFormatRichText(text) {
         const value = String(text || '');
         return /(^|\s)#{1,6}\s|\*\*[^*]+\*\*|(^|\n)\s*[-*+]\s|(^|\n)\s*\d+[.)]\s|`[^`]+`|\n\n/.test(value);
@@ -3697,10 +4317,16 @@
         const n = normalizeLooseFilePath(s);
         if (!n || n.length > 500 || /[\n\r<>|]/.test(String(s))) { return false; }
         if (!/\.[a-z0-9]{1,14}$/i.test(n)) { return false; }
-        if (n.includes('/') || n.startsWith('.') || n.startsWith('~')) { return true; }
-        if (/^[A-Za-z]:[\\/]/.test(n)) { return true; }
-        if (/^[\w.-]+\.(md|markdown|txt|json|ya?ml|py|ts|tsx?|js|jsx|mjs|rs|go|java|rb|php|html?|css|sh)$/i.test(n)) { return true; }
-        return false;
+        const matchesShape = (
+            n.includes('/') || n.startsWith('.') || n.startsWith('~')
+            || /^[A-Za-z]:[\\/]/.test(n)
+            || /^[\w.-]+\.(md|markdown|txt|json|ya?ml|py|ts|tsx?|js|jsx|mjs|rs|go|java|rb|php|html?|css|sh)$/i.test(n)
+        );
+        if (!matchesShape) { return false; }
+        // When we have a workspace index, require the file to actually exist.
+        // Empty index = optimistic (haven't loaded yet) → fall through to true.
+        if (_filesByPath.size > 0 && !_isKnownWorkspaceFile(n)) { return false; }
+        return true;
     }
 
     function createFileLink(match, prefix, filePath, lineStart, lineEnd) {
@@ -3712,6 +4338,14 @@
         const hasDirectoryHint = normalizedPath.includes('/') || normalizedPath.startsWith('.') || normalizedPath.startsWith('~');
         const looksCodeLike = /\.(c|cc|cpp|cs|css|go|html|java|js|json|jsx|kt|mjs|md|php|py|rb|rs|scss|sh|sql|swift|tsx?|txt|vue|xml|yaml|yml)$/i.test(normalizedPath);
         if (!hasDirectoryHint && !looksCodeLike) {
+            return match;
+        }
+
+        // If we already know what's in the workspace, don't linkify paths that
+        // aren't actually there — clicking would just open an empty editor +
+        // "Could not find file" toast. When the index hasn't loaded yet we
+        // optimistically allow the link (better than missing real files).
+        if (_filesByPath.size > 0 && !_isKnownWorkspaceFile(normalizedPath)) {
             return match;
         }
 
@@ -3731,27 +4365,7 @@
         if (!normalized) {
             return [];
         }
-
-        const sentences = normalized.match(/[^.!?]+(?:[.!?]+|$)/g)?.map((part) => part.trim()).filter(Boolean) || [normalized];
-        if (sentences.length <= 2 && normalized.length <= 220) {
-            return [normalized];
-        }
-
-        const chunks = [];
-        let current = '';
-        for (const sentence of sentences) {
-            const next = current ? `${current} ${sentence}` : sentence;
-            if (current && next.length > 220) {
-                chunks.push(current);
-                current = sentence;
-            } else {
-                current = next;
-            }
-        }
-        if (current) {
-            chunks.push(current);
-        }
-        return chunks;
+        return [normalized];
     }
 
     function maybeRenderPaperList(lines) {
@@ -4002,16 +4616,28 @@
         });
     }
 
-    function renderFormattedMessage(text, options) {
-        const opts = options || {};
-        const collapsibleHeadings = false; // always flat — no collapsible sections
+    // ── Markdown rendering: markdown-it + DOMPurify + custom pill decoration ──
+    //
+    // The webview loads vendor.bundle.js BEFORE main.js, exposing
+    // window.markdownit + window.DOMPurify. We let markdown-it handle every
+    // block construct (paragraphs, lists, GFM tables, code, headings, etc.)
+    // and sanitize the result, then walk the DOM to layer in our custom pills
+    // (file paths, DOI/arXiv ids, URL pills, source chips) — but only over
+    // raw text nodes, never inside <a>/<code>/<pre>.
+    const _md = (typeof window !== 'undefined' && typeof window.markdownit === 'function')
+        ? window.markdownit({
+            html: false,        // we sanitize anyway, but block raw HTML upstream
+            linkify: true,      // bare URLs become <a> automatically
+            breaks: false,      // single newlines collapse — paragraphs are paragraphs
+            typographer: false, // no smart quotes; keep technical text exact
+        })
+        : null;
+    const _purify = (typeof window !== 'undefined' && window.DOMPurify) ? window.DOMPurify : null;
 
+    function renderFormattedMessage(text, _options) {
         let normalized = String(text || '')
             .replace(/\r\n/g, '\n')
             .replace(/\r/g, '\n')
-            // Collapse any run of 2+ blank lines → exactly one blank line. LLMs
-            // often over-split paragraphs with \n\n\n\n which renders as huge
-            // gaps; one blank line is plenty of separation.
             .replace(/\n{3,}/g, '\n\n')
             .trim();
 
@@ -4019,218 +4645,151 @@
             return '';
         }
 
-        // Pull fenced code blocks out first so their internal blank lines / markers don't confuse the parser.
-        const codeBlocks = [];
-        normalized = normalized.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (_m, lang, code) => {
-            const idx = codeBlocks.length;
-            codeBlocks.push({ lang: lang || '', code: code.replace(/\n$/, '') });
-            return `\u0000CODE${idx}\u0000`;
-        });
-
-        // Extract math AFTER code blocks so `$…$` inside code is preserved literally.
-        // Order matters: display math ($$…$$) before inline ($…$) so the inline regex
-        // doesn't greedily swallow a display pair.
+        // Extract math BEFORE markdown-it sees it. markdown-it has no $…$
+        // grammar, so inline math like $E=mc^2$ would otherwise leak through
+        // and `_` inside expressions would be misread as italic. Display ($$)
+        // before inline ($) so the inline regex doesn't swallow a pair.
         normalized = normalized.replace(/\$\$([\s\S]+?)\$\$/g, (_m, expr) => {
             const id = _registerKatex(expr.trim(), true);
-            return `\u0001K${id}\u0001`;
+            return `K${id}`;
         });
-        // Inline math: delimiters must hug non-whitespace (keeps "$50 and $100" safe)
-        // and content may not span newlines or contain another `$`.
         normalized = normalized.replace(/\$(?!\s)([^\$\n]+?)(?<!\s)\$/g, (_m, expr) => {
             const id = _registerKatex(expr, false);
-            return `\u0001K${id}\u0001`;
+            return `K${id}`;
         });
 
-        // ── Renumber runs of "1." list items that were broken by blank lines ──
-        //
-        // LLMs frequently emit ordered lists as separate one-item lists
-        // (each item starts with "1." and is separated by a blank line), which
-        // Markdown renders as "1. ... 1. ... 1." instead of 1, 2, 3. We detect
-        // a run of such items at the same indent level (possibly with nested
-        // content between them) and rewrite the leading "1." → "2.", "3." etc.
-        //
-        // Heuristic: scan for standalone "<indent>1. text" lines where the
-        // next non-blank, same-indent top-level line is also "1. ...". Renumber
-        // those leaders. Also tolerates "1) ".
-        normalized = (function renumberBrokenLists(src) {
-            const rawLines = src.split('\n');
-            // Identify top-level numbered-list leaders (no leading indent
-            // beyond list's own level). Keep it simple: only rewrite runs that
-            // all share the same leading whitespace.
-            const leaderRe = /^(\s*)(\d+)([.)])\s+(.+)$/;
-            const leaderIdx = [];
-            for (let i = 0; i < rawLines.length; i++) {
-                const m = rawLines[i].match(leaderRe);
-                if (m) leaderIdx.push({ i, indent: m[1], num: m[2], sep: m[3], rest: m[4] });
-            }
-            // Group consecutive leaders (allowing any non-leader content
-            // between them — blank lines, sub-bullets, paragraphs) that share
-            // the same indent, then renumber if every leader in the group
-            // starts with "1" and there are 2+ of them.
-            const out = rawLines.slice();
-            let g = 0;
-            while (g < leaderIdx.length) {
-                let h = g;
-                while (
-                    h + 1 < leaderIdx.length
-                    && leaderIdx[h + 1].indent === leaderIdx[g].indent
-                ) h++;
-                const groupLen = h - g + 1;
-                if (groupLen >= 2) {
-                    const allOnes = leaderIdx.slice(g, h + 1).every(x => x.num === '1');
-                    if (allOnes) {
-                        for (let k = 0; k < groupLen; k++) {
-                            const L = leaderIdx[g + k];
-                            out[L.i] = `${L.indent}${k + 1}${L.sep} ${L.rest}`;
-                        }
-                    }
-                }
-                g = h + 1;
-            }
-            return out.join('\n');
-        })(normalized);
-
-        const lines = normalized.split('\n');
-        const BLOCK_START = /^(\s*)(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s?|-{3,}$|\*{3,}$|_{3,}$|<!--|\u0000CODE\d+\u0000)/;
-
-        // Stack of open collapsible sections (one per heading level). Non-heading blocks
-        // are attached to the deepest open section, or to the root if nothing is open.
-        const rootParts = [];
-        const stack = [];
-
-        function appendPart(html) {
-            if (stack.length) {
-                stack[stack.length - 1].parts.push(html);
-            } else {
-                rootParts.push(html);
-            }
+        let html;
+        if (_md) {
+            html = _md.render(normalized);
+        } else {
+            html = `<p>${escapeHtml(normalized).replace(/\n/g, '<br>')}</p>`;
         }
 
-        function closeToLevel(level) {
-            while (stack.length && stack[stack.length - 1].level >= level) {
-                const top = stack.pop();
-                const inner = top.parts.join('');
-                const closed = `<details open class="md-section"><summary class="md-section-summary"><h${top.hLevel} class="md-section-title">${top.title}</h${top.hLevel}></summary><div class="md-section-body">${inner}</div></details>`;
-                if (stack.length) {
-                    stack[stack.length - 1].parts.push(closed);
-                } else {
-                    rootParts.push(closed);
-                }
-            }
+        if (_purify) {
+            html = _purify.sanitize(html, {
+                ADD_TAGS: ['svg', 'path', 'circle', 'polyline', 'line', 'polygon', 'rect', 'g'],
+                ADD_ATTR: [
+                    'target', 'rel', 'data-file-link', 'data-file-path',
+                    'data-line-start', 'data-line-end', 'data-kx', 'data-display',
+                    'data-lang', 'viewBox', 'fill', 'stroke', 'stroke-width',
+                    'stroke-linecap', 'stroke-linejoin', 'd', 'cx', 'cy', 'r',
+                    'x1', 'y1', 'x2', 'y2', 'points', 'aria-hidden',
+                ],
+            });
         }
 
-        let i = 0;
-        while (i < lines.length) {
-            const raw = lines[i];
-            const line = raw.trim();
+        // Decorate text nodes with custom pills. Skip <a>/<code>/<pre> so we
+        // don't double-link anything markdown-it already handled.
+        html = _decoratePills(html);
 
-            if (!line) { i++; continue; }
-
-            // Swallow HTML comments entirely — they're metadata, not content.
-            if (line.startsWith('<!--')) {
-                while (i < lines.length && !lines[i].includes('-->')) { i++; }
-                i++; // consume the closing line
-                continue;
-            }
-
-            // Fenced code placeholder
-            const codeMatch = line.match(/^\u0000CODE(\d+)\u0000$/);
-            if (codeMatch) {
-                const entry = codeBlocks[parseInt(codeMatch[1], 10)];
-                const langAttr = entry.lang ? ` data-lang="${escapeHtml(entry.lang)}"` : '';
-                appendPart(`<pre class="md-code"${langAttr}><code>${escapeHtml(entry.code)}</code></pre>`);
-                i++; continue;
-            }
-
-            // Heading (single line)
-            const headingMatch = line.match(/^(#{1,6})\s+(.*)$/);
-            if (headingMatch) {
-                const level = headingMatch[1].length;           // 1..6
-                const hLevel = Math.min(level + 1, 6);          // visual tag — keep old scale
-                const title = formatInlineMarkdown(headingMatch[2]);
-                if (collapsibleHeadings) {
-                    closeToLevel(level);
-                    stack.push({ level, hLevel, title, parts: [] });
-                } else {
-                    appendPart(`<h${hLevel}>${title}</h${hLevel}>`);
-                }
-                i++; continue;
-            }
-
-            // Horizontal rule
-            if (/^(-{3,}|\*{3,}|_{3,})$/.test(line)) {
-                appendPart('<hr>');
-                i++; continue;
-            }
-
-            // Unordered list — gather consecutive items
-            if (/^[-*+]\s+/.test(line)) {
-                const items = [];
-                while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
-                    items.push(`<li>${formatInlineMarkdown(lines[i].trim().replace(/^[-*+]\s+/, ''))}</li>`);
-                    i++;
-                }
-                appendPart(`<ul>${items.join('')}</ul>`);
-                continue;
-            }
-
-            // Ordered list — gather consecutive items
-            if (/^\d+[.)]\s+/.test(line)) {
-                const items = [];
-                while (i < lines.length && /^\d+[.)]\s+/.test(lines[i].trim())) {
-                    items.push(`<li>${formatInlineMarkdown(lines[i].trim().replace(/^\d+[.)]\s+/, ''))}</li>`);
-                    i++;
-                }
-                appendPart(`<ol>${items.join('')}</ol>`);
-                continue;
-            }
-
-            // Blockquote
-            if (/^>\s?/.test(line)) {
-                const quoteLines = [];
-                while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
-                    quoteLines.push(formatInlineMarkdown(lines[i].trim().replace(/^>\s?/, '')));
-                    i++;
-                }
-                appendPart(`<blockquote>${quoteLines.join(' ')}</blockquote>`);
-                continue;
-            }
-
-            // Paragraph — collect until blank line or a new block starts
-            const paraLines = [line];
-            i++;
-            while (i < lines.length) {
-                const next = lines[i].trim();
-                if (!next) { break; }
-                if (BLOCK_START.test(next)) { break; }
-                paraLines.push(next);
-                i++;
-            }
-            const paperList = maybeRenderPaperList(paraLines);
-            if (paperList) {
-                appendPart(paperList);
-                continue;
-            }
-
-            // Consolidate paper metadata blocks: year + arXiv ID + Link URL → single "arXiv:" link line
-            const consolidated = _consolidatePaperMeta(paraLines);
-            if (consolidated) {
-                appendPart(consolidated);
-                continue;
-            }
-
-            const paragraphText = paraLines.join(' ');
-            const segments = splitLongParagraph(paragraphText);
-            appendPart(segments.map((segment) => `<p>${formatLeadLabel(segment)}</p>`).join(''));
-        }
-
-        closeToLevel(0);
-
-        // Swap math placeholders for spans that renderPendingKatex will fill in.
-        return rootParts.join('').replace(/\u0001K(kx_\d+)\u0001/g, (_m, id) => {
+        // Swap math placeholders for spans renderPendingKatex will fill in.
+        return html.replace(/K(kx_\d+)/g, (_m, id) => {
             const entry = _pendingKatex.get(id);
             const display = entry && entry.display ? '1' : '0';
             return `<span class="katex-pending" data-kx="${id}" data-display="${display}"></span>`;
         });
+    }
+
+    // ── Pill decoration ──────────────────────────────────────────────────────
+    // Walk the rendered HTML and replace patterns inside text nodes (NOT
+    // inside <a>/<code>/<pre>/<script>/<style>) with our pill markup.
+    const _PILL_SKIP_TAGS = new Set(['A', 'CODE', 'PRE', 'SCRIPT', 'STYLE', 'KBD', 'SAMP']);
+
+    function _decoratePills(html) {
+        if (typeof document === 'undefined') { return html; }
+        const tpl = document.createElement('template');
+        tpl.innerHTML = html;
+
+        function walk(node) {
+            if (node.nodeType === Node.ELEMENT_NODE) {
+                if (_PILL_SKIP_TAGS.has(node.tagName)) { return; }
+                const kids = Array.from(node.childNodes);
+                for (const child of kids) { walk(child); }
+                return;
+            }
+            if (node.nodeType === Node.TEXT_NODE) {
+                _decorateTextNode(node);
+            }
+        }
+        walk(tpl.content);
+        return tpl.innerHTML;
+    }
+
+    function _decorateTextNode(textNode) {
+        const original = textNode.nodeValue;
+        if (!original || original.length < 3) { return; }
+
+        let parts = [{ type: 'text', value: original }];
+
+        // DOI pills
+        parts = _applyPattern(parts, /(?:^|[^a-zA-Z0-9_\/])doi\s*[:\-]?\s*(10\.\d{4,9}\/[^\s<>"',()\[\]]+)/gi, (full, doi) => {
+            const lead = /[a-zA-Z0-9_\/]/.test(full.charAt(0)) ? '' : full.charAt(0);
+            const url = `https://doi.org/${doi}`;
+            const svg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/></svg>';
+            return {
+                lead,
+                html: `<a class="nw-link-pill nw-link-pill-doi" href="${url}" target="_blank" rel="noopener noreferrer">${svg}<span class="nw-link-pill-text">doi:${escapeHtml(doi)}</span></a>`,
+            };
+        });
+
+        // arXiv pills
+        parts = _applyPattern(parts, /(?:^|[^a-zA-Z0-9])arxiv\s*[:\-]?\s*(\d{4}\.\d{4,5}(?:v\d+)?)/gi, (full, aid) => {
+            const lead = /^arxiv/i.test(full) ? '' : full.charAt(0);
+            const clean = aid.replace(/v\d+$/, '');
+            const url = `https://arxiv.org/abs/${clean}`;
+            const svg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+            return {
+                lead,
+                html: `<a class="nw-link-pill nw-link-pill-arxiv" href="${url}" target="_blank" rel="noopener noreferrer">${svg}<span class="nw-link-pill-text">arxiv:${escapeHtml(aid)}</span></a>`,
+            };
+        });
+
+        // Source chips like "[arxiv]", "[openalex]" — only known sources.
+        parts = _applyPattern(parts, /\[([a-z]+)\]/g, (full, name) => {
+            if (!_KNOWN_SOURCES.has(name)) { return null; }
+            return { lead: '', html: `<span class="nw-source-chip src-${name}">${escapeHtml(name)}</span>` };
+        });
+
+        if (parts.length === 1 && parts[0].type === 'text' && parts[0].value === original) {
+            return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const p of parts) {
+            if (p.type === 'text') {
+                if (p.value) { frag.appendChild(document.createTextNode(p.value)); }
+            } else {
+                const span = document.createElement('span');
+                span.innerHTML = p.value;
+                while (span.firstChild) { frag.appendChild(span.firstChild); }
+            }
+        }
+        textNode.parentNode.replaceChild(frag, textNode);
+    }
+
+    function _applyPattern(parts, regex, handler) {
+        const out = [];
+        for (const p of parts) {
+            if (p.type !== 'text') { out.push(p); continue; }
+            const text = p.value;
+            let lastEnd = 0;
+            let matched = false;
+            let m;
+            regex.lastIndex = 0;
+            while ((m = regex.exec(text)) !== null) {
+                const result = handler(m[0], m[1], m.index, text);
+                if (!result) { continue; }
+                matched = true;
+                const { lead, html } = result;
+                const before = text.slice(lastEnd, m.index);
+                if (before) { out.push({ type: 'text', value: before }); }
+                if (lead) { out.push({ type: 'text', value: lead }); }
+                out.push({ type: 'html', value: html });
+                lastEnd = m.index + m[0].length;
+            }
+            if (!matched) { out.push(p); continue; }
+            const tail = text.slice(lastEnd);
+            if (tail) { out.push({ type: 'text', value: tail }); }
+        }
+        return out;
     }
 })();
