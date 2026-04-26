@@ -262,12 +262,26 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     if (token) {
                     this._postAuthState(true);
                         await this._initClient();
-                        if (hadPersistedSession) {
-                            await this.client?.restoreSession();
+                        // Don't auto-restore — ask the user first. Replaying a
+                        // previous session's buffered messages re-executes
+                        // client-side tools (write_file, run_code, …) which can
+                        // crash the extension host.
+                        if (hadPersistedSession && this.client) {
+                            this._postToWebview({
+                                type: 'session_choice_needed',
+                                sessionId: this._sessionId,
+                            });
                         }
                     } else {
                     this._postAuthState(false);
                     this._postToWebview({ type: 'needs_login', message: 'Login to start using Noteweave.' });
+                    }
+                    break;
+                }
+
+                case 'resume_session': {
+                    if (this.client) {
+                        await this.client.restoreSession();
                     }
                     break;
                 }
@@ -300,20 +314,21 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     }
 
                     const agent = msg.target_agent ?? 'auto';
+                    const interject = !!msg.interject;
                     const modelOverrides = (msg.model_overrides && typeof msg.model_overrides === 'object')
                         ? msg.model_overrides as Record<string, string>
                         : undefined;
 
-                    track(this.context, 'pipeline_started', { agent });
+                    track(this.context, 'pipeline_started', { agent, interject });
 
                     // Always send via runPipeline — server checks Redis for pipeline state
                     // and routes correctly (new job vs user answer to running agent)
                     if (agent !== 'auto') {
                         // Specific agent selected → direct call (skip orchestrator)
-                        await this.client?.runPipeline(`[DIRECT:${agent}] ${messageWithFiles}`, { modelOverrides });
+                        await this.client?.runPipeline(`[DIRECT:${agent}] ${messageWithFiles}`, { interject, modelOverrides });
                     } else {
                         // auto mode → server decides: new job or route to running pipeline
-                        await this.client?.runPipeline(messageWithFiles, { modelOverrides });
+                        await this.client?.runPipeline(messageWithFiles, { interject, modelOverrides });
                     }
                     break;
                 }
@@ -913,6 +928,23 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
     // ── Terminal execution ─────────────────────────────────────────────────
 
+    /** Return the user's saved OpenAI key, or empty string if platform keys are in use. */
+    private async _getSavedOpenAIKey(): Promise<string> {
+        const raw = await this.context.secrets.get(API_KEYS_SECRET);
+        if (!raw) {
+            return '';
+        }
+        try {
+            const parsed = JSON.parse(raw) as { openai_api_key?: string; use_platform_keys?: boolean };
+            if (parsed.use_platform_keys) {
+                return '';
+            }
+            return parsed.openai_api_key ?? '';
+        } catch {
+            return '';
+        }
+    }
+
     private async _runInTerminal(
         command: string,
         cwd: string,
@@ -1247,9 +1279,14 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
               <span class="slash-text"><span class="slash-cmd">Explore</span><span class="slash-desc">Search, read &amp; analyze papers</span></span>
               <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
             </div>
-            <div class="slash-item disabled" data-cmd="/execution" data-desc="Code, draft, and review — coming soon">
+            <div class="slash-item" data-cmd="/execution" data-desc="Code, experiments, and implementation (early)">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">Execution</span><span class="slash-desc">Code, draft &amp; review — coming soon</span></span>
+              <span class="slash-text"><span class="slash-cmd">Execution</span><span class="slash-desc">Code &amp; experiments (stub)</span></span>
+              <span class="slash-check"></span>
+            </div>
+            <div class="slash-item" data-cmd="/coding" data-desc="Smart coding: context-aware planning, code generation, approval, then run">
+              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/><line x1="12" y1="2" x2="12" y2="22"/></svg></span>
+              <span class="slash-text"><span class="slash-cmd">Coding</span><span class="slash-desc">Plan, generate, approve &amp; run experiments</span></span>
               <span class="slash-check"></span>
             </div>
             <div class="slash-item hidden" data-cmd="/status" data-desc="Show current pipeline state">

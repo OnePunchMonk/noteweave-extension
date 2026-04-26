@@ -665,6 +665,59 @@ class ReACTAgent:
 
     # ── Anthropic loop ───────────────────────────────────────────────────────
 
+    # Compact the messages list in-place every N iterations.
+    # Each iteration appends 2 messages (assistant + tool_results), so
+    # compaction_interval=10 means compact after 20 new messages.
+    compaction_interval: int = 10
+    # How many recent messages to keep after compaction (even number).
+    compaction_window: int = 20
+
+    # Observations inside the kept window are truncated to this length.
+    # Older observations (dropped messages) are gone entirely.
+    compaction_obs_limit: int = 1500
+
+    @staticmethod
+    def _truncate_tool_results(msg: dict, limit: int) -> dict:
+        """Return a copy of a tool_results user-message with observations truncated."""
+        content = msg.get("content")
+        if not isinstance(content, list):
+            return msg
+        new_content = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                obs = block.get("content", "")
+                if isinstance(obs, str) and len(obs) > limit:
+                    block = {**block, "content": obs[:limit] + f"\n…[truncated, {len(obs)} chars]"}
+            new_content.append(block)
+        return {**msg, "content": new_content}
+
+    def _compact_messages(self, messages: list[dict], window: int) -> list[dict]:
+        """Drop middle turns, keep messages[0] + last `window` messages.
+
+        Within the kept window, tool observations are also truncated to
+        `compaction_obs_limit` chars so large bash/log reads don't persist
+        at full size across many iterations.
+        """
+        if len(messages) <= window + 1:
+            tail = messages[1:]
+        else:
+            dropped = len(messages) - 1 - window
+            summary = {
+                "role": "user",
+                "content": [{
+                    "type": "text",
+                    "text": f"[{dropped} earlier message(s) compacted to save memory]",
+                }],
+            }
+            tail = [summary] + messages[-window:]
+
+        trimmed_tail = [
+            self._truncate_tool_results(m, self.compaction_obs_limit)
+            if m.get("role") == "user" else m
+            for m in tail
+        ]
+        return [messages[0]] + trimmed_tail
+
     async def _run_anthropic(self, task: str) -> AgentResult:
         import asyncio
         import anthropic
@@ -685,6 +738,19 @@ class ReACTAgent:
             if self.session.store.is_cancelled():
                 log.info("agent.cancelled", agent=self.name)
                 return AgentResult(output="Pipeline stopped by user.", error="")
+
+            # Compact in-place every compaction_interval iterations
+            if i > 0 and i % self.compaction_interval == 0:
+                before = len(messages)
+                messages = self._compact_messages(messages, self.compaction_window)
+                if len(messages) < before:
+                    log.info(
+                        "agent.compacted",
+                        agent=self.name,
+                        iteration=i,
+                        before=before,
+                        after=len(messages),
+                    )
 
             # Plan-mode: force the first turn to call `plan` until a plan exists.
             try:

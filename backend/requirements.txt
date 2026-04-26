@@ -40,6 +40,10 @@ svix>=1.90.0
 # ── Embeddings (local model) ────────────────────────────────────────────
 sentence-transformers>=5.4.0
 
+# ── Agent orchestration (execution pipeline) ─────────────────────────────
+langgraph>=0.2.0
+langchain-core>=0.3.0
+
 # ── Utilities ────────────────────────────────────────────────────────────
 tenacity>=9.1.0
 tiktoken>=0.12.0

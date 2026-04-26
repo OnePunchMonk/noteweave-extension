@@ -278,7 +278,7 @@
 
     // ── Pipeline bar ──────────────────────────────────────────────────────────
     const AGENT_TO_STAGE = {
-        orchestrator: 'explore', exploration: 'explore',
+        orchestrator: 'explore', exploration: 'explore', execution: 'explore',
     };
     const STAGE_ORDER = ['explore'];
 
@@ -949,11 +949,12 @@
     let _pendingPermissionTool = null;  // name of tool awaiting user decision (ask-mode permission)
     const _savedState = vscode.getState() || {};
     // Whitelist persisted target_agent — older builds allowed planner/reviewer/etc.
+    // If stale state still holds a defunct agent, snap back to default.
     // Default to 'exploration' because the UI defaults the slash command to
     // /explore; keeping the two in sync avoids the orchestrator being invoked
     // (and then calling route_to_agent -> exploration) when the user already
     // visibly picked Explore.
-    const VALID_TARGET_AGENTS = new Set(['auto', 'exploration', 'scoping']);
+    const VALID_TARGET_AGENTS = new Set(['auto', 'exploration', 'scoping', 'execution', 'smart_coding']);
     let currentTargetAgent = VALID_TARGET_AGENTS.has(_savedState.targetAgent)
         ? _savedState.targetAgent
         : 'exploration';
@@ -1455,14 +1456,20 @@
         inputEl.value = '';
         _selectedFiles = [];
         renderFileChips();
+        // Fresh dedup state for the new run so ask_user questions from a previous
+        // run with identical text are not silently swallowed.
+        _lastAskUserQuestion = '';
         sendBtn.disabled = true;
         setStatus('thinking', 'active');
         showTypingIndicator();
     }
 
-    // Send button doubles as stop button when pipeline is active
+    // Send button doubles as stop button when pipeline is active.
+    // Any click stops the current run; if there is text, sendMessage()
+    // will then start a fresh pipeline.
     sendBtn.addEventListener('click', () => {
         if (_pipelineActive) {
+            const hasText = inputEl.value.trim().length > 0;
             _pendingNoteweaveEventKey = 'pipeline-stopped';
             vscode.postMessage({ type: 'stop_pipeline' });
             _setPipelineActive(false);
@@ -1475,6 +1482,9 @@
             // listener, and silently disappear.
             _waitingForAnswer = false;
             _lastAskUserQuestion = '';
+            if (hasText) {
+                sendMessage();            // fresh run after stopping
+            }
         } else {
             sendMessage();
         }
@@ -1491,7 +1501,11 @@
 
     // / button toggles slash command menu
     const slashMenu = document.getElementById('slash-menu');
-    let currentSlashCmd = '/explore';
+    const _agentToSlashCmd = {
+        exploration: '/explore', execution: '/execution',
+        smart_coding: '/coding',
+    };
+    let currentSlashCmd = _agentToSlashCmd[currentTargetAgent] ?? '/explore';
     if (btnSlash && slashMenu) {
         btnSlash.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -1534,9 +1548,11 @@
             });
             // Update placeholder text based on mode
             const placeholders = {
-                '/auto':     'Ask anything — I\'ll decide whether to scope, search, or just answer…',
-                '/scope':    'Describe your research goal — I\'ll ask a few clarifying questions…',
-                '/explore':  'Search papers, analyze, or plan research…',
+                '/auto':       'Ask anything — I\'ll decide whether to scope, search, or just answer…',
+                '/scope':      'Describe your research goal — I\'ll ask a few clarifying questions…',
+                '/explore':    'Search papers, analyze, or plan research…',
+                '/execution':  'Run experiments, code, or refine implementation…',
+                '/coding':     'Describe your ML experiment — will plan, generate code, ask approval, then run…',
             };
             inputEl.placeholder = placeholders[cmd] || 'What do you want to research?';
         }
@@ -1568,9 +1584,11 @@
 
                 // For pipeline commands, set as current and map to agent
                 const agentMap = {
-                    '/auto':    { agent: 'auto',        text: '' },
-                    '/scope':   { agent: 'scoping',     text: '' },
-                    '/explore': { agent: 'exploration', text: '' },
+                    '/auto':       { agent: 'auto',         text: '' },
+                    '/scope':      { agent: 'scoping',      text: '' },
+                    '/explore':    { agent: 'exploration',  text: '' },
+                    '/execution':  { agent: 'execution',    text: '' },
+                    '/coding':     { agent: 'smart_coding', text: '' },
                 };
                 const mapping = agentMap[cmd];
                 if (mapping) {
@@ -1597,7 +1615,7 @@
         // Toggle send button icon between ↑ (send) and ■ (stop)
         if (active) {
             sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>';
-            sendBtn.title = 'Stop (Esc)';
+            sendBtn.title = 'Click to stop';
             sendBtn.classList.add('stop-active');
             sendBtn.disabled = false;
         } else {
@@ -1669,6 +1687,10 @@
                 appendUserMessage(msg.text, { store: false });
                 break;
 
+            case 'session_choice_needed':
+                showSessionChoice();
+                break;
+
             case 'session_snapshot': {
                 _pipelineActive = !!msg.pipeline_active;
                 hideTypingIndicator();
@@ -1686,7 +1708,9 @@
                     setStatus('waiting', 'waiting for answer');
                 } else if (_pipelineActive) {
                     _waitingForAnswer = false;
-                    sendBtn.disabled = true;
+                    // Keep the button enabled — it's the dual-mode stop /
+                    // interject control while a pipeline is running.
+                    sendBtn.disabled = false;
                     setStatus(msg.current_agent || 'active', 'active');
                 } else if (msg.status === 'done') {
                     _waitingForAnswer = false;
@@ -1824,6 +1848,25 @@
                     qDiv.className = 'msg nw-response';
                     qDiv.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer"><div class="answer-content">${renderFormattedMessage(question)}</div></div>`;
                     renderPendingKatex(qDiv);
+                    // Render option chips if provided (e.g. approve/edit/cancel for plan gate)
+                    const options = msg.args?.options;
+                    if (Array.isArray(options) && options.length) {
+                        const chipsDiv = document.createElement('div');
+                        chipsDiv.className = 'ask-user-options';
+                        chipsDiv.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;padding:6px 0 0 36px;';
+                        options.forEach(opt => {
+                            const btn = document.createElement('button');
+                            btn.className = 'option-chip';
+                            btn.textContent = opt;
+                            btn.style.cssText = 'padding:4px 12px;border-radius:12px;border:1px solid var(--vscode-button-border,#555);background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);cursor:pointer;font-size:12px;';
+                            btn.addEventListener('click', () => {
+                                inputEl.value = opt;
+                                sendMessage();
+                            });
+                            chipsDiv.appendChild(btn);
+                        });
+                        qDiv.appendChild(chipsDiv);
+                    }
                     if (_currentGroupContent) {
                         _currentGroupContent.appendChild(qDiv);
                     } else {
@@ -2028,6 +2071,8 @@
             case 'done':
                 hideTypingIndicator();
                 finalizeStream();
+                _lastAskUserQuestion = '';
+                _waitingForAnswer = false;
                 sendBtn.disabled = false;
                 setStatus('done', 'done');
                 setAgent('system');
@@ -2042,6 +2087,8 @@
             case 'error':
                 hideTypingIndicator();
                 finalizeStream();
+                _lastAskUserQuestion = '';
+                _waitingForAnswer = false;
                 sendBtn.disabled = false;
                 if (_isRestoring) {
                     console.warn('[NW] Suppressing replayed error during restore:', msg.message);
@@ -3152,6 +3199,54 @@
         div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body">${SAFE_USER_ERROR_HTML}</div>`;
         messagesEl.appendChild(div);
         _pushSessionMsg({ type: 'system', text: `[error] ${SAFE_USER_ERROR_TEXT}` });
+        scrollBottom();
+    }
+
+    function showSessionChoice() {
+        // Remove an existing prompt if the host re-sends (e.g. reconnect).
+        document.getElementById('session-choice-banner')?.remove();
+
+        const last = loadHistory()[0] || null;
+        const banner = document.createElement('div');
+        banner.id = 'session-choice-banner';
+        banner.className = 'restart-banner';
+
+        let lastHtml = '';
+        if (last) {
+            const dateStr = new Date(last.date).toLocaleString(undefined, {
+                month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+            });
+            lastHtml = `
+                <div class="restart-last">
+                    <span class="restart-last-label">Last session (${dateStr}):</span>
+                    <span class="restart-last-preview">${escapeHtml(last.preview)}</span>
+                </div>`;
+        }
+
+        banner.innerHTML = `
+            <div class="restart-title">Welcome back</div>
+            <div class="restart-sub">Pick up where you left off, or start fresh?</div>
+            ${lastHtml}
+            <div class="session-choice-actions">
+                <button class="restart-resume-btn" id="btn-session-resume">Resume previous session</button>
+                <button class="history-banner-new" id="btn-session-new">Start new session</button>
+            </div>`;
+        messagesEl.appendChild(banner);
+
+        sendBtn.disabled = true;
+        inputEl.placeholder = 'Choose to resume or start a new session above…';
+
+        document.getElementById('btn-session-resume')?.addEventListener('click', () => {
+            banner.remove();
+            inputEl.placeholder = 'Describe your research goal…';
+            sendBtn.disabled = false;
+            vscode.postMessage({ type: 'resume_session' });
+        });
+        document.getElementById('btn-session-new')?.addEventListener('click', () => {
+            banner.remove();
+            startNewSession();
+        });
+
         scrollBottom();
     }
 
