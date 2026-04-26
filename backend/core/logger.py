@@ -1,5 +1,5 @@
 """
-core/logger.py — Structured logging for the NoteWeave backend.
+core/logger.py — Structured logging for the Noteweave backend.
 
 Writes JSONL to disk (one event per line) so operators can triage customer
 issues with `lnav`, `jq`, or any JSON-aware viewer.
@@ -144,7 +144,13 @@ def configure_logging(level: str = "INFO") -> None:
     root.addHandler(stdout_handler)
 
     # Quiet down chatty libraries — we don't need a log line for every httpx call.
-    for noisy in ("httpx", "httpcore", "urllib3", "asyncio", "openai._base_client", "watchfiles"):
+    # watchfiles is especially loud (INFO "N change detected" every poll even when
+    # the change is in an excluded path like logs/*.jsonl); only its WARNING
+    # "Reloading..." line is worth seeing in dev.
+    for noisy in (
+        "httpx", "httpcore", "urllib3", "asyncio", "openai._base_client",
+        "watchfiles", "watchfiles.main", "watchfiles.watcher",
+    ):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
     structlog.configure(

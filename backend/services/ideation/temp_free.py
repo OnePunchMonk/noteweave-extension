@@ -229,7 +229,7 @@ def generate_temp_free_idea(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Generate NoteWeave research proposals - template free"
+        description="Generate Noteweave research proposals - template free"
     )
     parser.add_argument(
         "--model",

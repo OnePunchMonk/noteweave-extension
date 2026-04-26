@@ -1,5 +1,5 @@
 """
-utils/llm_utils.py — Async LLM helpers for the NoteWeave backend.
+utils/llm_utils.py — Async LLM helpers for the Noteweave backend.
 
 Keys are read from os.environ (loaded from .env at startup via config.py).
 """
@@ -14,8 +14,99 @@ from pydantic import BaseModel
 T = TypeVar("T", bound=BaseModel)
 
 # ── Model config ───────────────────────────────────────────────────────────────
-GENERAL_MODEL = "gpt-5.4-nano"
+GENERAL_MODEL = "gpt-5.4"
 CODING_MODEL  = "claude-sonnet-4-6"
+# Smallest/cheapest OpenAI model — used for one-shot tasks like history
+# compaction summaries. gpt-5-nano is the right pick: very cheap, fast,
+# and the summary task is bounded (a few hundred words of prose). Override
+# with NW_SUMMARIZER_MODEL env var only if you want a different one.
+SUMMARIZER_MODEL = os.environ.get("NW_SUMMARIZER_MODEL", "gpt-5-nano")
+
+# Per-model input-context windows. The meter denominator picks the entry
+# matching the agent's current model. Add new models here as we adopt them.
+# Source: provider docs as of model release. Values are conservative —
+# we leave headroom for output tokens (which compete for the same budget
+# in some providers) by using the official "input context" number, not
+# input+output max.
+MODEL_CONTEXT_LIMITS: dict[str, int] = {
+    # OpenAI gpt-5 family. Numbers are the *standard-pricing* working budget,
+    # not the documented theoretical max. OpenAI advertises 400K on gpt-5/5.5
+    # but enforces a 272K input cap in production — past that you pay a 2x
+    # input/1.5x output premium for the rest of the session, so 272K is the
+    # right denominator for triggering compaction. Source: OpenAI community
+    # thread + GPT-5.5 model card (April 2026).
+    "gpt-5.5":      272_000,
+    "gpt-5.4":      272_000,
+    "gpt-5":        272_000,
+    "gpt-5-mini":   272_000,
+    "gpt-5-nano":   272_000,
+    # Anthropic Claude 4.x. Sonnet 4.6 / Opus 4.7 ship the full 1M at
+    # standard pricing. Haiku 4.5 stays at 200K. Source: platform.claude.com
+    # context-windows doc (April 2026).
+    "claude-sonnet-4-6":   1_000_000,
+    "claude-opus-4-7":     1_000_000,
+    "claude-haiku-4-5":      200_000,
+    "claude-haiku-4-5-20251001": 200_000,
+}
+# Fallback when we encounter an unfamiliar model id.
+DEFAULT_CONTEXT_LIMIT = int(os.environ.get("NW_CONTEXT_WINDOW", "200000"))
+# Compaction kicks in when running input usage crosses this fraction.
+COMPACT_AT_FRACTION = float(os.environ.get("NW_COMPACT_AT", "0.75"))
+
+
+def context_limit_for_model(model: str) -> int:
+    """Return the input-context window (in tokens) for a given model id.
+
+    Tries exact match first, then prefix match (so 'claude-sonnet-4-6-…'
+    falls back to 'claude-sonnet-4-6'). Falls back to DEFAULT_CONTEXT_LIMIT
+    for unknown ids.
+    """
+    if not model:
+        return DEFAULT_CONTEXT_LIMIT
+    if model in MODEL_CONTEXT_LIMITS:
+        return MODEL_CONTEXT_LIMITS[model]
+    # Prefix match — e.g. dated model ids like 'claude-sonnet-4-6-20260101'
+    for known, limit in MODEL_CONTEXT_LIMITS.items():
+        if model.startswith(known):
+            return limit
+    return DEFAULT_CONTEXT_LIMIT
+
+
+# Models that REJECT a custom `temperature` value. The OpenAI API for these
+# returns: "Unsupported value: 'temperature' does not support X with this
+# model. Only the default (1) value is supported." For these models we
+# must omit the temperature parameter entirely.
+#
+# Empirically (see backend/.env curl tests, April 2026):
+#   gpt-5      / gpt-5-mini / gpt-5-nano / gpt-5.5  → temperature locked to 1
+#   gpt-5.4                                          → custom temperature OK
+#   claude-*                                         → custom temperature OK
+#
+# Add new entries here when OpenAI ships another temperature-locked model.
+_TEMPERATURE_LOCKED_MODELS: set[str] = {
+    "gpt-5",
+    "gpt-5-mini",
+    "gpt-5-nano",
+    "gpt-5.5",
+}
+
+
+def supports_custom_temperature(model: str) -> bool:
+    """Return False if this model rejects a non-default `temperature` value.
+
+    Callers should omit the `temperature` arg from the API request when
+    this returns False. (Don't pass `temperature=1` either — some SDKs
+    still serialize it and the API isn't consistent on accepting it.)
+    """
+    if not model:
+        return True
+    if model in _TEMPERATURE_LOCKED_MODELS:
+        return False
+    # Prefix match for dated/aliased ids.
+    for locked in _TEMPERATURE_LOCKED_MODELS:
+        if model.startswith(locked + "-") or model == locked:
+            return False
+    return True
 
 
 # ── Token usage logging ───────────────────────────────────────────────────────
@@ -85,8 +176,10 @@ async def llm_response(
     system: str,
     history: list[dict] | None = None,
     temperature: float = 0.7,
+    model: str | None = None,
 ) -> tuple[str, list[dict]]:
     api_key = _resolve_key("OPENAI_API_KEY")
+    chosen_model = model or GENERAL_MODEL
 
     messages: list[dict] = []
     if system:
@@ -98,13 +191,15 @@ async def llm_response(
         import time
         client = _openai_client(api_key)
         last_err = None
+        # Some gpt-5 variants only accept the default temperature — pass
+        # the kwarg conditionally so we don't get the "unsupported_value"
+        # 400 error.
+        kwargs: dict = {"model": chosen_model, "messages": messages}
+        if supports_custom_temperature(chosen_model):
+            kwargs["temperature"] = temperature
         for attempt in range(5):
             try:
-                response = client.chat.completions.create(
-                    model=GENERAL_MODEL,
-                    messages=messages,
-                    temperature=temperature,
-                )
+                response = client.chat.completions.create(**kwargs)
                 return response.choices[0].message.content or ""
             except Exception as e:
                 last_err = e

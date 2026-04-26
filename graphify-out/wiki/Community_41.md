@@ -1,10 +1,13 @@
 # Community 41
 
-> 1 nodes · cohesion 1.00
+> 4 nodes
 
 ## Key Concepts
 
-- **Generate a filesystem-safe slug from a paper title.** (0 connections) — `backend/services/search/models.py`
+- **redis_setup.py** (2 connections) — `backend/core/redis_setup.py`
+- **configure_redis()** (2 connections) — `backend/core/redis_setup.py`
+- **core/redis_setup.py — Apply Redis config at server startup.  Same config for loc** (1 connections) — `backend/core/redis_setup.py`
+- **Apply production-grade Redis config. Idempotent — safe to call on every startup.** (1 connections) — `backend/core/redis_setup.py`
 
 ## Relationships
 
@@ -12,11 +15,11 @@
 
 ## Source Files
 
-- `backend/services/search/models.py`
+- `backend/core/redis_setup.py`
 
 ## Audit Trail
 
-- EXTRACTED: 0 (0%)
+- EXTRACTED: 6 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

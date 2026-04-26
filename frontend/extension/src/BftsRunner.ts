@@ -6,7 +6,7 @@
  * Responsibilities:
  * 1. Check if noteweave-bfts is installed, install if missing
  * 2. Spawn BFTS process with control protocol (JSON lines on stdin/stdout)
- * 3. Forward LLM requests from BFTS → NoteWeave backend (POST /bfts/llm)
+ * 3. Forward LLM requests from BFTS → Noteweave backend (POST /bfts/llm)
  * 4. Forward status updates from BFTS → backend (WS observation messages)
  * 5. Handle control commands from backend (query, stop)
  */

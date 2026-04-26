@@ -1,7 +1,7 @@
 """
 auth.py — Login/logout and token verification.
 
-Auth flow: user signs in on the NoteWeave dashboard (web), generates an
+Auth flow: user signs in on the Noteweave dashboard (web), generates an
 extension token (nw_ext_*), and pastes it here. No email/password in CLI.
 """
 from __future__ import annotations
@@ -65,7 +65,7 @@ def verify_token(server_url: str, token: str | None = None) -> dict | None:
 def login(server_url: str, dashboard_url: str = "https://apps.noteweave.io") -> bool:
     """Interactive login — open dashboard or paste token."""
     console.print(f"\n[bold {PRIMARY}]noteweave[/] [{MUTED}]login[/]\n")
-    console.print(f"  Sign in on the NoteWeave dashboard, generate an extension")
+    console.print(f"  Sign in on the Noteweave dashboard, generate an extension")
     console.print(f"  token, and paste it below.\n")
 
     # Offer to open dashboard

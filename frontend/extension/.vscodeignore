@@ -4,3 +4,30 @@ node_modules/**
 tsconfig.json
 **/*.map
 .vsce-token
+
+# Pixel Lab — vendor the BUILT webview only, exclude source + dev assets.
+# Top-level node_modules glob doesn't recurse into nested dirs in vsce's
+# minimatch — listing pixel-lab's nested node_modules + bake deps trees
+# explicitly so they don't bloat the .vsix.
+pixel-lab/node_modules/**
+pixel-lab/webview-ui/**
+pixel-lab/shared/**
+pixel-lab/scripts/**
+pixel-lab/package.json
+pixel-lab/package-lock.json
+pixel-lab/LICENSE.upstream
+pixel-lab/NOTICE.md
+# Drop the upstream screenshot/banner JPGs from the runtime bundle (docs).
+pixel-lab/dist/webview/Screenshot*.jpg
+pixel-lab/dist/webview/banner.png
+# Source PNGs are pre-decoded into baked-assets.json at build time —
+# the webview consumes the JSON via postMessage, never the raw PNGs at
+# runtime in a real VS Code session. Drop the asset tree to halve the
+# .vsix size; baked-assets.json (~720KB) is what we actually ship.
+pixel-lab/dist/webview/assets/characters/**
+pixel-lab/dist/webview/assets/floors/**
+pixel-lab/dist/webview/assets/walls/**
+pixel-lab/dist/webview/assets/furniture/**
+pixel-lab/dist/webview/assets/furniture-catalog.json
+pixel-lab/dist/webview/assets/asset-index.json
+pixel-lab/dist/webview/assets/default-layout-1.json

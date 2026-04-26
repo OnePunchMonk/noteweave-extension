@@ -1,4 +1,4 @@
-# NoteWeave Backend
+# Noteweave Backend
 
 FastAPI server with Redis-backed sessions and RQ worker for running multi-agent research pipelines.
 
@@ -108,12 +108,12 @@ All session state lives in Redis with 24h TTL. No chat history is persisted to P
 
 | Agent | LLM | Max Iterations | Purpose |
 |-------|-----|----------------|---------|
-| Orchestrator | OpenAI gpt-5.4-nano | 25 | Routes between specialists |
-| Planner | OpenAI gpt-5.4-nano | 15 | Builds ResearchBrief interactively |
-| Hypothesis | OpenAI gpt-5.4-nano | 6 | Runs search pipeline, copies results to client |
+| Orchestrator | OpenAI gpt-5.4 | 25 | Routes between specialists |
+| Planner | OpenAI gpt-5.4 | 15 | Builds ResearchBrief interactively |
+| Hypothesis | OpenAI gpt-5.4 | 6 | Runs search pipeline, copies results to client |
 | Coding | Anthropic claude-sonnet-4-6 | 60 | Generates and runs experiments on client |
-| Draft | OpenAI gpt-5.4-nano | 50 | Sectional LaTeX paper writing |
-| Reviewer | OpenAI gpt-5.4-nano | 8 | E3 critic review, approve/cycle decision |
+| Draft | OpenAI gpt-5.4 | 50 | Sectional LaTeX paper writing |
+| Reviewer | OpenAI gpt-5.4 | 8 | E3 critic review, approve/cycle decision |
 
 ## Running
 

@@ -87,7 +87,7 @@ class WorkspaceContext:
         if info["has_prior_context"]:
             lines.append(f"**Prior work found:** stages completed: {', '.join(info['stages_completed'])}\n")
         else:
-            lines.append("**Fresh workspace** — no prior NoteWeave work found.\n")
+            lines.append("**Fresh workspace** — no prior Noteweave work found.\n")
 
         # File counts
         file_counts = {k: len(v) for k, v in info["files"].items() if v}

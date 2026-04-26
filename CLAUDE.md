@@ -1,31 +1,77 @@
 ## graphify
 
-This project has a graphify knowledge graph at graphify-out/.
+This project has a graphify knowledge graph at `graphify-out/`. **Use it before grep/find/raw file reads** for any "what/where/how does X work" question.
 
-Rules:
-- Before answering architecture or codebase questions, read graphify-out/GRAPH_REPORT.md for god nodes and community structure
-- If graphify-out/wiki/index.md exists, navigate it instead of reading raw files
-- After modifying code files in this session, run `python3 -c "from graphify.watch import _rebuild_code; from pathlib import Path; _rebuild_code(Path('.'))"` to keep the graph current
+### Lookup order (always)
+1. `graphify-out/wiki/index.md` — 10 god nodes + 43 community articles
+2. `graphify-out/wiki/<GodNode>.md` — if the question names a god node (e.g. `ReACTAgent.md`, `Tool.md`, `SearchConfig.md`)
+3. `graphify-out/wiki/Community_N.md` — for subsystem questions (routing, agents, providers, etc.)
+4. `graphify query "<question>"` — BFS over graph.json for anything not covered by a wiki article
+5. Raw file Read **only** if wiki + query don't give enough, or you need exact line-level detail
+
+### Commands
+
+```bash
+# Query the graph (fast, index-only, no file reads)
+backend/.venv/bin/graphify query "coding agent tool use" --budget 3000
+backend/.venv/bin/graphify query "how does routing work" --budget 2000 --dfs
+
+# Rebuild after editing code in this session (keeps graph + wiki current)
+python3 -c "from graphify.watch import _rebuild_code; from pathlib import Path; _rebuild_code(Path('.'))"
+
+# Save a notable Q&A back into the graph memory (feedback loop)
+backend/.venv/bin/graphify save-result --question "..." --answer "..." --nodes CodingAgent ReACTAgent
+```
+
+> The `graphify` CLI lives in `backend/.venv/bin/graphify` (not on global PATH). `python3 -m graphify` won't work outside that venv.
+
+### Trust levels
+- `EXTRACTED` edges → AST-derived, trust them.
+- `INFERRED` edges → LLM-guessed, verify before acting.
+
+### When the graph is stale
+If you just edited code, rebuild before answering structural questions — otherwise the wiki's method/edge list lags your changes.
 
 ## Running Services
 
 ### Backend
 
-**Local** (port 7432, hot-reload + RQ worker):
+**Local** (port 7432, hot-reload, NO RQ workers):
 ```bash
 tmux new-session -d -s nw-backend-local 'cd backend && source .venv/bin/activate && python main.py --local'
 ```
 
-**Prod** (port 7433 + RQ worker):
+**Prod** (port 7433 + RQ workers):
 ```bash
 tmux new-session -d -s nw-backend-prod 'cd backend && source .venv/bin/activate && python main.py --prod'
 ```
 
-> `main.py` automatically spawns RQ worker subprocesses. When the server stops, workers are terminated too.
-> - **Local**: 1 uvicorn worker (hot-reload), 8 RQ workers
-> - **Prod**: 4 uvicorn workers (async WS), 8 RQ workers
-> - Same Redis config, same RQ workers, same behavior. Only difference: local has hot-reload (forces single uvicorn process).
-> - Redis config (4GB, allkeys-lru, RDB every 15min) applied automatically on startup via `core/redis_setup.py`
+> `main.py` automatically spawns RQ worker subprocesses in prod mode. When the server stops, workers are terminated too.
+> - **Local**: 1 uvicorn worker (hot-reload), **0 RQ workers** (local shared the `noteweave` queue with prod and stole jobs with stale env — prod is the only worker pool now).
+> - **Prod**: 4 uvicorn workers (async WS), 8 RQ workers.
+> - Redis config (4GB, allkeys-lru, RDB every 15min) applied automatically on startup via `core/redis_setup.py`.
+
+### Papers Crawler (bioRxiv + medRxiv)
+
+Incrementally ingests new preprints into `papers.biorxiv` / `papers.medrxiv` (same `noteweave` DB, `papers` schema). Reads cursor from `papers.crawl_state`.
+
+**Manual run:**
+```bash
+cd backend && ./scripts/crawl_papers.sh
+```
+
+**Scheduled (recommended — every 6 hours via tmux loop):**
+```bash
+tmux new-session -d -s nw-crawler -c /home/yashwardhan/code/sanyam-noteweave-extension/backend \
+  'source .venv/bin/activate && while true; do python -m services.search.fusion.crawler; sleep 21600; done'
+```
+
+Or as an RQ job (one-shot or via scheduler):
+```python
+from redis import Redis; from rq import Queue; from core.config import get_settings
+q = Queue("noteweave", connection=Redis.from_url(get_settings().redis_url))
+q.enqueue("jobs.papers_crawl_job.run_papers_crawl", job_timeout=3600)
+```
 
 ### Frontend Webapp
 

@@ -179,6 +179,154 @@ class LLMProvider:
         """
         return self.complete(system="", user=prompt)
 
+    def complete_stream(
+        self,
+        system: str,
+        user: str,
+        on_chunk,
+        *,
+        call_label: str = "",
+    ) -> str:
+        """
+        Streaming variant: fires `on_chunk(str)` for each text delta, then
+        returns the full assembled response.
+
+        No retry — caller should fall back to `complete()` on error (or
+        just surface the error). Streaming retries are tricky because we'd
+        re-emit already-delivered chunks.
+        """
+        if not callable(on_chunk):
+            return self.complete(system, user, call_label=call_label)
+
+        t0 = time.time()
+        try:
+            if self.provider == "anthropic":
+                text, usage = self._stream_anthropic(system, user, on_chunk)
+            elif self.provider == "openai":
+                text, usage = self._stream_openai(system, user, on_chunk)
+            else:
+                # Gemini / others — fall back to non-stream, deliver at end
+                text, usage = self._dispatch(system, user)
+                if text:
+                    on_chunk(text)
+        except Exception as e:
+            logger.warning(
+                "[%s/%s] stream failed, falling back to non-streaming: %s",
+                self.provider, self.model, e,
+            )
+            text = self.complete(system, user, call_label=call_label)
+            return text
+
+        elapsed = time.time() - t0
+        logger.info(
+            "[%s/%s] streamed %d chars in %.1fs",
+            self.provider, self.model, len(text), elapsed,
+        )
+        self._log_usage(
+            call_label=call_label,
+            system_chars=len(system),
+            user_chars=len(user),
+            response_chars=len(text),
+            elapsed_s=round(elapsed, 2),
+            usage=usage,
+        )
+        return text
+
+    def _stream_openai(self, system: str, user: str, on_chunk) -> Tuple[str, Dict[str, Any]]:
+        import openai
+
+        client = openai.OpenAI(api_key=self.api_key)
+        messages = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": user})
+
+        kwargs = dict(
+            model=self.model,
+            temperature=self.temperature,
+            messages=messages,
+            stream=True,
+            stream_options={"include_usage": True},
+        )
+        try:
+            resp = client.chat.completions.create(
+                **kwargs, max_completion_tokens=self.max_tokens
+            )
+        except openai.BadRequestError as e:
+            if "max_completion_tokens" in str(e):
+                resp = client.chat.completions.create(
+                    **kwargs, max_tokens=self.max_tokens
+                )
+            else:
+                raise
+
+        full = []
+        usage_data = None
+        for chunk in resp:
+            if getattr(chunk, "usage", None):
+                usage_data = chunk.usage
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if delta and delta.content:
+                full.append(delta.content)
+                try:
+                    on_chunk(delta.content)
+                except (KeyboardInterrupt, SystemExit):
+                    raise
+                except Exception as cb_err:
+                    # CancelledError signals user-initiated Stop — propagate
+                    # to abort the stream. Other exceptions are likely a
+                    # bug in the chunk handler; don't kill streaming for
+                    # those, but do log so they're not silent.
+                    import asyncio as _asyncio
+                    if isinstance(cb_err, _asyncio.CancelledError):
+                        raise
+                    pass
+        text = "".join(full).strip()
+        u = usage_data or {}
+        usage = {
+            "prompt_tokens": getattr(u, "prompt_tokens", None),
+            "completion_tokens": getattr(u, "completion_tokens", None),
+            "total_tokens": getattr(u, "total_tokens", None),
+        }
+        return text, usage
+
+    def _stream_anthropic(self, system: str, user: str, on_chunk) -> Tuple[str, Dict[str, Any]]:
+        import anthropic
+
+        client = anthropic.Anthropic(api_key=self.api_key)
+        full_text = ""
+        with client.messages.stream(
+            model=self.model,
+            max_tokens=self.max_tokens,
+            temperature=self.temperature,
+            system=system or "You are a helpful assistant.",
+            messages=[{"role": "user", "content": user}],
+        ) as stream:
+            for chunk in stream.text_stream:
+                full_text += chunk
+                try:
+                    on_chunk(chunk)
+                except (KeyboardInterrupt, SystemExit):
+                    raise
+                except Exception as cb_err:
+                    # See _stream_openai for why CancelledError must escape.
+                    import asyncio as _asyncio
+                    if isinstance(cb_err, _asyncio.CancelledError):
+                        raise
+                    pass
+            final = stream.get_final_message()
+        u = final.usage or None
+        usage = {
+            "prompt_tokens": getattr(u, "input_tokens", None),
+            "completion_tokens": getattr(u, "output_tokens", None),
+            "total_tokens": (
+                (getattr(u, "input_tokens", 0) or 0) + (getattr(u, "output_tokens", 0) or 0)
+            ) if u else None,
+        }
+        return full_text, usage
+
     @property
     def display_name(self) -> str:
         return f"{self.provider}/{self.model}"

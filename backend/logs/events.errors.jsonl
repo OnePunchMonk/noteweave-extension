@@ -1,1 +1,0 @@
-{"event": "[worker:ext_1776878104285] Pipeline error: openclaude exited 1: (no stderr)", "user_id": "91de57f7-95f6-4e74-aa9b-dc4dee2839ca", "session_id": "ext_1776878104285", "process": "rq-worker", "worker_id": "7", "level": "error", "timestamp": "2026-04-22T22:49:05.849531+05:30"}

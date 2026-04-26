@@ -4,7 +4,7 @@ bfts_runner.py — Manages a noteweave-bfts subprocess on the client side.
 Responsibilities:
 1. Check if noteweave-bfts is installed, install if missing
 2. Spawn the BFTS process with control protocol (JSON lines on stdin/stdout)
-3. Forward LLM requests from BFTS → NoteWeave backend (POST /bfts/llm)
+3. Forward LLM requests from BFTS → Noteweave backend (POST /bfts/llm)
 4. Forward status updates from BFTS → backend (WS observation messages)
 5. Handle control commands from backend (query, stop, resume)
 """
@@ -34,7 +34,7 @@ class BftsRunner:
 
     The runner acts as a bridge between:
     - The BFTS process (JSON lines on stdin/stdout)
-    - The NoteWeave backend (HTTP for LLM, WS for status/control)
+    - The Noteweave backend (HTTP for LLM, WS for status/control)
     """
 
     def __init__(

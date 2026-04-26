@@ -1,54 +1,66 @@
 # Community 7
 
-> 61 nodes · cohesion 0.05
+> 83 nodes
 
 ## Key Concepts
 
-- **SidebarProvider** (24 connections) — `frontend/extension/src/SidebarProvider.ts`
-- **BftsRunner** (11 connections) — `frontend/extension/src/BftsRunner.ts`
-- **analytics.ts** (10 connections) — `frontend/extension/src/analytics.ts`
-- **FileSystemBridge** (10 connections) — `frontend/extension/src/FileSystemBridge.ts`
-- **._initClient()** (6 connections) — `frontend/extension/src/SidebarProvider.ts`
-- **.resolve()** (5 connections) — `frontend/extension/src/FileSystemBridge.ts`
-- **SidebarProvider.ts** (5 connections) — `frontend/extension/src/SidebarProvider.ts`
-- **._postToWebview()** (5 connections) — `frontend/extension/src/SidebarProvider.ts`
-- **AgentClient.ts** (4 connections) — `frontend/extension/src/AgentClient.ts`
-- **track()** (4 connections) — `frontend/extension/src/analytics.ts`
-- **.ensureInstalled()** (4 connections) — `frontend/extension/src/BftsRunner.ts`
-- **.sendToProcess()** (4 connections) — `frontend/extension/src/BftsRunner.ts`
-- **extension.ts** (4 connections) — `frontend/extension/src/extension.ts`
-- **._persistSessionId()** (4 connections) — `frontend/extension/src/SidebarProvider.ts`
-- **.autoDetectVenv()** (3 connections) — `frontend/extension/src/BftsRunner.ts`
-- **.exec()** (3 connections) — `frontend/extension/src/BftsRunner.ts`
-- **.grepFile()** (3 connections) — `frontend/extension/src/FileSystemBridge.ts`
-- **.readFile()** (3 connections) — `frontend/extension/src/FileSystemBridge.ts`
-- **._getHtml()** (3 connections) — `frontend/extension/src/SidebarProvider.ts`
-- **._getToken()** (3 connections) — `frontend/extension/src/SidebarProvider.ts`
-- **._postAuthState()** (3 connections) — `frontend/extension/src/SidebarProvider.ts`
-- **._promptForToken()** (3 connections) — `frontend/extension/src/SidebarProvider.ts`
-- **._sessionStorageKey()** (3 connections) — `frontend/extension/src/SidebarProvider.ts`
-- **._stopVoiceRecording()** (3 connections) — `frontend/extension/src/SidebarProvider.ts`
-- **._verifyToken()** (3 connections) — `frontend/extension/src/SidebarProvider.ts`
-- *... and 36 more nodes in this community*
+- **auth.py** (29 connections) — `backend/core/auth.py`
+- **BaseModel** (22 connections)
+- **AuthError** (22 connections) — `backend/core/auth.py`
+- **verify_token()** (7 connections) — `backend/core/auth.py`
+- **bfts.py** (6 connections) — `backend/routes/bfts.py`
+- **BftsLlmRequest** (6 connections) — `backend/schemas/bfts.py`
+- **BftsLlmResponse** (6 connections) — `backend/schemas/bfts.py`
+- **get_token()** (5 connections) — `frontend/cli/noteweave_cli/auth.py`
+- **login()** (5 connections) — `backend/routes/auth.py`
+- **status()** (4 connections) — `frontend/cli/noteweave_cli/auth.py`
+- **ChatRequest** (4 connections) — `backend/schemas/chat.py`
+- **coding.py** (4 connections) — `backend/services/agents/prompts/coding.py`
+- **bfts_llm_proxy()** (4 connections) — `backend/routes/bfts.py`
+- **decode_jwt()** (4 connections) — `backend/core/auth.py`
+- **Register with email + password. Sends a 6-digit verification code.** (3 connections) — `backend/routes/auth.py`
+- **SupervisorDecision** (3 connections) — `backend/schemas/orchestrator.py`
+- **chat.py** (3 connections) — `backend/routes/chat.py`
+- **CodePlan** (3 connections) — `backend/schemas/coding.py`
+- **ExperimentIteration** (3 connections) — `backend/schemas/coding.py`
+- **ReviewDecision** (3 connections) — `backend/schemas/reviewer.py`
+- **_call_openai()** (3 connections) — `backend/routes/bfts.py`
+- **_call_anthropic()** (3 connections) — `backend/routes/bfts.py`
+- **routes/bfts.py — LLM proxy endpoint for BFTS running on client side.  POST /bfts** (3 connections) — `backend/routes/bfts.py`
+- **LLM proxy for BFTS. All BFTS work is code-related, so Claude is the     default.** (3 connections) — `backend/routes/bfts.py`
+- **Call OpenAI for general BFTS tasks, with retry.** (3 connections) — `backend/routes/bfts.py`
+- *... and 58 more nodes in this community*
 
 ## Relationships
 
-- No strong cross-community connections detected
+- [[Community 0]] (5 shared connections)
+- [[Community 1]] (4 shared connections)
+- [[Community 14]] (2 shared connections)
+- [[Community 3]] (2 shared connections)
 
 ## Source Files
 
-- `frontend/extension/src/AgentClient.ts`
-- `frontend/extension/src/BftsRunner.ts`
-- `frontend/extension/src/FileSystemBridge.ts`
-- `frontend/extension/src/SidebarProvider.ts`
-- `frontend/extension/src/analytics.ts`
-- `frontend/extension/src/extension.ts`
-- `frontend/webapp/src/lib/analytics.ts`
+- `backend/core/auth.py`
+- `backend/routes/_deps.py`
+- `backend/routes/auth.py`
+- `backend/routes/bfts.py`
+- `backend/routes/chat.py`
+- `backend/routes/websocket.py`
+- `backend/schemas/auth.py`
+- `backend/schemas/bfts.py`
+- `backend/schemas/chat.py`
+- `backend/schemas/coding.py`
+- `backend/schemas/orchestrator.py`
+- `backend/schemas/reviewer.py`
+- `backend/services/agents/coding.py`
+- `backend/services/agents/prompts/coding.py`
+- `backend/services/agents/prompts/reviewer.py`
+- `frontend/cli/noteweave_cli/auth.py`
 
 ## Audit Trail
 
-- EXTRACTED: 192 (100%)
-- INFERRED: 0 (0%)
+- EXTRACTED: 217 (80%)
+- INFERRED: 54 (20%)
 - AMBIGUOUS: 0 (0%)
 
 ---

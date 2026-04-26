@@ -3,7 +3,7 @@ import argparse
 import uvicorn
 from core.config import get_settings, MODE_PORTS
 
-parser = argparse.ArgumentParser(description="NoteWeave Backend")
+parser = argparse.ArgumentParser(description="Noteweave Backend")
 group = parser.add_mutually_exclusive_group()
 group.add_argument("--local", action="store_const", const="local", dest="mode")
 group.add_argument("--prod", action="store_const", const="prod", dest="mode")

@@ -1,20 +1,23 @@
 # Community 23
 
-> 11 nodes · cohesion 0.20
+> 14 nodes
 
 ## Key Concepts
 
-- **WhisperService** (5 connections) — `backend/voice/whisper_service.py`
-- **whisper_service.py** (3 connections) — `backend/voice/whisper_service.py`
-- **transcribe.py** (2 connections) — `backend/routes/transcribe.py`
-- **routes/transcribe.py — Voice transcription endpoint.  Accepts audio file uploads** (2 connections) — `backend/routes/transcribe.py`
-- **Transcribe an audio file to text.      Accepts any audio format supported by ffm** (2 connections) — `backend/routes/transcribe.py`
-- **transcribe_audio()** (2 connections) — `backend/routes/transcribe.py`
-- **.transcribe()** (2 connections) — `backend/voice/whisper_service.py`
-- **get()** (1 connections) — `backend/voice/whisper_service.py`
-- **voice/whisper_service.py — Singleton wrapper around faster-whisper.  Uses Oriser** (1 connections) — `backend/voice/whisper_service.py`
-- **Transcribe an audio file. Returns {"text": str, "language": str}.** (1 connections) — `backend/voice/whisper_service.py`
-- **.__init__()** (1 connections) — `backend/voice/whisper_service.py`
+- **llm_utils.py** (10 connections) — `backend/utils/llm_utils.py`
+- **_resolve_key()** (6 connections) — `backend/utils/llm_utils.py`
+- **llm_stream()** (3 connections) — `backend/utils/llm_utils.py`
+- **log_token_usage()** (2 connections) — `backend/utils/llm_utils.py`
+- **log_tool_call()** (2 connections) — `backend/utils/llm_utils.py`
+- **_async_openai_client()** (2 connections) — `backend/utils/llm_utils.py`
+- **llm_response()** (2 connections) — `backend/utils/llm_utils.py`
+- **llm_structured()** (2 connections) — `backend/utils/llm_utils.py`
+- **claude_stream()** (2 connections) — `backend/utils/llm_utils.py`
+- **_openai_client()** (1 connections) — `backend/utils/llm_utils.py`
+- **utils/llm_utils.py — Async LLM helpers for the Noteweave backend.  Keys are read** (1 connections) — `backend/utils/llm_utils.py`
+- **Log LLM token consumption. Fire-and-forget — never raises.** (1 connections) — `backend/utils/llm_utils.py`
+- **Log a tool invocation. Fire-and-forget — never raises.** (1 connections) — `backend/utils/llm_utils.py`
+- **Resolve an API key from environment.      Accepts both old 2-arg signature (_res** (1 connections) — `backend/utils/llm_utils.py`
 
 ## Relationships
 
@@ -22,13 +25,12 @@
 
 ## Source Files
 
-- `backend/routes/transcribe.py`
-- `backend/voice/whisper_service.py`
+- `backend/utils/llm_utils.py`
 
 ## Audit Trail
 
-- EXTRACTED: 18 (82%)
-- INFERRED: 4 (18%)
+- EXTRACTED: 36 (100%)
+- INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 
 ---

@@ -1,10 +1,15 @@
 # Community 37
 
-> 1 nodes · cohesion 1.00
+> 6 nodes
 
 ## Key Concepts
 
-- **next-env.d.ts** (0 connections) — `frontend/webapp/next-env.d.ts`
+- **redis_client.py** (3 connections) — `backend/core/redis_client.py`
+- **get_redis()** (2 connections) — `backend/core/redis_client.py`
+- **get_redis_sync()** (2 connections) — `backend/core/redis_client.py`
+- **core/redis_client.py — Async + sync Redis connection pools.  - Async pool: used** (1 connections) — `backend/core/redis_client.py`
+- **Async Redis client for the web process.** (1 connections) — `backend/core/redis_client.py`
+- **Sync Redis client for RQ workers.** (1 connections) — `backend/core/redis_client.py`
 
 ## Relationships
 
@@ -12,11 +17,11 @@
 
 ## Source Files
 
-- `frontend/webapp/next-env.d.ts`
+- `backend/core/redis_client.py`
 
 ## Audit Trail
 
-- EXTRACTED: 0 (0%)
+- EXTRACTED: 10 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

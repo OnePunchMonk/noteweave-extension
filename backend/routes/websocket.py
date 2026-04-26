@@ -54,8 +54,10 @@ IDLE_TIMEOUT_SECONDS = 7200  # 2 hours
 
 
 def _get_rq_queue() -> Queue:
+    import os
     conn = Redis.from_url(get_settings().redis_url)
-    return Queue("noteweave", connection=conn)
+    queue_name = os.environ.get("NW_QUEUE") or "noteweave"
+    return Queue(queue_name, connection=conn)
 
 
 @router.websocket("/ws/{session_id}")
@@ -181,6 +183,25 @@ async def websocket_endpoint(
                     except Exception:
                         pass
                     current_job_id = None
+                # Drain any pending answer/observation queues. If the agent
+                # was paused on an ask_user when the user stopped, the next
+                # pipeline that runs would otherwise eat that stale answer
+                # as its first input. Same risk for client-side tool
+                # observations enqueued by the killed worker.
+                try:
+                    from core.session_store import answer_queue_key, obs_queue_key
+                    redis_conn = await bridge._get_redis()
+                    await redis_conn.delete(answer_queue_key(resolved_id))
+                    await redis_conn.delete(obs_queue_key(resolved_id))
+                except Exception as e:
+                    logger.warning("[ws:%s] Failed to drain queues on stop: %s",
+                                   resolved_id, e)
+                # Clear the pending-input snapshot so the UI doesn't try
+                # to re-surface a permission/ask_user prompt on reconnect.
+                try:
+                    await bridge.store.clear_pending()
+                except Exception:
+                    pass
                 # Buffer + publish stop messages so client sees them immediately
                 await bridge.store.append_event(
                     {"type": "stream", "agent": "system", "text": "Pipeline stopped by user."},
@@ -189,12 +210,38 @@ async def websocket_endpoint(
                     {"type": "done", "message": "Stopped."},
                     publish_live=True)
 
+            elif t == "compact":
+                # User clicked the context-meter ring. Enqueue a one-shot
+                # compaction job — runs in the same RQ worker pool as
+                # normal pipeline jobs, but doesn't run the agent loop.
+                logger.info("[ws:%s] Manual compaction requested", resolved_id)
+                assert bridge.store is not None
+                # Refresh active flag so the worker can find the session.
+                r = await bridge._get_redis()
+                await r.set(f"session:{resolved_id}:active", "1", ex=86400)
+                q = _get_rq_queue()
+                try:
+                    job = q.enqueue(
+                        "jobs.compact_job.run_compact_job",
+                        resolved_id, user,
+                        job_timeout=120,  # compaction is bounded — 2 min cap
+                    )
+                    logger.info("[ws:%s] Enqueued compaction job %s",
+                                resolved_id, job.id)
+                except Exception as e:
+                    logger.warning("[ws:%s] Failed to enqueue compaction: %s",
+                                   resolved_id, e)
+                    await bridge.store.append_event(
+                        {"type": "stream", "agent": "system",
+                         "text": "(compaction request failed — try again later)"},
+                        publish_live=True)
+
             elif t == "message":
                 text = msg.get("text", "")
                 logger.info("[ws:%s] New message: %.80s", resolved_id, text)
 
                 # If the client explicitly flagged this as an interjection,
-                # route to the answer queue so the running openclaude agent's
+                # route to the answer queue so the running agent's
                 # interjection listener can pick it up.
                 # Non-interjection messages (e.g. explore mode starting a fresh
                 # query while a pipeline is technically still marked active) fall
@@ -207,6 +254,17 @@ async def websocket_endpoint(
                     await bridge.record_user_message(text, source="interjection")
                     await bridge.store.push_answer(text)
                     continue
+
+                # Per-agent model overrides from the extension's settings panel.
+                # Optional — agents fall back to the module defaults when missing.
+                # Persisted to pipeline_state so RQ workers pick them up on init.
+                model_overrides = msg.get("model_overrides")
+                if isinstance(model_overrides, dict):
+                    try:
+                        await bridge.store.set_model_overrides(model_overrides)
+                    except Exception as e:
+                        logger.warning("[ws:%s] set_model_overrides failed: %s",
+                                       resolved_id, e)
 
                 # Check quota before running pipeline
                 from core.database import check_quota

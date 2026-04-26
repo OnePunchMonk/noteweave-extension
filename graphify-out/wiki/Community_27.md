@@ -1,18 +1,19 @@
 # Community 27
 
-> 9 nodes · cohesion 0.39
+> 10 nodes
 
 ## Key Concepts
 
-- **enhanced_two_pass.py** (8 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
-- **run_enhanced_two_pass()** (7 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
-- **_extract_title()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
-- **_flatten_paper_json()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
-- **_load_api_key()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
-- **main()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
-- **_parse_synthesis()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
-- **experiments/single_shot_critic/enhanced_two_pass.py ============================** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
-- **_save_json()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **context.py** (5 connections) — `frontend/cli/noteweave_cli/context.py`
+- **read_file()** (3 connections) — `frontend/cli/noteweave_cli/context.py`
+- **read_files()** (3 connections) — `frontend/cli/noteweave_cli/context.py`
+- **gather_workspace_context()** (2 connections) — `frontend/cli/noteweave_cli/context.py`
+- **find_plots()** (2 connections) — `frontend/cli/noteweave_cli/context.py`
+- **context.py — Local file reading and context gathering.  The CLI gathers context** (1 connections) — `frontend/cli/noteweave_cli/context.py`
+- **Read a local file, truncated to max_chars.** (1 connections) — `frontend/cli/noteweave_cli/context.py`
+- **Read multiple files and return as [{path, content}].** (1 connections) — `frontend/cli/noteweave_cli/context.py`
+- **Scan workspace for key files and return a summary.** (1 connections) — `frontend/cli/noteweave_cli/context.py`
+- **Find plot images in workspace.** (1 connections) — `frontend/cli/noteweave_cli/context.py`
 
 ## Relationships
 
@@ -20,12 +21,12 @@
 
 ## Source Files
 
-- `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- `frontend/cli/noteweave_cli/context.py`
 
 ## Audit Trail
 
-- EXTRACTED: 28 (97%)
-- INFERRED: 1 (3%)
+- EXTRACTED: 20 (100%)
+- INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 
 ---

@@ -1,44 +1,51 @@
 # Community 13
 
-> 23 nodes · cohesion 0.15
+> 41 nodes
 
 ## Key Concepts
 
-- **AgentClient** (23 connections) — `frontend/extension/src/AgentClient.ts`
-- **.sendWs()** (9 connections) — `frontend/extension/src/AgentClient.ts`
-- **.connectWs()** (5 connections) — `frontend/extension/src/AgentClient.ts`
-- **._handleAction()** (5 connections) — `frontend/extension/src/AgentClient.ts`
-- **.runPipeline()** (4 connections) — `frontend/extension/src/AgentClient.ts`
-- **._handleMessage()** (3 connections) — `frontend/extension/src/AgentClient.ts`
-- **._reportToolFailure()** (3 connections) — `frontend/extension/src/AgentClient.ts`
-- **.restoreSession()** (3 connections) — `frontend/extension/src/AgentClient.ts`
-- **.sendStop()** (3 connections) — `frontend/extension/src/AgentClient.ts`
-- **._doConnect()** (2 connections) — `frontend/extension/src/AgentClient.ts`
-- **._scanWorkspace()** (2 connections) — `frontend/extension/src/AgentClient.ts`
-- **.sendApproval()** (2 connections) — `frontend/extension/src/AgentClient.ts`
-- **.sendUserAnswer()** (2 connections) — `frontend/extension/src/AgentClient.ts`
-- **.switchSession()** (2 connections) — `frontend/extension/src/AgentClient.ts`
-- **.chat()** (1 connections) — `frontend/extension/src/AgentClient.ts`
-- **.constructor()** (1 connections) — `frontend/extension/src/AgentClient.ts`
-- **.disconnect()** (1 connections) — `frontend/extension/src/AgentClient.ts`
-- **.getInstanceId()** (1 connections) — `frontend/extension/src/AgentClient.ts`
-- **.getSessionId()** (1 connections) — `frontend/extension/src/AgentClient.ts`
-- **.health()** (1 connections) — `frontend/extension/src/AgentClient.ts`
-- **.isConnected()** (1 connections) — `frontend/extension/src/AgentClient.ts`
-- **.isPipelineActive()** (1 connections) — `frontend/extension/src/AgentClient.ts`
-- **.updateSessionId()** (1 connections) — `frontend/extension/src/AgentClient.ts`
+- **SidebarProvider** (27 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **analytics.ts** (10 connections) — `frontend/extension/src/analytics.ts`
+- **._initClient()** (6 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **extension.ts** (5 connections) — `frontend/extension/src/extension.ts`
+- **SidebarProvider.ts** (5 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **._postToWebview()** (5 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **track()** (4 connections) — `frontend/extension/src/analytics.ts`
+- **._persistSessionId()** (4 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **._postAuthState()** (3 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **._sessionStorageKey()** (3 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **._stopVoiceRecording()** (3 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **._getToken()** (3 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **._verifyToken()** (3 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **._promptForToken()** (3 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **._getHtml()** (3 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **identify()** (2 connections) — `frontend/extension/src/analytics.ts`
+- **resetIdentity()** (2 connections) — `frontend/webapp/src/lib/analytics.ts`
+- **activate()** (2 connections) — `frontend/extension/src/extension.ts`
+- **promptReloadAfterInstall()** (2 connections) — `frontend/extension/src/extension.ts`
+- **._instanceStorageKey()** (2 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **._loadPersistedSessionId()** (2 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **._loadPersistedInstanceId()** (2 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **._resetSession()** (2 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **.resolveWebviewView()** (2 connections) — `frontend/extension/src/SidebarProvider.ts`
+- **._startVoiceRecording()** (2 connections) — `frontend/extension/src/SidebarProvider.ts`
+- *... and 16 more nodes in this community*
 
 ## Relationships
 
-- No strong cross-community connections detected
+- [[Community 5]] (1 shared connections)
+- [[Community 9]] (1 shared connections)
 
 ## Source Files
 
-- `frontend/extension/src/AgentClient.ts`
+- `frontend/extension/src/SidebarProvider.ts`
+- `frontend/extension/src/analytics.ts`
+- `frontend/extension/src/extension.ts`
+- `frontend/webapp/src/lib/analytics.ts`
 
 ## Audit Trail
 
-- EXTRACTED: 77 (100%)
+- EXTRACTED: 128 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

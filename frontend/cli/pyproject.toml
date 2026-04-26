@@ -5,12 +5,12 @@ build-backend = "hatchling.build"
 [project]
 name = "noteweave"
 version = "0.1.3"
-description = "NoteWeave CLI — AI Research Assistant in your terminal"
+description = "Noteweave CLI — AI Research Assistant in your terminal"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
 authors = [
-    { name = "NoteWeave", email = "hello@noteweave.io" },
+    { name = "Noteweave", email = "hello@noteweave.io" },
 ]
 keywords = ["research", "ai", "agent", "cli", "noteweave"]
 classifiers = [

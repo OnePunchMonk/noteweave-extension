@@ -1,10 +1,13 @@
 # Community 38
 
-> 1 nodes · cohesion 1.00
+> 4 nodes
 
 ## Key Concepts
 
-- **next.config.ts** (0 connections) — `frontend/webapp/next.config.ts`
+- **theme.py** (2 connections) — `frontend/cli/noteweave_cli/theme.py`
+- **print_welcome()** (2 connections) — `frontend/cli/noteweave_cli/theme.py`
+- **theme.py — Noteweave CLI brand colors, Rich theme, and welcome banner.  Rosemary** (1 connections) — `frontend/cli/noteweave_cli/theme.py`
+- **Print a Claude Code-style welcome banner: left=greeting+mascot, right=tips.** (1 connections) — `frontend/cli/noteweave_cli/theme.py`
 
 ## Relationships
 
@@ -12,11 +15,11 @@
 
 ## Source Files
 
-- `frontend/webapp/next.config.ts`
+- `frontend/cli/noteweave_cli/theme.py`
 
 ## Audit Trail
 
-- EXTRACTED: 0 (0%)
+- EXTRACTED: 6 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

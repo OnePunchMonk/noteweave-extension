@@ -1,10 +1,13 @@
 # Community 40
 
-> 1 nodes · cohesion 1.00
+> 4 nodes
 
 ## Key Concepts
 
-- **Parse LLM ranking JSON response.** (0 connections) — `backend/services/recommender/engine.py`
+- **db.py** (2 connections) — `backend/services/search/fusion/db.py`
+- **get_papers_pool()** (2 connections) — `backend/services/search/fusion/db.py`
+- **services/search/fusion/db.py — asyncpg pool for the papers.* schema.  Reuses the** (1 connections) — `backend/services/search/fusion/db.py`
+- **Return the shared app pool.      Papers queries share the same pool as the main** (1 connections) — `backend/services/search/fusion/db.py`
 
 ## Relationships
 
@@ -12,11 +15,11 @@
 
 ## Source Files
 
-- `backend/services/recommender/engine.py`
+- `backend/services/search/fusion/db.py`
 
 ## Audit Trail
 
-- EXTRACTED: 0 (0%)
+- EXTRACTED: 6 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

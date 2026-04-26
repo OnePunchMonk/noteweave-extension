@@ -46,8 +46,8 @@ async def hypothesis_endpoint(req: HypothesisRequest, user: dict = Depends(requi
     cfg = SearchConfig()
     cfg.openai_key = openai_key
     cfg.semantic_scholar_key = s2_key
-    cfg.query_generator = QueryGeneratorConfig(provider="openai", model="gpt-5.4-nano", temperature=0.0, max_tokens=2048)
-    cfg.reranker = RerankerConfig(provider="openai", model="gpt-5.4-nano", temperature=0.0, max_tokens=4096)
+    cfg.query_generator = QueryGeneratorConfig(provider="openai", model="gpt-5.4", temperature=0.0, max_tokens=2048)
+    cfg.reranker = RerankerConfig(provider="openai", model="gpt-5.4", temperature=0.0, max_tokens=4096)
     cfg.filters = FilterConfig(require_open_access=False, require_abstract=True, max_age_months=48, high_citation_threshold=50)
     cfg.retrieval = RetrievalConfig(results_per_query=12, top_n_after_rerank=8)
     cfg.sources = SourcesConfig(semantic_scholar=True, arxiv=True)
@@ -67,7 +67,7 @@ async def hypothesis_endpoint(req: HypothesisRequest, user: dict = Depends(requi
     enriched = req.topic + "\n\n" + papers_context if papers_context else req.topic
     fn = functools.partial(
         generate_temp_free_idea,
-        "/tmp/noteweave_ideas.json", None, "openai/gpt-5.4-nano",
+        "/tmp/noteweave_ideas.json", None, "openai/gpt-5.4",
         enriched, 1, 3, False, False, req.use_extractor, s2_key,
     )
     ideas = await loop.run_in_executor(None, fn)

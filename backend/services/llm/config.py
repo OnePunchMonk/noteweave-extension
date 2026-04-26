@@ -39,7 +39,7 @@ _DEFAULT_CONFIG = PROJECT_ROOT / "config.yaml"
 class LLMModelConfig:
     """Configuration for a single LLM provider/model pair."""
     provider: str = "openai"
-    model: str = "gpt-5.4-nano"
+    model: str = "gpt-5.4"
     temperature: float = 0.0
     max_tokens: int = 32000
     max_context_tokens: int = 200000
@@ -52,7 +52,7 @@ class LLMModelConfig:
 @dataclass
 class QueryGeneratorConfig:
     provider: str = "openai"
-    model: str = "gpt-5.4-nano"
+    model: str = "gpt-5.4"
     temperature: float = 0.0
     max_tokens: int = 2048
 
@@ -60,7 +60,7 @@ class QueryGeneratorConfig:
 @dataclass
 class RerankerConfig:
     provider: str = "openai"
-    model: str = "gpt-5.4-nano"
+    model: str = "gpt-5.4"
     temperature: float = 0.0
     max_tokens: int = 4096
 
@@ -76,7 +76,7 @@ class TieredRerankerConfig:
 @dataclass
 class PaperSelectorConfig:
     provider: str = "openai"
-    model: str = "gpt-5.4-nano"
+    model: str = "gpt-5.4"
     temperature: float = 0.0
     max_tokens: int = 4096
     min_papers: int = 3
@@ -122,7 +122,7 @@ class AnalysisConfig:
     # Primary model for deep analysis + taxonomy critique
     llm: LLMModelConfig = field(default_factory=lambda: LLMModelConfig(
         provider="openai",
-        model="gpt-5.4-nano",
+        model="gpt-5.4",
         temperature=0.0,
         max_tokens=16384,
         max_context_tokens=128000,
@@ -139,7 +139,7 @@ class RecommendationConfig:
     enabled: bool = True
     llm: LLMModelConfig = field(default_factory=lambda: LLMModelConfig(
         provider="openai",
-        model="gpt-5.4-nano",
+        model="gpt-5.4",
         temperature=0.1,
         max_tokens=16384,
         max_context_tokens=128000,
@@ -155,7 +155,7 @@ class ContinuationConfig:
     enabled: bool = True
     llm: LLMModelConfig = field(default_factory=lambda: LLMModelConfig(
         provider="openai",
-        model="gpt-5.4-nano",
+        model="gpt-5.4",
         temperature=0.2,
         max_tokens=16384,
         max_context_tokens=128000,

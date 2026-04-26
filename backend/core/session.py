@@ -26,6 +26,7 @@ from core.session_store import (
     SyncSessionStore,
     answer_queue_key,
     obs_queue_key,
+    permission_queue_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,18 @@ class BaseSession(ABC):
     async def send_stream(self, agent: str, text: str) -> None: ...
 
     @abstractmethod
+    async def send_paper_progress(
+        self, *, slug: str, title: str, phase: str,
+        percent: int = 0, md_path: str = "",
+    ) -> None: ...
+
+    @abstractmethod
+    async def send_context_usage(
+        self, *, tokens_used: int, tokens_limit: int,
+        compacting: bool = False,
+    ) -> None: ...
+
+    @abstractmethod
     async def send_done(self, message: str = "Research complete.") -> None: ...
 
     @abstractmethod
@@ -82,6 +95,18 @@ class BaseSession(ABC):
 
     def is_ask_user_pending(self) -> bool:
         return False
+
+    @abstractmethod
+    async def send_permission_request(self, agent: str, tool: str, args: dict, summary: str) -> None: ...
+
+    @abstractmethod
+    async def wait_permission_decision(self, timeout: float = 0) -> dict: ...
+
+    @abstractmethod
+    def get_mode(self) -> str: ...
+
+    @abstractmethod
+    def is_tool_remembered(self, tool: str) -> bool: ...
 
     async def route_client_message(self, msg: dict) -> None:
         """Default routing — subclasses may override."""
@@ -183,12 +208,59 @@ class RedisSession(BaseSession):
         self.store.update_runtime(status="running", current_agent=agent)
         self._publish({"type": "stream", "agent": agent, "text": text})
 
+    async def send_paper_progress(
+        self, *, slug: str, title: str, phase: str,
+        percent: int = 0, md_path: str = "",
+    ) -> None:
+        """Emit a per-paper progress event for the loading-bar tray UI.
+
+        phase: "start" | "progress" | "done" | "error"
+        percent: 0-100, monotonic per slug
+        md_path: workspace-relative path written when phase=="done"
+        """
+        self._publish({
+            "type": "paper_progress",
+            "slug": slug,
+            "title": title,
+            "phase": phase,
+            "percent": int(percent),
+            "md_path": md_path,
+        })
+
+    async def send_context_usage(
+        self, *, tokens_used: int, tokens_limit: int,
+        compacting: bool = False,
+    ) -> None:
+        """Emit a context-usage event for the meter UI."""
+        used = max(0, int(tokens_used))
+        limit = max(1, int(tokens_limit))
+        pct = max(0, min(100, int(round((used / limit) * 100))))
+        self._publish({
+            "type": "context_usage",
+            "tokens_used": used,
+            "tokens_limit": limit,
+            "percent": pct,
+            "compacting": bool(compacting),
+        })
+
     async def send_done(self, message: str = "Research complete.") -> None:
         logger.info("[worker:%s] Pipeline done: %s", self.session_id, message)
         self.store.update_runtime(status="done", current_agent="", last_error="")
         self.store.clear_pending()
         self._publish({"type": "done", "message": message})
         self.save_state()
+        # Generate a chat title off the first user↔agent exchange. Idempotent
+        # (skips if title already set), fire-and-forget so pipeline completion
+        # is never blocked on it. Any exception is swallowed inside the util.
+        # The title gets published as `{type: "chat_title", title}` — the
+        # client writes it to disk alongside the chat history it maintains.
+        try:
+            from utils.chat_title import generate_title_for_session
+
+            await generate_title_for_session(self)
+        except Exception as e:
+            logger.debug("[worker:%s] chat title hook failed (non-fatal): %s",
+                         self.session_id, e)
 
     async def send_error(self, message: str) -> None:
         logger.error("[worker:%s] Pipeline error: %s", self.session_id, message)
@@ -316,6 +388,51 @@ class RedisSession(BaseSession):
             kind = kind.decode("utf-8", errors="replace")
         return (kind or "") == "ask_user"
 
+    # ── Permission channel (ask-mode) ──
+
+    async def send_permission_request(self, agent: str, tool: str, args: dict, summary: str) -> None:
+        logger.info("[worker:%s] %s → permission_request: %s",
+                    self.session_id, agent, tool)
+        self.store.update_runtime(status="waiting_permission", current_agent=agent)
+        self.store.set_pending(kind="permission_request", tool=tool, agent=agent, args=args)
+        self._publish({
+            "type": "permission_request",
+            "agent": agent,
+            "tool": tool,
+            "args": args,
+            "summary": summary,
+        })
+
+    async def wait_permission_decision(self, timeout: float = 0) -> dict:
+        logger.debug("[worker:%s] Waiting for permission decision (timeout=%s)",
+                     self.session_id, timeout or 300)
+        t = int(timeout) if timeout > 0 else 300
+        total_waited = 0
+        check_interval = min(30, t)
+
+        while total_waited < t:
+            if not self._is_client_connected():
+                if not self._wait_for_reconnect():
+                    raise asyncio.CancelledError("Session disconnected")
+
+            result = self._r.brpop(permission_queue_key(self.session_id), timeout=check_interval)
+            if result is not None:
+                self.store.clear_pending()
+                try:
+                    return json.loads(result[1])
+                except Exception:
+                    return {"approved": False, "reason": "Invalid decision payload"}
+            total_waited += check_interval
+
+        logger.warning("[worker:%s] Permission decision timeout after %ds", self.session_id, t)
+        return {"approved": False, "reason": "Timeout waiting for user decision"}
+
+    def get_mode(self) -> str:
+        return self.store.get_mode()
+
+    def is_tool_remembered(self, tool: str) -> bool:
+        return self.store.is_tool_remembered(tool)
+
 
 # ── WebSocketBridge (async — dumb relay in FastAPI process) ──────────────────
 #
@@ -354,6 +471,8 @@ class WebSocketBridge:
         await self._get_redis()
         assert self.store is not None
         await self.store.initialize_session(self.user, "", "")
+        # Mark the user as "active now" — dashboard status pill reads this.
+        await self.store.touch_user_last_seen(self.user.get("user_id", ""))
         logger.info("[relay:%s] Redis state initialized", self.session_id)
 
     async def record_user_message(self, text: str, *, source: str = "message") -> None:
@@ -417,25 +536,56 @@ class WebSocketBridge:
             pubsub: pre-subscribed Redis pubsub (subscribed BEFORE replay to
                      avoid missing messages published during replay).
             skip_until_buffer_index: messages already sent by replay_missed up
-                     to this buffer index. We skip any pubsub messages that are
-                     duplicates of what was already replayed.
+                     to this buffer index. Any pubsub message whose stamped
+                     `_buffer_index` ≤ this value is a duplicate of what we
+                     already sent via replay; drop it.
+
+        Every published payload (see AsyncSessionStore.append_event) is
+        stamped with `_buffer_index` — a 1-based slot number assigned at
+        rpush time. This lets us do O(1) dedup against replayed buffer
+        content without tracking state client-side.
         """
-        logger.info("[relay:%s] Pubsub relay started", self.session_id)
+        logger.info(
+            "[relay:%s] Pubsub relay started (skip_until=%d)",
+            self.session_id, skip_until_buffer_index,
+        )
         msg_count = 0
+        dup_count = 0
         try:
             async for msg in pubsub.listen():
                 if msg["type"] != "message":
                     continue
                 msg_count += 1
                 raw = msg["data"]
+                # Decode once; we need to check `_buffer_index` before
+                # forwarding. If the payload is malformed or unstamped (old
+                # producer), fall back to forward-through behavior.
                 try:
-                    parsed_type = json.loads(raw).get("type", "?")
+                    parsed = json.loads(raw)
                 except Exception:
-                    parsed_type = "?"
+                    parsed = None
+                if isinstance(parsed, dict):
+                    idx = parsed.get("_buffer_index")
+                    # Drop pubsub messages whose slot was already replayed.
+                    if isinstance(idx, int) and idx <= skip_until_buffer_index:
+                        dup_count += 1
+                        logger.debug(
+                            "[relay:%s] Skipping dup msg #%d (idx=%d ≤ skip=%d)",
+                            self.session_id, msg_count, idx, skip_until_buffer_index,
+                        )
+                        continue
+                    # Strip the internal marker before forwarding so the
+                    # client never sees it (and it doesn't leak into any
+                    # disk logs the client maintains).
+                    parsed.pop("_buffer_index", None)
+                    out = json.dumps(parsed)
+                else:
+                    out = raw  # pass-through for unexpected shapes
+                parsed_type = parsed.get("type", "?") if isinstance(parsed, dict) else "?"
                 logger.debug("[relay:%s] Forwarding msg #%d (type=%s)",
                              self.session_id, msg_count, parsed_type)
                 try:
-                    await self.ws.send_text(raw)
+                    await self.ws.send_text(out)
                 except (OSError, Exception):
                     # WS dead — exit silently. Message is safe in Redis buffer.
                     logger.info("[relay:%s] WS dead after %d msgs — exiting (messages safe in buffer)",
@@ -444,21 +594,27 @@ class WebSocketBridge:
         except asyncio.CancelledError:
             logger.debug("[relay:%s] Relay cancelled after %d msgs", self.session_id, msg_count)
         finally:
-            logger.info("[relay:%s] Relay stopped after %d msgs — unsubscribing",
-                        self.session_id, msg_count)
+            logger.info(
+                "[relay:%s] Relay stopped after %d msgs (%d dedup'd) — unsubscribing",
+                self.session_id, msg_count, dup_count,
+            )
             await pubsub.unsubscribe(f"channel:session:{self.session_id}")
             await pubsub.aclose()
 
     # ── Heartbeat: keep WS alive through proxies ──
 
     async def heartbeat(self, interval: int = 25) -> None:
-        """Ping every 25s. If WS is dead, exit silently."""
+        """Ping every 25s. If WS is dead, exit silently. Doubles as the
+        dashboard-status heartbeat: each ping refreshes user:*:last_seen so
+        the 60s active-window stays warm while the WS is healthy."""
         logger.debug("[relay:%s] Heartbeat started (interval=%ds)", self.session_id, interval)
         try:
             while True:
                 await asyncio.sleep(interval)
                 try:
                     await self.ws.send_text('{"type":"ping"}')
+                    if self.store is not None:
+                        await self.store.touch_user_last_seen(self.user.get("user_id", ""))
                 except (OSError, Exception):
                     logger.info("[relay:%s] Heartbeat failed — WS dead, stopping",
                                 self.session_id)
@@ -473,6 +629,10 @@ class WebSocketBridge:
         assert self.store is not None
         t = msg.get("type")
         logger.debug("[relay:%s] Routing client message type=%s", self.session_id, t)
+        # Any inbound client chatter means the extension is alive — refresh the
+        # dashboard status signal. Covers idle users who aren't getting pings
+        # but are actively typing.
+        await self.store.touch_user_last_seen(self.user.get("user_id", ""))
 
         if t == "workspace_path":
             await self.store.set_workspace_meta(
@@ -493,6 +653,25 @@ class WebSocketBridge:
         elif t == "approval":
             logger.info("[relay:%s] Client approval: %s", self.session_id, msg.get("decision"))
             await self.store.push_answer(msg.get("decision", "approve"))
+
+        elif t == "tool_approval":
+            approved = bool(msg.get("approved", False))
+            tool = msg.get("tool", "")
+            remember = bool(msg.get("remember", False))
+            reason = msg.get("reason", "")
+            logger.info("[relay:%s] Tool approval: tool=%s approved=%s remember=%s",
+                        self.session_id, tool, approved, remember)
+            if approved and remember and tool:
+                await self.store.remember_tool(tool)
+            decision = {"approved": approved, "tool": tool, "remember": remember, "reason": reason}
+            await self.store.push_permission_decision(json.dumps(decision))
+
+        elif t == "mode_change":
+            mode = str(msg.get("mode", "auto"))
+            if mode not in ("ask", "auto", "plan"):
+                mode = "auto"
+            logger.info("[relay:%s] Mode change: %s", self.session_id, mode)
+            await self.store.set_mode(mode)
 
     # ── Cleanup on disconnect ──
 

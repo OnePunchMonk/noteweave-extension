@@ -42,6 +42,14 @@ def answer_queue_key(session_id: str) -> str:
     return f"session:{session_id}:answer_queue"
 
 
+def permission_queue_key(session_id: str) -> str:
+    return f"session:{session_id}:permission_queue"
+
+
+def remembered_approvals_key(session_id: str) -> str:
+    return f"session:{session_id}:remembered_approvals"
+
+
 def job_key(session_id: str) -> str:
     return f"session:{session_id}:job_id"
 
@@ -54,6 +62,19 @@ def instance_session_key(user_id: str, instance_id: str) -> str:
     return f"user:{user_id}:instance:{instance_id}:session"
 
 
+def user_last_seen_key(user_id: str) -> str:
+    """Per-user timestamp of last WS activity. Used by the dashboard to show
+    the "Plugin active on VS Code" pill. TTL-gated so it auto-expires."""
+    return f"user:{user_id}:last_seen"
+
+
+# Threshold (seconds) below which a user is considered "active now" — tuned to
+# slightly above the WS heartbeat interval (25s in session.py) so a single
+# missed ping doesn't flip the indicator.
+USER_LAST_SEEN_ACTIVE_WINDOW = 60
+USER_LAST_SEEN_TTL = 600  # 10 minutes — key self-expires after extended absence
+
+
 def default_runtime() -> dict[str, str]:
     return {
         "status": "connected",
@@ -64,6 +85,9 @@ def default_runtime() -> dict[str, str]:
         "pending_agent": "",
         "pending_args": "{}",
         "last_error": "",
+        "mode": "auto",
+        "plan": "",
+        "title": "",
     }
 
 
@@ -116,17 +140,28 @@ class SyncSessionStore:
         self.set_pending()
 
     def append_event(self, msg: dict, publish_live: bool = True) -> None:
-        payload = json.dumps(msg)
+        # rpush the *clean* payload first (durable in buffer even if publish
+        # fails). Then publish a *stamped* variant carrying `_buffer_index`
+        # so `relay_from_pubsub` can skip pubsub messages whose slot has
+        # already been delivered via replay_missed (kills the reconnect
+        # double-delivery).
+        base_payload = json.dumps(msg)
         pipe = self.redis.pipeline()
-        # IMPORTANT: rpush BEFORE publish — message must be durable in buffer
-        # before the live relay tries to forward it. If WS drops between
-        # publish and rpush, replay_missed would miss the message.
-        pipe.rpush(buffer_key(self.session_id), payload)
+        pipe.rpush(buffer_key(self.session_id), base_payload)
         pipe.ltrim(buffer_key(self.session_id), -5000, -1)
         pipe.expire(buffer_key(self.session_id), SESSION_TTL)
-        if publish_live:
-            pipe.publish(f"channel:session:{self.session_id}", payload)
-        pipe.execute()
+        results = pipe.execute()
+        # rpush returns the new length of the list; the buffer index of the
+        # just-pushed message is (length - 1). We expose it 1-based (= length)
+        # to match how the frontend's `last_index` counter accumulates.
+        new_length = int(results[0]) if results else 0
+        if publish_live and new_length > 0:
+            stamped = dict(msg)
+            stamped["_buffer_index"] = new_length
+            self.redis.publish(
+                f"channel:session:{self.session_id}",
+                json.dumps(stamped),
+            )
 
     def append_user_message(self, text: str, source: str) -> None:
         self.append_event({"type": "user_message", "text": text, "source": source}, publish_live=False)
@@ -136,7 +171,8 @@ class SyncSessionStore:
 
         Returns list of {role: "user"|"assistant", content: str} dicts,
         most recent last. Only includes user messages and agent responses
-        (thoughts/streams), not actions/tool calls/system messages.
+        (thoughts/streams), not actions/tool calls/system messages. Used by
+        the chat-title generator which wants a clean prose summary.
         """
         raw = self.redis.lrange(buffer_key(self.session_id), 0, -1)
         turns: list[dict] = []
@@ -161,11 +197,127 @@ class SyncSessionStore:
         # Return only the last N turns to keep context manageable
         return turns[-max_turns:]
 
+    def load_full_transcript(self, max_events: int = 500) -> list[dict]:
+        """Load the complete per-session event trail from msg_buffer.
+
+        Unlike load_chat_history, this preserves tool calls, tool results,
+        agent handoffs, and action events in the order they happened. Used by
+        the disk-history exporter so reopening a saved chat shows the same
+        sequence the user saw live.
+
+        Returns a list of dicts with a stable shape that the webview can
+        render back into the chat pane without round-trips. Each entry has a
+        `role` field ("user" | "assistant" | "system" | "tool") and whatever
+        fields that role needs (text / tool / args / result / agent / etc.).
+        """
+        raw = self.redis.lrange(buffer_key(self.session_id), 0, -1)
+        events: list[dict] = []
+        # Collapse consecutive assistant stream/thought fragments so the
+        # transcript isn't cluttered by the per-chunk stream events, but KEEP
+        # tool calls/results inline between them.
+        last = None  # last appended event (for stream coalescing)
+        for item in raw:
+            try:
+                msg = json.loads(item)
+            except Exception:
+                continue
+            t = msg.get("type")
+            entry: dict | None = None
+            if t == "user_message":
+                entry = {"role": "user", "content": msg.get("text", "")}
+            elif t in ("thought", "stream"):
+                text = (msg.get("text") or "")
+                if not text:
+                    continue
+                if last is not None and last.get("role") == "assistant":
+                    last["content"] += text
+                    continue
+                entry = {"role": "assistant", "content": text, "agent": msg.get("agent", "")}
+            elif t == "action":
+                entry = {
+                    "role": "tool",
+                    "kind": "call",
+                    "tool": msg.get("tool", ""),
+                    "agent": msg.get("agent", ""),
+                    "args": msg.get("args", {}),
+                }
+            elif t == "tool_call":
+                entry = {
+                    "role": "tool",
+                    "kind": "call",
+                    "tool": msg.get("tool", ""),
+                    "agent": msg.get("agent", ""),
+                    "args": msg.get("args", ""),
+                }
+            elif t == "tool_result":
+                entry = {
+                    "role": "tool",
+                    "kind": "result",
+                    "tool": msg.get("tool", ""),
+                    "result": (msg.get("result") or "")[:4000],
+                }
+            elif t == "agent_switch":
+                entry = {
+                    "role": "system",
+                    "kind": "agent_switch",
+                    "agent": msg.get("agent", ""),
+                    "description": msg.get("description", ""),
+                }
+            elif t == "draft_section":
+                entry = {
+                    "role": "assistant",
+                    "kind": "draft_section",
+                    "section_key": msg.get("section_key", ""),
+                    "section_title": msg.get("section_title", ""),
+                    "content": (msg.get("content") or "")[:8000],
+                }
+            elif t == "error":
+                entry = {"role": "system", "kind": "error", "message": msg.get("message", "")}
+            elif t in ("done", "user_message", "ping", "reconnected", "restore_start",
+                       "restore_end", "session_snapshot", "chat_title", "permission_request"):
+                # Control / UI-only frames — skip for the transcript.
+                continue
+            if entry:
+                events.append(entry)
+                last = entry
+        # Return the tail so very long sessions don't bloat the on-disk file.
+        return events[-max_events:]
+
     def is_client_connected(self) -> bool:
         return self.redis.exists(client_connected_key(self.session_id)) > 0
 
     def is_cancelled(self) -> bool:
         return self.redis.exists(cancelled_key(self.session_id)) > 0
+
+    def get_mode(self) -> str:
+        mode = self.redis.hget(runtime_key(self.session_id), "mode")
+        return (mode or "auto") if isinstance(mode, str) else (mode.decode() if mode else "auto")
+
+    def set_mode(self, mode: str) -> None:
+        self.update_runtime(mode=mode)
+
+    def get_plan(self) -> str:
+        plan = self.redis.hget(runtime_key(self.session_id), "plan")
+        return (plan or "") if isinstance(plan, str) else (plan.decode() if plan else "")
+
+    def set_plan(self, plan_json: str) -> None:
+        self.update_runtime(plan=plan_json)
+
+    def get_title(self) -> str:
+        title = self.redis.hget(runtime_key(self.session_id), "title")
+        return (title or "") if isinstance(title, str) else (title.decode() if title else "")
+
+    def set_title(self, title: str) -> None:
+        self.update_runtime(title=title)
+
+    def is_tool_remembered(self, tool_name: str) -> bool:
+        return self.redis.sismember(remembered_approvals_key(self.session_id), tool_name) > 0
+
+    def remember_tool(self, tool_name: str) -> None:
+        pipe = self.redis.pipeline()
+        pipe.sadd(remembered_approvals_key(self.session_id), tool_name)
+        pipe.expire(remembered_approvals_key(self.session_id), SESSION_TTL)
+        pipe.execute()
 
 
 class AsyncSessionStore:
@@ -189,6 +341,26 @@ class AsyncSessionStore:
 
     async def mark_client_connected(self) -> None:
         await self.redis.set(client_connected_key(self.session_id), "1", ex=SESSION_TTL)
+
+    async def touch_user_last_seen(self, user_id: str) -> None:
+        """Refresh the per-user 'last active' timestamp used by the dashboard
+        status pill. Called on WS connect, heartbeat, and incoming messages."""
+        if not user_id:
+            return
+        from datetime import datetime, timezone, timedelta
+        ist = timezone(timedelta(hours=5, minutes=30))
+        now_iso = datetime.now(ist).isoformat(timespec="seconds")
+        await self.redis.set(user_last_seen_key(user_id), now_iso, ex=USER_LAST_SEEN_TTL)
+
+    @staticmethod
+    async def get_user_last_seen(redis_client, user_id: str) -> str | None:
+        """Static because it has no session context — looked up by user."""
+        if not user_id:
+            return None
+        val = await redis_client.get(user_last_seen_key(user_id))
+        if val is None:
+            return None
+        return val if isinstance(val, str) else val.decode()
 
     async def set_workspace_meta(self, workspace_path: str | None = None, workspace_summary: str | None = None) -> None:
         mapping: dict[str, str] = {}
@@ -228,16 +400,26 @@ class AsyncSessionStore:
         await self.set_pending()
 
     async def append_event(self, msg: dict, publish_live: bool = True) -> None:
-        """Async mirror of SyncSessionStore.append_event."""
-        payload = json.dumps(msg)
+        """Async mirror of SyncSessionStore.append_event.
+
+        Stamps the published copy with `_buffer_index` (1-based slot number)
+        so the relay can drop pubsub messages whose buffer slot has already
+        been delivered via replay_missed.
+        """
+        base_payload = json.dumps(msg)
         pipe = self.redis.pipeline()
-        # rpush BEFORE publish — see SyncSessionStore.append_event for rationale
-        pipe.rpush(buffer_key(self.session_id), payload)
+        pipe.rpush(buffer_key(self.session_id), base_payload)
         pipe.ltrim(buffer_key(self.session_id), -5000, -1)
         pipe.expire(buffer_key(self.session_id), SESSION_TTL)
-        if publish_live:
-            pipe.publish(f"channel:session:{self.session_id}", payload)
-        await pipe.execute()
+        results = await pipe.execute()
+        new_length = int(results[0]) if results else 0
+        if publish_live and new_length > 0:
+            stamped = dict(msg)
+            stamped["_buffer_index"] = new_length
+            await self.redis.publish(
+                f"channel:session:{self.session_id}",
+                json.dumps(stamped),
+            )
 
     async def append_user_message(self, text: str, source: str) -> None:
         await self.append_event(
@@ -279,6 +461,8 @@ class AsyncSessionStore:
             "history_count": history_count,
             "job_id": job_id or "",
             "last_error": runtime.get("last_error", ""),
+            "mode": runtime.get("mode", "auto"),
+            "title": runtime.get("title", ""),
         }
 
     async def is_pipeline_active(self) -> bool:
@@ -308,6 +492,35 @@ class AsyncSessionStore:
     async def clear_cancelled(self) -> None:
         await self.redis.delete(cancelled_key(self.session_id))
 
+    async def set_model_overrides(self, overrides: dict) -> None:
+        """Merge per-agent model overrides into the persisted pipeline state.
+
+        The agent loop (RedisSession.__init__ via load_pipeline_state) reads
+        `state['model_overrides']` and applies the matching entry to each
+        agent on init. Format: {agent_name: model_id} e.g. {"scoping": "gpt-5.5"}.
+        Pass an empty dict / None to clear the overrides.
+        """
+        from core.session_store import pipeline_state_key  # local self-import safe
+        key = pipeline_state_key(self.session_id)
+        raw = await self.redis.get(key)
+        try:
+            current = json.loads(raw) if raw else {}
+        except Exception:
+            current = {}
+        # Drop blanks so we don't pin non-existent models.
+        clean: dict[str, str] = {}
+        if isinstance(overrides, dict):
+            for agent, model in overrides.items():
+                m = (str(model) if model is not None else "").strip()
+                a = (str(agent) if agent is not None else "").strip()
+                if a and m:
+                    clean[a] = m
+        if clean:
+            current["model_overrides"] = clean
+        else:
+            current.pop("model_overrides", None)
+        await self.redis.set(key, json.dumps(current), ex=SESSION_TTL)
+
     async def push_observation(self, result: Any) -> None:
         if isinstance(result, dict):
             result = json.dumps(result)
@@ -320,6 +533,18 @@ class AsyncSessionStore:
         await self.update_runtime(status="running", last_error="")
         await self.clear_pending()
 
+    async def push_permission_decision(self, decision_json: str) -> None:
+        await self.redis.lpush(permission_queue_key(self.session_id), decision_json)
+        await self.update_runtime(status="running", last_error="")
+        await self.clear_pending()
+
+    async def set_mode(self, mode: str) -> None:
+        await self.update_runtime(mode=mode)
+
+    async def remember_tool(self, tool_name: str) -> None:
+        await self.redis.sadd(remembered_approvals_key(self.session_id), tool_name)
+        await self.redis.expire(remembered_approvals_key(self.session_id), SESSION_TTL)
+
     async def disconnect_client(self, full: bool = False) -> None:
         await self.redis.delete(client_connected_key(self.session_id))
         if full:
@@ -328,6 +553,8 @@ class AsyncSessionStore:
                 pipeline_state_key(self.session_id),
                 obs_queue_key(self.session_id),
                 answer_queue_key(self.session_id),
+                permission_queue_key(self.session_id),
+                remembered_approvals_key(self.session_id),
                 active_key(self.session_id),
                 client_connected_key(self.session_id),
                 buffer_key(self.session_id),

@@ -285,20 +285,78 @@ async def log_token_usage(
     user_id: str, session_id: str, agent: str, model: str,
     input_tokens: int = 0, output_tokens: int = 0,
 ) -> None:
+    # Insert the raw row and bump users.tokens_used atomically. Previously these
+    # two statements ran in separate autocommits, so a task cancellation (WS
+    # drop, worker restart) between them left rows without a matching counter
+    # bump. That caused the counter to drift low vs SUM(token_usage). A single
+    # transaction makes it all-or-nothing and kills the drift at its source.
     pool = await get_pool()
     async with pool.acquire() as conn:
-        await conn.execute(
-            """INSERT INTO token_usage (user_id, session_id, agent, model, input_tokens, output_tokens)
-               VALUES ($1, $2, $3, $4, $5, $6)""",
-            uuid.UUID(user_id), session_id, agent, model, input_tokens, output_tokens,
-        )
-
-        total = input_tokens + output_tokens
-        if total > 0:
+        async with conn.transaction():
             await conn.execute(
-                "SELECT increment_tokens_used($1, $2)",
-                uuid.UUID(user_id), total,
+                """INSERT INTO token_usage (user_id, session_id, agent, model, input_tokens, output_tokens)
+                   VALUES ($1, $2, $3, $4, $5, $6)""",
+                uuid.UUID(user_id), session_id, agent, model, input_tokens, output_tokens,
             )
+            total = input_tokens + output_tokens
+            if total > 0:
+                await conn.execute(
+                    "SELECT increment_tokens_used($1, $2)",
+                    uuid.UUID(user_id), total,
+                )
+
+
+async def reconcile_tokens_used(user_id: str | None = None) -> dict:
+    """Rebuild users.tokens_used from the authoritative token_usage table.
+
+    Safe to run anytime — idempotent and transactional. Use when a plan
+    migration or incident has left the counter out of sync with the raw
+    per-call rows. Returns a summary dict for observability.
+
+    Args:
+        user_id: if provided, reconcile only this user; otherwise all users.
+    """
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            if user_id:
+                uid = uuid.UUID(user_id)
+                before = await conn.fetchval(
+                    "SELECT tokens_used FROM users WHERE id = $1", uid,
+                )
+                true_total = await conn.fetchval(
+                    "SELECT COALESCE(SUM(input_tokens + output_tokens), 0)::int FROM token_usage WHERE user_id = $1",
+                    uid,
+                )
+                await conn.execute(
+                    "UPDATE users SET tokens_used = $2 WHERE id = $1 AND tokens_used IS DISTINCT FROM $2",
+                    uid, true_total,
+                )
+                return {
+                    "user_id": str(uid),
+                    "before": before,
+                    "after": true_total,
+                    "changed": before != true_total,
+                }
+            result = await conn.execute(
+                """
+                UPDATE users u
+                   SET tokens_used = COALESCE(t.s, 0)
+                  FROM (
+                      SELECT user_id, SUM(input_tokens + output_tokens)::int AS s
+                        FROM token_usage
+                       GROUP BY user_id
+                  ) t
+                 WHERE u.id = t.user_id
+                   AND u.tokens_used IS DISTINCT FROM COALESCE(t.s, 0)
+                """
+            )
+            # asyncpg returns e.g. "UPDATE 4"
+            try:
+                changed = int(result.rsplit(" ", 1)[-1])
+            except Exception:
+                changed = -1
+            return {"user_id": None, "changed_rows": changed}
 
 
 async def get_user_usage(user_id: str) -> dict:

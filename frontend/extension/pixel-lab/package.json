@@ -1,0 +1,13 @@
+{
+  "name": "pixel-lab-bake",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "Asset-bake helper for the vendored pixel-agents webview. The webview-ui/ subtree has its own package.json — this one only carries the deps the bake-assets script needs to resolve from pixel-lab/ root.",
+  "dependencies": {
+    "pngjs": "^7.0.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.3"
+  }
+}

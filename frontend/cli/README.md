@@ -1,4 +1,4 @@
-# NoteWeave CLI
+# Noteweave CLI
 
 AI research assistant in your terminal. Search papers, analyze findings, and build research plans — all from the command line.
 

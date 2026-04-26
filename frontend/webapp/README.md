@@ -1,4 +1,4 @@
-# NoteWeave Webapp
+# Noteweave Webapp
 
 Next.js dashboard for account management, token generation, and usage analytics.
 

@@ -5,7 +5,7 @@ Thin, provider-agnostic LLM wrapper for the search pipeline.
 Supports: openai | anthropic | gemini
 
 Usage:
-    client = LLMClient(provider="openai", model="gpt-5.4-nano", api_key="sk-...")
+    client = LLMClient(provider="openai", model="gpt-5.4", api_key="sk-...")
     response = client.complete(system_prompt, user_prompt)
 
 This is intentionally minimal — just text-in / text-out.

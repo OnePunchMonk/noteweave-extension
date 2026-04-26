@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { AgentClient } from './AgentClient';
+import { PixelLabPanel } from './PixelLabPanel';
 import { track, identify, clearIdentity } from './analytics';
 
 const SECRET_TOKEN = 'noteweave.authToken';
@@ -15,6 +16,19 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   private _instanceId?: string;
   private _webviewReady = false;
   private _pendingWebviewMessages: object[] = [];
+
+  // Client-side chat history writer. Replaces the old backend chat_export so
+  // transcripts are saved incrementally (not just on send_done), even across
+  // crashes and mid-pipeline session switches. State is per session_id so
+  // switching chats doesn't clobber the other one.
+  private _chatLog = new Map<string, {
+      title: string;
+      createdAt: string;
+      updatedAt: string;
+      messages: object[];
+  }>();
+  private _chatLogFlushTimer: NodeJS.Timeout | null = null;
+  private _chatLogDirtySessions = new Set<string>();
 
     constructor(private readonly context: vscode.ExtensionContext) {}
 
@@ -137,6 +151,69 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         if (this.client) {
             await this.client.switchSession(newSessionId);
         }
+        // New session → wipe characters from the lab too (no-op when closed).
+        try { PixelLabPanel.onSessionReset(); } catch { /* never break the chat path */ }
+    }
+
+    // ── Client-side chat history helpers ─────────────────────────────────────
+
+    private _newChatEntry(): {
+        title: string;
+        createdAt: string;
+        updatedAt: string;
+        messages: object[];
+    } {
+        const now = new Date().toISOString();
+        return { title: '', createdAt: now, updatedAt: now, messages: [] };
+    }
+
+    private _scheduleChatLogFlush(sessionId: string, eager: boolean = false): void {
+        this._chatLogDirtySessions.add(sessionId);
+        // Coalesce: a burst of events gets one write 300ms later. If eager
+        // (title update), shorten to 50ms so the title appears fast.
+        const delay = eager ? 50 : 300;
+        if (this._chatLogFlushTimer) {
+            clearTimeout(this._chatLogFlushTimer);
+        }
+        this._chatLogFlushTimer = setTimeout(() => {
+            this._chatLogFlushTimer = null;
+            const sids = Array.from(this._chatLogDirtySessions);
+            this._chatLogDirtySessions.clear();
+            for (const sid of sids) {
+                this._flushChatLog(sid).catch(err => {
+                    console.error(`[NW] chat_log flush failed for ${sid}:`, err);
+                });
+            }
+        }, delay);
+    }
+
+    private async _flushChatLog(sessionId: string): Promise<void> {
+        const entry = this._chatLog.get(sessionId);
+        if (!entry || !entry.messages.length) { return; }
+        const wp = vscode.workspace.workspaceFolders?.[0]?.uri;
+        if (!wp) { return; }
+        const chatsDir = vscode.Uri.joinPath(wp, '.noteweave', 'chats');
+        const outFile = vscode.Uri.joinPath(chatsDir, `${sessionId}.json`);
+        // Ensure the directory exists (createDirectory is idempotent).
+        try { await vscode.workspace.fs.createDirectory(chatsDir); } catch { /* exists */ }
+        // If a file already exists on disk and is older than memory, keep the
+        // memory createdAt (we overwrite). If it exists and memory's createdAt
+        // is just-now (new session in this process), prefer the on-disk one.
+        let createdAt = entry.createdAt;
+        try {
+            const existing = await vscode.workspace.fs.readFile(outFile);
+            const parsed = JSON.parse(Buffer.from(existing).toString('utf-8'));
+            if (parsed && parsed.created_at) { createdAt = String(parsed.created_at); }
+        } catch { /* fine, first write */ }
+        const payload = {
+            session_id: sessionId,
+            title: entry.title,
+            created_at: createdAt,
+            updated_at: entry.updatedAt,
+            messages: entry.messages,
+        };
+        const bytes = Buffer.from(JSON.stringify(payload, null, 2), 'utf-8');
+        await vscode.workspace.fs.writeFile(outFile, bytes);
     }
 
     resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -238,6 +315,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
                     const agent = msg.target_agent ?? 'auto';
                     const interject = !!msg.interject;
+                    const modelOverrides = (msg.model_overrides && typeof msg.model_overrides === 'object')
+                        ? msg.model_overrides as Record<string, string>
+                        : undefined;
 
                     track(this.context, 'pipeline_started', { agent, interject });
 
@@ -245,10 +325,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     // and routes correctly (new job vs user answer to running agent)
                     if (agent !== 'auto') {
                         // Specific agent selected → direct call (skip orchestrator)
-                        await this.client?.runPipeline(`[DIRECT:${agent}] ${messageWithFiles}`, { interject });
+                        await this.client?.runPipeline(`[DIRECT:${agent}] ${messageWithFiles}`, { interject, modelOverrides });
                     } else {
                         // auto mode → server decides: new job or route to running pipeline
-                        await this.client?.runPipeline(messageWithFiles, { interject });
+                        await this.client?.runPipeline(messageWithFiles, { interject, modelOverrides });
                     }
                     break;
                 }
@@ -261,12 +341,102 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     break;
                 }
 
+                case 'list_chats_request': {
+                    // History panel: merge (a) the persisted .noteweave/chats/
+                    // *.json files with (b) the in-memory transcript for any
+                    // active session. (b) lets the user see the *current* chat
+                    // in the history list even before the first debounced flush
+                    // has written it to disk.
+                    try {
+                        const wp = vscode.workspace.workspaceFolders?.[0]?.uri;
+                        if (!wp) { this._postToWebview({ type: 'chats_list', chats: [] }); break; }
+                        const chatsDir = vscode.Uri.joinPath(wp, '.noteweave', 'chats');
+                        let entries: [string, vscode.FileType][] = [];
+                        try {
+                            entries = await vscode.workspace.fs.readDirectory(chatsDir);
+                        } catch {
+                            // Directory doesn't exist yet (no chats saved).
+                        }
+                        type Chat = {
+                            session_id: string;
+                            title: string;
+                            created_at: string;
+                            updated_at: string;
+                            messages: Array<{ role?: string; type?: string; [k: string]: any }>;
+                        };
+                        const chats: Chat[] = [];
+                        const seen = new Set<string>();
+                        for (const [name, kind] of entries) {
+                            if (kind !== vscode.FileType.File || !name.endsWith('.json')) { continue; }
+                            try {
+                                const bytes = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(chatsDir, name));
+                                const parsed = JSON.parse(Buffer.from(bytes).toString('utf-8'));
+                                const sid = String(parsed.session_id || name.replace(/\.json$/, ''));
+                                chats.push({
+                                    session_id: sid,
+                                    title: String(parsed.title || ''),
+                                    created_at: String(parsed.created_at || ''),
+                                    updated_at: String(parsed.updated_at || ''),
+                                    messages: Array.isArray(parsed.messages) ? parsed.messages : [],
+                                });
+                                seen.add(sid);
+                            } catch { /* skip corrupt file */ }
+                        }
+                        // Overlay / extend with in-memory state (the just-active
+                        // session that hasn't flushed yet wins over its disk copy).
+                        for (const [sid, inMem] of this._chatLog.entries()) {
+                            if (!inMem.messages.length) { continue; }
+                            const idx = chats.findIndex(c => c.session_id === sid);
+                            const entry: Chat = {
+                                session_id: sid,
+                                title: inMem.title,
+                                created_at: inMem.createdAt,
+                                updated_at: inMem.updatedAt,
+                                messages: inMem.messages as any,
+                            };
+                            if (idx >= 0) { chats[idx] = entry; } else { chats.push(entry); }
+                        }
+                        // Sort newest-first using a fallback ladder:
+                        // updated_at → created_at → ms embedded in session id (ext_<ms>) → 0.
+                        // Falling back to Date.now() would make stale chats float to the top.
+                        const sortKey = (c: Chat): number => {
+                            const u = Date.parse(c.updated_at);
+                            if (!Number.isNaN(u)) { return u; }
+                            const cr = Date.parse(c.created_at);
+                            if (!Number.isNaN(cr)) { return cr; }
+                            const m = /^ext_(\d+)$/.exec(c.session_id);
+                            return m ? Number(m[1]) : 0;
+                        };
+                        chats.sort((a, b) => sortKey(b) - sortKey(a));
+                        this._postToWebview({ type: 'chats_list', chats });
+                    } catch (e) {
+                        console.error('[NW] list_chats_request failed:', e);
+                        this._postToWebview({ type: 'chats_list', chats: [] });
+                    }
+                    break;
+                }
+
                 case 'approve':
                     this.client?.sendApproval('approve');
                     break;
 
                 case 'cycle':
                     this.client?.sendApproval('cycle');
+                    break;
+
+                case 'agent_mode':
+                    // User toggled ask / auto / plan in the sidebar UI.
+                    this.client?.sendModeChange(msg.mode);
+                    break;
+
+                case 'tool_approval':
+                    // User approved or denied a tool call in ask mode.
+                    this.client?.sendToolApproval({
+                        approved: Boolean(msg.approved),
+                        tool: msg.tool || '',
+                        remember: Boolean(msg.remember),
+                        reason: msg.reason || '',
+                    });
                     break;
 
                 case 'stop_pipeline':
@@ -282,16 +452,37 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     await this._resetSession();
                     break;
 
+                case 'chat_event': {
+                    // Webview reports a newly-rendered event; append it to the
+                    // per-session in-memory transcript and debounce a disk
+                    // write. We don't block the webview on the write.
+                    const sid = this._sessionId;
+                    if (!sid || !msg.event) { break; }
+                    const entry = this._chatLog.get(sid) || this._newChatEntry();
+                    entry.messages.push(msg.event);
+                    entry.updatedAt = new Date().toISOString();
+                    this._chatLog.set(sid, entry);
+                    this._scheduleChatLogFlush(sid);
+                    break;
+                }
+
+                case 'chat_title_set': {
+                    // Backend generated a title (or the user switched chats
+                    // into an existing one). Update the stored title and
+                    // flush so the title lands on disk fast.
+                    const sid = this._sessionId;
+                    if (!sid || !msg.title) { break; }
+                    const entry = this._chatLog.get(sid) || this._newChatEntry();
+                    entry.title = String(msg.title);
+                    entry.updatedAt = new Date().toISOString();
+                    this._chatLog.set(sid, entry);
+                    this._scheduleChatLogFlush(sid, /* eager */ true);
+                    break;
+                }
+
                 // User answers an ask_user question from an agent
                 case 'user_answer':
                     this.client?.sendUserAnswer(msg.text);
-                    break;
-
-                // Pop open a dedicated terminal running openclaude interactively.
-                // The sidebar inline runner still works via [DIRECT:openclaude];
-                // this just gives the user the live ink TUI view side-by-side.
-                case 'openclaude_terminal':
-                    await this._openOpenClaudeTerminal(typeof msg.text === 'string' ? msg.text : '');
                     break;
 
                 case 'login': {
@@ -342,11 +533,24 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 }
 
                 case 'voice_start':
-                    this._startVoiceRecording();
+                    await this._startVoiceRecording();
                     break;
 
                 case 'voice_stop':
-                    this._stopVoiceRecording();
+                    await this._stopVoiceRecording();
+                    break;
+
+                case 'open_lab':
+                    PixelLabPanel.show(this.context.extensionPath);
+                    break;
+
+                case 'request_compact':
+                    // User clicked the context-meter ring → ask the backend
+                    // to summarize older turns now (don't wait for the 75%
+                    // threshold). Forwarded over WS as a typed message.
+                    if (this.client) {
+                        this.client.sendCompactRequest();
+                    }
                     break;
 
                 case 'open_file': {
@@ -383,112 +587,168 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         });
     }
 
-    // ── Voice recording via system arecord/ffmpeg ────────────────────────────
+    // ── Voice: record WAV via arecord/ffmpeg, POST to /transcribe ────────────
+    //
+    // Uses Sarvam's batch STT (see backend/routes/transcribe.py). No live
+    // partials; flow is record → upload → poll → text. The batch endpoint has
+    // no 30s cap, so long recordings are fine (typical end-to-end latency is
+    // 5-15s).
 
     private _voiceProc: import('child_process').ChildProcess | null = null;
     private _voiceTmpPath: string = '';
 
-    private _startVoiceRecording(): void {
+    private async _startVoiceRecording(): Promise<void> {
         const os = require('os');
-        const path = require('path');
+        const nodePath = require('path');
         const cp = require('child_process');
-        const fs = require('fs');
 
-        this._voiceTmpPath = path.join(os.tmpdir(), `nw_voice_${Date.now()}.wav`);
-        console.log('[Voice] Starting recording to:', this._voiceTmpPath);
+        if (this._voiceProc) {
+            console.log('[Voice] already recording, ignoring start');
+            return;
+        }
 
-        // Try arecord (Linux ALSA), fall back to ffmpeg
+        this._voiceTmpPath = nodePath.join(os.tmpdir(), `nw_voice_${Date.now()}.wav`);
+        console.log('[Voice] Recording WAV to:', this._voiceTmpPath);
+
         try {
-            // arecord: 16kHz mono WAV (optimal for Whisper)
+            // arecord: 16kHz mono WAV.
             this._voiceProc = cp.spawn('arecord', [
-                '-f', 'S16_LE', '-r', '16000', '-c', '1', '-t', 'wav', this._voiceTmpPath,
+                '-f', 'S16_LE', '-r', '16000', '-c', '1', '-t', 'wav', '-q', this._voiceTmpPath,
             ]);
-            this._voiceProc!.stderr?.on('data', (d: Buffer) => console.log('[Voice] arecord stderr:', d.toString()));
+            this._voiceProc!.stderr?.on('data', (d: Buffer) => {
+                const s = d.toString();
+                if (/error|failed|cannot/i.test(s)) {
+                    console.log('[Voice] arecord stderr:', s.trim());
+                }
+            });
             this._voiceProc!.on('error', (err: Error) => {
-                console.log('[Voice] arecord failed, trying ffmpeg:', err.message);
+                console.log('[Voice] arecord error:', err.message, '— trying ffmpeg');
                 this._voiceProc = cp.spawn('ffmpeg', [
-                    '-y', '-f', 'pulse', '-i', 'default',
+                    '-loglevel', 'error', '-y', '-f', 'pulse', '-i', 'default',
                     '-ar', '16000', '-ac', '1', this._voiceTmpPath,
                 ]);
-                this._voiceProc!.stderr?.on('data', (d: Buffer) => console.log('[Voice] ffmpeg stderr:', d.toString()));
+                this._voiceProc!.stderr?.on('data', (d: Buffer) => console.log('[Voice] ffmpeg stderr:', d.toString().trim()));
+                this._voiceProc!.on('error', (e: Error) => {
+                    this._postToWebview({ type: 'voice_error', message: `No audio recorder: ${e.message}` });
+                });
             });
-            console.log('[Voice] arecord spawned, PID:', this._voiceProc!.pid);
-        } catch {
+            console.log('[Voice] recorder PID:', this._voiceProc!.pid);
+        } catch (e) {
             this._postToWebview({ type: 'voice_error', message: 'No audio recorder found' });
         }
     }
 
     private async _stopVoiceRecording(): Promise<void> {
         const fs = require('fs');
-        console.log('[Voice] Stopping recording, proc:', !!this._voiceProc, 'file:', this._voiceTmpPath);
+        console.log('[Voice] stop requested');
 
-        if (this._voiceProc) {
-            // SIGTERM is gentler than SIGINT — lets arecord flush properly
-            this._voiceProc.kill('SIGTERM');
-            // Wait for process to exit
-            await new Promise<void>(resolve => {
-                this._voiceProc!.on('exit', () => resolve());
-                setTimeout(resolve, 1500); // fallback timeout
-            });
-            this._voiceProc = null;
-        }
-
-        // Extra wait for file flush to disk
-        await new Promise(r => setTimeout(r, 500));
-
-        if (!this._voiceTmpPath || !fs.existsSync(this._voiceTmpPath)) {
-            this._postToWebview({ type: 'voice_error', message: 'Recording failed' });
+        if (!this._voiceProc) {
+            this._postToWebview({ type: 'voice_error', message: 'Recording not active' });
             return;
         }
 
-        const stat = fs.statSync(this._voiceTmpPath);
-        console.log('[Voice] File size:', stat.size, 'bytes');
+        // SIGTERM is gentler than SIGINT — lets arecord flush the WAV header.
+        try { this._voiceProc.kill('SIGTERM'); } catch {}
+        await new Promise<void>(resolve => {
+            this._voiceProc!.on('exit', () => resolve());
+            setTimeout(resolve, 1500);
+        });
+        this._voiceProc = null;
+
+        // Give the OS a moment to flush the file to disk.
+        await new Promise(r => setTimeout(r, 300));
+
+        const tmpPath = this._voiceTmpPath;
+        this._voiceTmpPath = '';
+        if (!tmpPath || !fs.existsSync(tmpPath)) {
+            this._postToWebview({ type: 'voice_error', message: 'Recording failed' });
+            return;
+        }
+        const stat = fs.statSync(tmpPath);
         if (stat.size < 5000) {
-            // Too short
-            fs.unlinkSync(this._voiceTmpPath);
+            try { fs.unlinkSync(tmpPath); } catch {}
             this._postToWebview({ type: 'voice_error', message: 'Recording too short' });
             return;
         }
 
-        // Send to backend /transcribe
+        // Quick peak/RMS scan so we can tell if arecord captured silence.
+        // WAV layout: 44-byte header, then s16le samples.
+        try {
+            const buf: Buffer = fs.readFileSync(tmpPath);
+            const samples = buf.length >= 44 ? (buf.length - 44) / 2 : 0;
+            let peak = 0;
+            let sumSq = 0;
+            for (let i = 44; i + 1 < buf.length; i += 2) {
+                const s = buf.readInt16LE(i);
+                const a = Math.abs(s);
+                if (a > peak) peak = a;
+                sumSq += s * s;
+            }
+            const rms = samples > 0 ? Math.sqrt(sumSq / samples) : 0;
+            console.log(`[Voice] wav bytes=${buf.length} samples=${samples} peak=${peak}/32767 rms=${rms.toFixed(0)}`);
+            // If the whole recording is essentially silence (peak < 400 ≈ -38dBFS,
+            // rms < 60), the mic is either muted or pointed at nothing.
+            if (peak < 400 && rms < 60) {
+                try { fs.unlinkSync(tmpPath); } catch {}
+                this._postToWebview({
+                    type: 'voice_error',
+                    message: 'Mic captured silence — check your microphone / input volume.',
+                });
+                return;
+            }
+        } catch (e) {
+            console.log('[Voice] peak scan failed (non-fatal):', e);
+        }
+
+        // Signal the webview we've started uploading + waiting for Sarvam.
+        this._postToWebview({ type: 'voice_uploading' });
+
+        // Upload to backend /transcribe. The endpoint is Sarvam-batch-backed,
+        // so the response can take 5-15s (or more for long audio).
         try {
             const config = vscode.workspace.getConfiguration('noteweave');
             const serverUrl = (config.get<string>('serverUrl', 'https://api.noteweave.io') || 'https://api.noteweave.io')
                 .replace('ws://', 'http://').replace('wss://', 'https://');
             const token = await this._getToken();
 
-            console.log('[Voice] Sending to:', `${serverUrl}/transcribe`);
-
-            const fileBuffer: Buffer = fs.readFileSync(this._voiceTmpPath);
+            const fileBuffer: Buffer = fs.readFileSync(tmpPath);
             const blob = new Blob([fileBuffer], { type: 'audio/wav' });
             const formData = new FormData();
             formData.set('file', blob, 'recording.wav');
 
+            console.log(`[Voice] POST ${serverUrl}/transcribe  bytes=${fileBuffer.length}`);
             const resp = await fetch(`${serverUrl}/transcribe`, {
                 method: 'POST',
                 headers: { 'Authorization': `Bearer ${token}` },
                 body: formData,
             });
-            console.log('[Voice] Response status:', resp.status);
+            console.log('[Voice] status:', resp.status);
 
+            let transcribed = false;
             if (resp.ok) {
                 const data = await resp.json() as { text?: string; language?: string; error?: string };
-                console.log('[Voice] Response data:', JSON.stringify(data));
                 if (data.text) {
+                    transcribed = true;
                     this._postToWebview({ type: 'voice_result', text: data.text });
                 } else {
                     this._postToWebview({ type: 'voice_error', message: data.error || 'No speech detected' });
                 }
             } else {
                 const body = await resp.text();
-                console.log('[Voice] Error response:', body);
+                console.log('[Voice] error body:', body.slice(0, 200));
                 this._postToWebview({ type: 'voice_error', message: `Transcription failed: ${resp.status}` });
+            }
+
+            // On success, clean up. On failure, keep the WAV so the user can
+            // inspect what the mic actually captured (path is logged above).
+            if (transcribed) {
+                try { fs.unlinkSync(tmpPath); } catch {}
+            } else {
+                console.log(`[Voice] kept recording for inspection: ${tmpPath}`);
             }
         } catch (err: any) {
             this._postToWebview({ type: 'voice_error', message: err.message || 'Transcription failed' });
-        } finally {
-            try { fs.unlinkSync(this._voiceTmpPath); } catch {}
-            this._voiceTmpPath = '';
+            console.log(`[Voice] kept recording for inspection: ${tmpPath}`);
         }
     }
 
@@ -519,23 +779,24 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             .replace('ws://', 'http://').replace('wss://', 'https://');
         const dashboardUrl: string = config.get('dashboardUrl', 'https://apps.noteweave.io');
 
-        // Show options: open dashboard or paste token
+        // Show options: open tokens page directly, or paste an existing token
         const choice = await vscode.window.showQuickPick(
             [
-                { label: '$(globe) Sign in on Noteweave', description: 'Opens dashboard in browser to sign in / sign up' },
+                { label: '$(globe) Open Tokens page on Noteweave', description: 'Sign in (if needed), then generate a token on the dashboard' },
                 { label: '$(key) Paste Extension Token', description: 'Already have a token? Paste it here' },
             ],
             { placeHolder: 'Connect to Noteweave' },
         );
         if (!choice) { return null; }
 
-        if (choice.label.includes('Sign in on Noteweave')) {
-            // Open dashboard in browser, then prompt for token
-            vscode.env.openExternal(vscode.Uri.parse(`${dashboardUrl}/login`));
+        if (choice.label.includes('Open Tokens page')) {
+            // Deep-link to the tokens page. If the user isn't signed in, the
+            // dashboard will send them through auth and return them here. This
+            // saves the "dashboard → overview → find tokens menu" hop.
+            vscode.env.openExternal(vscode.Uri.parse(`${dashboardUrl}/dashboard/tokens`));
             vscode.window.showInformationMessage(
-                'Sign in on the Noteweave dashboard, then generate an extension token and paste it here.',
+                'Generate an extension token on the Noteweave tokens page, then paste it here.',
             );
-            // Wait a moment then prompt for the token
             return this._promptForToken(serverUrl);
         }
 
@@ -640,6 +901,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             } else if ((msg as any).type === 'error') {
               track(this.context, 'pipeline_errored', { message: String((msg as any).message || '').slice(0, 200) });
             }
+            // Mirror to the Pixel Lab panel (no-op when the panel is closed).
+            try { PixelLabPanel.onAgentEvent(msg as any); } catch { /* never break the chat path */ }
             this._postToWebview(msg);
           },
             workspacePath,
@@ -665,8 +928,6 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
     // ── Terminal execution ─────────────────────────────────────────────────
 
-    private _openClaudeTerminal?: vscode.Terminal;
-
     /** Return the user's saved OpenAI key, or empty string if platform keys are in use. */
     private async _getSavedOpenAIKey(): Promise<string> {
         const raw = await this.context.secrets.get(API_KEYS_SECRET);
@@ -682,70 +943,6 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         } catch {
             return '';
         }
-    }
-
-    /**
-     * Open (or reuse) a dedicated terminal running openclaude interactively,
-     * wired to the same OpenAI key NoteWeave already uses. If the user typed
-     * a prompt in the sidebar, seed it into the terminal so the REPL opens
-     * on that task.
-     */
-    private async _openOpenClaudeTerminal(seedPrompt: string): Promise<void> {
-        const workspacePath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
-        const openAiKey = await this._getSavedOpenAIKey();
-        if (!openAiKey) {
-            vscode.window.showWarningMessage(
-                'NoteWeave: no OpenAI API key saved. openclaude will rely on whatever key is exported in your shell.',
-            );
-        }
-
-        // Build env for the terminal — inherits parent env, overrides only
-        // the pieces openclaude looks for.
-        const env: Record<string, string> = {
-            CLAUDE_CODE_USE_OPENAI: '1',
-            OPENAI_MODEL: process.env.OPENAI_MODEL ?? 'gpt-5.4',
-        };
-        if (openAiKey) {
-            env.OPENAI_API_KEY = openAiKey;
-        }
-
-        // Reuse an existing terminal if it's still alive so repeated clicks
-        // don't pile up terminals in the panel.
-        if (!this._openClaudeTerminal || this._openClaudeTerminal.exitStatus !== undefined) {
-            this._openClaudeTerminal = vscode.window.createTerminal({
-                name: 'OpenClaude',
-                cwd: workspacePath,
-                iconPath: new vscode.ThemeIcon('sparkle'),
-                env,
-                message: '── OpenClaude (interactive) ── Uses your saved OpenAI key.',
-            });
-        }
-        this._openClaudeTerminal.show(true);
-
-        // Launch openclaude. Prefer a global install; fall back to npx so the
-        // user gets something running without pre-install.
-        const fs = await import('fs');
-        const hasGlobal = (() => {
-            try {
-                const pathEnv = process.env.PATH ?? '';
-                return pathEnv.split(':').some((dir) => {
-                    try { return fs.existsSync(`${dir}/openclaude`); } catch { return false; }
-                });
-            } catch { return false; }
-        })();
-        const launch = hasGlobal ? 'openclaude' : 'npx -y @gitlawb/openclaude@latest';
-
-        const seed = (seedPrompt || '').trim();
-        if (seed) {
-            // Pass the prompt as a quoted argv to openclaude — interactive mode
-            // accepts an optional starting prompt as positional arg.
-            const escaped = seed.replace(/'/g, `'\\''`);
-            this._openClaudeTerminal.sendText(`${launch} '${escaped}'`);
-        } else {
-            this._openClaudeTerminal.sendText(launch);
-        }
-
-        track(this.context, 'openclaude_terminal_opened', { withPrompt: seed.length > 0 });
     }
 
     private async _runInTerminal(
@@ -876,9 +1073,12 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 <body>
   <div id="app">
     <div id="header">
-      <img id="header-logo" src="${logoUri}" alt="Noteweave" />
+      <img id="nw-symbol-src" class="hidden" src="${logoUri}" alt="" width="1" height="1" decoding="async" aria-hidden="true" />
+      <span id="chat-title-text" class="header-chat-title hidden"></span>
+      <span id="chat-pill-badge" title="Current research domain pill"></span>
       <span id="status-badge" class="hidden" title="All services are operational"><span class="status-badge-dot"></span>Operational</span>
       <div class="header-right">
+        <button id="btn-open-lab" class="header-icon-btn" title="Open Lab — watch your agents work"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/></svg></button>
         <button id="btn-new-chat" class="header-icon-btn" title="New session"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
         <div class="more-menu-wrap">
           <button id="btn-more" class="header-icon-btn" title="More options"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
@@ -886,6 +1086,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             <div class="more-menu-item" id="btn-status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg><span>Pipeline Status</span></div>
             <div class="more-menu-item" id="btn-history"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span>Session History</span></div>
             <div class="more-menu-item" id="btn-keys"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span>API Keys</span></div>
+            <div class="more-menu-item" id="btn-agent-models"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6"/><path d="M12 16v6"/><path d="M4.93 4.93l4.24 4.24"/><path d="M14.83 14.83l4.24 4.24"/><path d="M2 12h6"/><path d="M16 12h6"/><path d="M4.93 19.07l4.24-4.24"/><path d="M14.83 9.17l4.24-4.24"/></svg><span>Agent Models</span></div>
             <div class="more-menu-item" id="btn-login"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg><span>Login</span></div>
           </div>
         </div>
@@ -917,6 +1118,45 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       </div>
     </div>
 
+    <!-- Agent Models panel -->
+    <div id="agent-models-panel" class="hidden panel-overlay">
+      <div class="panel-header">
+        <span class="panel-title">Agent Models</span>
+        <div class="panel-header-actions">
+          <button class="panel-close-btn" data-panel="agent-models-panel" title="Close"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div class="agent-models-hint">Pick the model each agent uses. Defaults are tuned for the typical task — tweak if you want faster, smarter, or longer-context.</div>
+        <label class="agent-model-row">
+          <span class="agent-model-name">Scoping</span>
+          <select id="model-scoping" class="agent-model-select">
+            <option value="gpt-5-nano">Fast (gpt-5-nano)</option>
+            <option value="gpt-5.4" selected>Balanced (gpt-5.4)</option>
+            <option value="gpt-5.5">Smart (gpt-5.5)</option>
+            <option value="claude-sonnet-4-6">Long-context (sonnet-4-6)</option>
+          </select>
+        </label>
+        <label class="agent-model-row">
+          <span class="agent-model-name">Exploration</span>
+          <select id="model-exploration" class="agent-model-select">
+            <option value="gpt-5-nano">Fast (gpt-5-nano)</option>
+            <option value="gpt-5.4" selected>Balanced (gpt-5.4)</option>
+            <option value="gpt-5.5">Smart (gpt-5.5)</option>
+            <option value="claude-sonnet-4-6">Long-context (sonnet-4-6)</option>
+          </select>
+        </label>
+        <div class="agent-model-row disabled">
+          <span class="agent-model-name">Execution</span>
+          <span class="agent-model-coming-soon">Coming soon</span>
+        </div>
+        <div class="keys-footer">
+          <span id="agent-models-status"></span>
+          <button id="btn-save-agent-models">Save</button>
+        </div>
+      </div>
+    </div>
+
     <!-- History panel -->
     <div id="history-panel" class="hidden panel-overlay">
       <div class="panel-header">
@@ -928,21 +1168,6 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       </div>
       <div class="panel-body">
         <div id="history-list"></div>
-      </div>
-    </div>
-
-    <!-- Tool approval panel -->
-    <div id="tool-approval-panel" class="hidden">
-      <div class="tool-approval-info">
-        <span class="tool-approval-icon"></span>
-        <div class="tool-approval-body">
-          <span class="tool-approval-name"></span>
-          <span class="tool-approval-args"></span>
-        </div>
-      </div>
-      <div class="tool-approval-actions">
-        <button id="btn-tool-approve" class="tool-approve-btn"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Allow</button>
-        <button id="btn-tool-deny" class="tool-deny-btn"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg> Deny</button>
       </div>
     </div>
 
@@ -969,8 +1194,14 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     <div id="messages">
       <div id="welcome-screen">
         <img class="welcome-logo" src="${wordmarkUri}" alt="Noteweave" />
-        <div class="welcome-title">Research with Noteweave</div>
-        <div class="welcome-sub">Plan research, search papers, analyze literature, and generate experiment plans.</div>
+        <div class="welcome-prompts-wrap">
+          <p class="welcome-try-heading" id="welcome-try-heading">Try these:</p>
+          <div class="welcome-starters" role="group" aria-labelledby="welcome-try-heading">
+            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Create an experiment plan"><span class="welcome-starter-label">Create an experiment plan</span><span class="welcome-starter-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span></button>
+            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Research on business goal"><span class="welcome-starter-label">Research on business goal</span><span class="welcome-starter-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span></button>
+            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Find scholarly papers on a specific topic and summarize the most relevant findings."><span class="welcome-starter-label">Find papers on a specific topic</span><span class="welcome-starter-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span></button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -990,6 +1221,37 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     <!-- Modes dropdown panel -->
     <!-- Input area -->
     <div id="input-area">
+    <!-- Tool approval (permission mode) — docked above composer, no full-viewport blur -->
+    <div id="tool-approval-panel" class="hidden" role="dialog" aria-modal="true" aria-labelledby="tool-approval-title">
+      <div class="tool-approval-modal">
+        <div class="tool-approval-head">
+          <span class="tool-approval-icon"></span>
+          <span class="tool-approval-title" id="tool-approval-title">Allow this tool call?</span>
+        </div>
+        <div class="tool-approval-body-box">
+          <div class="tool-approval-name"></div>
+          <div class="tool-approval-args"></div>
+        </div>
+        <div class="tool-approval-choices">
+          <button class="tool-approval-choice" data-choice="approve"><span class="choice-num">1</span><span class="choice-label">Yes</span></button>
+          <button class="tool-approval-choice" data-choice="remember"><span class="choice-num">2</span><span class="choice-label">Yes, allow <span class="choice-tool-name">this tool</span> for <u>this session</u></span></button>
+          <button class="tool-approval-choice" data-choice="deny"><span class="choice-num">3</span><span class="choice-label">No</span></button>
+        </div>
+        <textarea id="tool-approval-reason" class="tool-approval-reason" placeholder="Tell the agent what to do instead" rows="1"></textarea>
+        <div class="tool-approval-hint">Esc to cancel · 1 / 2 / 3 to choose</div>
+        <input id="chk-tool-remember" type="checkbox" class="hidden" />
+        <button id="btn-tool-approve" class="hidden"></button>
+        <button id="btn-tool-deny" class="hidden"></button>
+      </div>
+    </div>
+      <!-- Paper analysis tray — loading bars per paper, click to open .md when done -->
+      <div id="paper-tray" class="hidden" aria-label="Paper analysis progress">
+        <button id="paper-tray-toggle" class="paper-tray-toggle" type="button" aria-expanded="true">
+          <svg class="paper-tray-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          <span class="paper-tray-summary"></span>
+        </button>
+        <div id="paper-tray-list" class="paper-tray-list"></div>
+      </div>
       <div id="file-chips" class="hidden"></div>
       <div class="input-text-row">
         <textarea id="input" placeholder="What do you want to research?" rows="2"></textarea>
@@ -1002,9 +1264,19 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           <button id="btn-slash" class="input-tool-btn" title="Commands (/)"><span class="slash-btn-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></span><span class="slash-label">Explore</span></button>
           <div id="slash-menu" class="hidden">
             <div class="slash-menu-title">COMMANDS</div>
-            <div class="slash-item selected" data-cmd="/explore" data-desc="Search papers, read PDFs, plan research, deep analysis">
+            <div class="slash-item" data-cmd="/auto" data-desc="Let the assistant decide which agent to route to based on your message and prior context">
+              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span>
+              <span class="slash-text"><span class="slash-cmd">Auto</span><span class="slash-desc">Let the assistant pick the right agent</span></span>
+              <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+            </div>
+            <div class="slash-item" data-cmd="/scope" data-desc="Scope the research question with a few clarifying questions — hands off to Explore">
+              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></svg></span>
+              <span class="slash-text"><span class="slash-cmd">Scope</span><span class="slash-desc">Clarify research question &amp; pick the domain</span></span>
+              <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+            </div>
+            <div class="slash-item selected" data-cmd="/explore" data-desc="Search papers across 12 providers (pill-routed), read PDFs, domain-specific deep analysis">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">Explore</span><span class="slash-desc">Search, plan, read &amp; analyze papers</span></span>
+              <span class="slash-text"><span class="slash-cmd">Explore</span><span class="slash-desc">Search, read &amp; analyze papers</span></span>
               <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
             </div>
             <div class="slash-item" data-cmd="/execution" data-desc="Code, experiments, and implementation (early)">
@@ -1015,16 +1287,6 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             <div class="slash-item" data-cmd="/coding" data-desc="Smart coding: context-aware planning, code generation, approval, then run">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/><line x1="12" y1="2" x2="12" y2="22"/></svg></span>
               <span class="slash-text"><span class="slash-cmd">Coding</span><span class="slash-desc">Plan, generate, approve &amp; run experiments</span></span>
-              <span class="slash-check"></span>
-            </div>
-            <div class="slash-item" data-cmd="/openclaude" data-desc="Run execution through the openclaude CLI (streams in sidebar)">
-              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M3 12h18"/><circle cx="12" cy="12" r="9"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">OpenClaude</span><span class="slash-desc">Execution via openclaude CLI</span></span>
-              <span class="slash-check"></span>
-            </div>
-            <div class="slash-item" data-cmd="/openclaude-term" data-desc="Pop a terminal running openclaude interactively">
-              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">OpenClaude → Terminal</span><span class="slash-desc">Interactive ink UI in a new terminal</span></span>
               <span class="slash-check"></span>
             </div>
             <div class="slash-item hidden" data-cmd="/status" data-desc="Show current pipeline state">
@@ -1039,12 +1301,52 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             </div>
           </div>
           <span id="file-context" class="file-context hidden" title="Current file context"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13H8"/><path d="M16 17H8"/><path d="M16 13h-2"/></svg><span id="file-context-text"></span></span>
+          <span id="ctx-meter" class="ctx-meter idle" aria-label="Context usage" tabindex="0">
+            <svg class="ctx-meter-ring" width="14" height="14" viewBox="0 0 16 16">
+              <circle class="ctx-meter-track" cx="8" cy="8" r="6" fill="none" stroke-width="2"/>
+              <circle class="ctx-meter-fill"  cx="8" cy="8" r="6" fill="none" stroke-width="2"
+                stroke-dasharray="37.7" stroke-dashoffset="37.7" stroke-linecap="round"
+                transform="rotate(-90 8 8)"/>
+            </svg>
+            <span class="ctx-meter-pct">0%</span>
+            <div id="ctx-meter-tooltip" class="ctx-meter-tooltip" role="tooltip" aria-hidden="true">
+              <div class="ctx-meter-tooltip-status"></div>
+              <div class="ctx-meter-tooltip-hint">Click to compact now.</div>
+              <div class="ctx-meter-tooltip-bar"><div class="ctx-meter-tooltip-bar-fill"></div></div>
+              <div class="ctx-meter-tooltip-stats">
+                <span class="ctx-meter-tooltip-used">0</span>
+                <span class="ctx-meter-tooltip-sep">/</span>
+                <span class="ctx-meter-tooltip-limit">— tokens</span>
+              </div>
+            </div>
+          </span>
         </div>
         <div class="input-right-actions">
-          <!-- Mode selector hidden — only exploration agent for now -->
-          <div class="mode-select-wrap" style="display:none">
-            <button id="btn-mode" class="input-tool-btn mode-btn" title="Agent mode"><span class="mode-btn-label">Auto</span></button>
-            <div id="modes-panel" class="hidden"></div>
+          <div class="mode-select-wrap">
+            <button id="btn-mode" class="input-tool-btn mode-btn" title="Agent mode"><span class="mode-btn-icon"></span><span class="mode-btn-label">Auto mode</span></button>
+            <div id="modes-panel" class="hidden">
+              <div class="mode-item selected" data-mode="auto">
+                <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span>
+                <div class="mode-content">
+                  <span class="mode-name">Auto mode</span>
+                  <span class="mode-desc">Agent chooses tools freely; may self-plan.</span>
+                </div>
+              </div>
+              <div class="mode-item" data-mode="ask">
+                <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 12.5V10a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1.4"/><path d="M14 11V9a2 2 0 1 0-4 0v2"/><path d="M10 10.5V5a2 2 0 1 0-4 0v9"/><path d="m7 15-1.76-1.76a2 2 0 0 0-2.83 2.82l3.6 3.6C7.5 21.14 9.2 22 12 22h2a8 8 0 0 0 8-8V7a2 2 0 1 0-4 0v5"/></svg></span>
+                <div class="mode-content">
+                  <span class="mode-name">Permission mode</span>
+                  <span class="mode-desc">Every tool call asks before running.</span>
+                </div>
+              </div>
+              <div class="mode-item" data-mode="plan">
+                <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect width="6" height="6" x="3" y="4" rx="1"/></svg></span>
+                <div class="mode-content">
+                  <span class="mode-name">Plan mode</span>
+                  <span class="mode-desc">Agent writes a plan first, then executes.</span>
+                </div>
+              </div>
+            </div>
           </div>
           <button id="btn-send" title="Send (Enter)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
         </div>

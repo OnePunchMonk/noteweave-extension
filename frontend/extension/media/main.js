@@ -1,4 +1,4 @@
-// main.js — NoteWeave webview UI logic
+// main.js — Noteweave webview UI logic
 // Runs inside the VSCode webview (no Node.js, browser-like environment).
 // Communicates with the extension host via acquireVsCodeApi().
 
@@ -22,6 +22,19 @@
     let _pipelineActive = false;
 
     messagesEl?.addEventListener('click', (event) => {
+        const starterEl = event.target instanceof Element ? event.target.closest('.welcome-starter-btn') : null;
+        const starterPrompt = starterEl?.dataset?.welcomePrompt;
+        if (starterEl && starterPrompt) {
+            event.preventDefault();
+            if (viewingHistory || _pipelineActive) {
+                return;
+            }
+            inputEl.value = starterPrompt;
+            updateSendBtn();
+            sendMessage();
+            return;
+        }
+
         const target = event.target instanceof Element ? event.target.closest('[data-file-link="true"]') : null;
         if (!target) {
             return;
@@ -45,7 +58,23 @@
     });
 
     // ── Voice input (recording handled by extension host) ─────────────────
+    // Flow: webview click → host spawns arecord → host POSTs WAV to /transcribe
+    // (Sarvam batch API) → host posts voice_result | voice_error back.
+    //
+    // States: idle → recording → transcribing → idle (or error → idle).
+    //
+    // Flip VOICE_ENABLED to true to re-enable the mic UI + recording path.
+    // Disabled in v0.2.8 because Sarvam STT was hallucinating on laptop-mic
+    // captures (clipping + auto-gain produced junk audio → model pattern-
+    // matched to unrelated training phrases). Will come back once we wire
+    // a browser MediaRecorder / VAD path. Code kept intact below.
+    const VOICE_ENABLED = false;
+    if (!VOICE_ENABLED) {
+        btnMic?.style.setProperty('display', 'none');
+        voiceStatusEl?.style.setProperty('display', 'none');
+    }
     let _voiceState = 'idle';
+    let _voiceBaselineInput = '';  // input value before the user started dictating
 
     function setVoiceState(state, text = '') {
         _voiceState = state;
@@ -86,17 +115,20 @@
 
     function startVoiceRecording() {
         if (_voiceState !== 'idle') return;
+        // Remember the input content so we can cleanly append (on success) or
+        // restore (on error) after the recording round-trip.
+        _voiceBaselineInput = inputEl ? inputEl.value : '';
         setVoiceState('recording');
         vscode.postMessage({ type: 'voice_start' });
     }
 
     function stopVoiceRecording() {
         if (_voiceState !== 'recording') return;
-        setVoiceState('transcribing');
+        setVoiceState('transcribing', 'Uploading audio…');
         vscode.postMessage({ type: 'voice_stop' });
     }
 
-    if (btnMic) {
+    if (btnMic && VOICE_ENABLED) {
         btnMic.addEventListener('click', () => {
             if (_voiceState === 'recording') {
                 stopVoiceRecording();
@@ -114,9 +146,28 @@
         return img ? img.getAttribute('src') : '';
     })();
 
+    // Lucide `arrow-up-right` (matches lucide-react icon paths)
+    const _welcomeArrowSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>';
+
+    function welcomeScreenMarkup() {
+        const src = _welcomeLogoSrc || '';
+        const a = _welcomeArrowSvg;
+        return `<div id="welcome-screen">
+        <img class="welcome-logo" src="${src}" alt="Noteweave" />
+        <div class="welcome-prompts-wrap">
+          <p class="welcome-try-heading" id="welcome-try-heading">Try these:</p>
+          <div class="welcome-starters" role="group" aria-labelledby="welcome-try-heading">
+            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Create an experiment plan"><span class="welcome-starter-label">Create an experiment plan</span><span class="welcome-starter-icon" aria-hidden="true">${a}</span></button>
+            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Research on business goal"><span class="welcome-starter-label">Research on business goal</span><span class="welcome-starter-icon" aria-hidden="true">${a}</span></button>
+            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Find scholarly papers on a specific topic and summarize the most relevant findings."><span class="welcome-starter-label">Find papers on a specific topic</span><span class="welcome-starter-icon" aria-hidden="true">${a}</span></button>
+          </div>
+        </div>
+      </div>`;
+    }
+
     // Capture header logo (symbol) for system messages
     const _symbolLogoSrc = (() => {
-        const img = document.getElementById('header-logo');
+        const img = document.getElementById('nw-symbol-src');
         return img ? img.getAttribute('src') : '';
     })();
 
@@ -129,6 +180,14 @@
     const keyOpenAI     = document.getElementById('key-openai');
     const keyS2         = document.getElementById('key-s2');
     const modeRadios    = document.querySelectorAll('input[name="keys-mode"]');
+
+    // Agent Models panel elements
+    const btnAgentModels      = document.getElementById('btn-agent-models');
+    const agentModelsPanel    = document.getElementById('agent-models-panel');
+    const modelScopingSel     = document.getElementById('model-scoping');
+    const modelExplorationSel = document.getElementById('model-exploration');
+    const btnSaveAgentModels  = document.getElementById('btn-save-agent-models');
+    const agentModelsStatus   = document.getElementById('agent-models-status');
 
     // History panel elements
     const btnHistory    = document.getElementById('btn-history');
@@ -189,7 +248,7 @@
     let currentSessionMsgs = [];    // messages in current live session (for saving)
     let viewingHistory     = false;  // true when showing a past session
     let _waitingForAnswer  = false;  // true when agent asked ask_user, next send = answer
-    let _typingIndicatorEl = null;   // transient typing indicator while NoteWeave is preparing a response
+    let _typingIndicatorEl = null;   // transient typing indicator while Noteweave is preparing a response
     let _lastAskUserQuestion = '';   // deduplicate consecutive ask_user questions
     let _lastThoughtDiv = null;      // track last thought div so we can remove it if ask_user follows
     let _forceOwnKeysMode = false;
@@ -197,9 +256,25 @@
     let _lastNoteweaveEventEl = null;
     let _lastNoteweaveEventSessionIndex = -1;
     let _pendingNoteweaveEventKey = null;
-    const ANSWER_STATUS_STEPS = ['Analysing…', 'Pondering…', 'Connecting ideas…', 'Drafting response…'];
-    let _answerStatusInterval = null;
-    let _answerStatusIndex = 0;
+    /** Shown while streaming; one phrase at a time, crossfades slowly (see startAnswerStatusUpdates). */
+    const STREAMING_WAIT_PHRASES = [
+        'Bla bli blu ing',
+        'kinda-cooking',
+        'hmm-ing',
+        'doodling',
+        'shmooping',
+    ];
+    const GOOFY_ROTATE_MS = 5200;
+    const GOOFY_CROSSFADE_MS = 700;
+    let _goofyPhraseInterval = null;
+    let _scrollBottomRaf = null;
+    // True when the user is currently pinned to the bottom of the chat.
+    // Updated on every scroll event; gates auto-scroll during streaming so
+    // we don't yank them down while they're reading earlier content.
+    let _userAtBottom = true;
+    // Pixels of slack — if within this distance of the bottom we still
+    // count as "at bottom" (smooth scroll, sub-pixel rounding, etc.).
+    const _SCROLL_PIN_SLOP_PX = 64;
 
     // ── Pipeline bar ──────────────────────────────────────────────────────────
     const AGENT_TO_STAGE = {
@@ -225,6 +300,75 @@
         }
     }
 
+    // ── Chat title (top header, left of actions) ─────────────────────────────
+    const chatTitleText = document.getElementById('chat-title-text');
+    const chatPillBadge = document.getElementById('chat-pill-badge');
+
+    // Set by (a) fusion's search_papers output ("Pill: <key>") parsed from
+    // any streamed/agent message, or (b) scope_brief events from the
+    // scoping agent. Sticky per session; cleared on startNewSession.
+    function setChatPill(pill) {
+        if (!chatPillBadge) { return; }
+        const key = (pill || '').toString().trim();
+        if (!key) {
+            chatPillBadge.textContent = '';
+            chatPillBadge.classList.remove('visible');
+            return;
+        }
+        // Prettify: "artificial_intelligence" → "AI / ML"
+        const label = key
+            .replace(/_/g, ' ')
+            .replace(/\b\w/g, c => c.toUpperCase());
+        chatPillBadge.textContent = label;
+        chatPillBadge.classList.add('visible');
+    }
+
+    // Opportunistic parse: any agent narrative that contains "Pill: <key>"
+    // sets the header badge. We guard with a whitelist to avoid collisions.
+    const _PILL_LINE_RE = /(?:^|\n)\s*Pill:\s*([a-z_]+)\b/i;
+    function _maybeSetPillFromText(text) {
+        if (!text || typeof text !== 'string') { return; }
+        const m = text.match(_PILL_LINE_RE);
+        if (m && m[1]) { setChatPill(m[1]); }
+    }
+
+    function setChatTitle(title, { persist = true } = {}) {
+        const t = (title || '').toString().trim();
+        if (!t) {
+            if (chatTitleText) {
+                chatTitleText.textContent = '';
+                chatTitleText.classList.add('hidden');
+            }
+            return;
+        }
+        if (chatTitleText) {
+            chatTitleText.textContent = t;
+            chatTitleText.classList.remove('hidden');
+        }
+        // Persist on disk — client-owned history (backend no longer writes).
+        // Skip while replaying a past session so we don't overwrite the file.
+        // `persist: false` is also used when previewing a restored chat's
+        // title in the header before the host has switched _sessionId, which
+        // would otherwise overwrite the *current* session's title on disk.
+        if (persist && !viewingHistory) {
+            vscode.postMessage({ type: 'chat_title_set', title: t });
+        }
+    }
+
+    // ── Client-side chat history writer ──────────────────────────────────────
+    // Each time we render a meaningful event (user/agent/tool/switch/system),
+    // push into the in-memory `currentSessionMsgs` AND forward to the host so
+    // it can append to workspace/.noteweave/chats/<sid>.json. Replaces the
+    // old backend chat_export that only fired on send_done — now the file
+    // grows incrementally as the conversation unfolds.
+    function _pushSessionMsg(entry) {
+        const i = currentSessionMsgs.push(entry) - 1;
+        if (!viewingHistory) {
+            vscode.postMessage({ type: 'chat_event', event: entry });
+        }
+        return i;
+    }
+
     function resetPipelineBar() {
         STAGE_ORDER.forEach(s => {
             const el = document.getElementById(`pipe-${s}`);
@@ -247,17 +391,12 @@
         try { localStorage.setItem(HISTORY_KEY, JSON.stringify(sessions)); } catch {}
     }
 
-    function recordSession(preview) {
-        if (!currentSessionMsgs.length) { return; }
-        const sessions = loadHistory();
-        sessions.unshift({
-            id:       Date.now(),
-            date:     new Date().toISOString(),
-            preview:  preview || '(no preview)',
-            messages: currentSessionMsgs.slice(),
-        });
-        if (sessions.length > MAX_HISTORY) { sessions.length = MAX_HISTORY; }
-        saveHistory(sessions);
+    function recordSession(_preview) {
+        // No-op: disk (.noteweave/chats/*.json) is now authoritative for
+        // session history. Writing to localStorage too produced duplicate
+        // entries in the history panel — the disk copy used the LLM-generated
+        // title and the localStorage copy used the first user message, so
+        // preview-based dedupe couldn't match them.
         currentSessionMsgs = [];
     }
 
@@ -370,32 +509,264 @@
         ].some(fragment => normalized.includes(fragment));
     }
 
+    // In-memory merge of chats from disk (authoritative) + localStorage (legacy).
+    // Keyed by session_id when available, else synthetic id for legacy entries.
+    let _diskChats = [];
+
     function renderHistoryList() {
-        const sessions = loadHistory();
+        historyList.innerHTML = '<div class="history-empty">Loading…</div>';
+        btnClearHist.classList.add('hidden');
+        // Ask the extension host to read .noteweave/chats/*.json from the workspace.
+        vscode.postMessage({ type: 'list_chats_request' });
+    }
+
+    // LLMs (especially smaller variants) regularly emit "1. foo\n\n1. bar\n\n1. baz"
+    // even when the prompt forbids it — the blank lines split markdown into
+    // separate one-item ordered lists, so the rendered output is "1.\n1.\n1."
+    // instead of "1.\n2.\n3.". This rewriter detects those broken sequences
+    // and renumbers them in-place.
+    //
+    // Heuristic: walk lines; whenever we see two ordered-list items in a row
+    // (allowing intervening blank/indented continuation lines) where the
+    // numbering doesn't strictly increment, rebuild the sequence as 1..N.
+    // Conservative — only touches groups of ≥2 numbered items.
+    function _normalizeStoredMarkdown(text) {
+        if (!text || typeof text !== 'string') { return text || ''; }
+        const lines = text.split('\n');
+        const orderedItem = /^(\s*)(\d+)\.\s+(\S.*)$/;
+
+        // Pass 1: tag each line with whether it's an ordered-list item, plus
+        // its indent + content. Group consecutive items (allowing blank lines
+        // and indented continuations between them) into runs.
+        const runs = [];   // [{startIdx, endIdx, items: [{lineIdx, indent, content}]}]
+        let cur = null;
+        for (let i = 0; i < lines.length; i++) {
+            const m = orderedItem.exec(lines[i]);
+            if (m) {
+                if (!cur) {
+                    cur = { startIdx: i, endIdx: i, items: [] };
+                    runs.push(cur);
+                }
+                cur.items.push({ lineIdx: i, indent: m[1] || '', content: m[3] });
+                cur.endIdx = i;
+                continue;
+            }
+            // Allow blank lines and indented continuations to belong to the run
+            // (don't break it). Anything else closes the run.
+            if (cur) {
+                const blank = lines[i].trim() === '';
+                const indented = /^\s{2,}\S/.test(lines[i]);
+                if (blank || indented) {
+                    cur.endIdx = i;
+                    continue;
+                }
+                cur = null;
+            }
+        }
+
+        // Pass 2: for each run with ≥2 items where numbering isn't strictly
+        // 1, 2, 3, …, rewrite as 1..N. Strictly: items[k] should be k+1.
+        const out = lines.slice();
+        for (const run of runs) {
+            if (run.items.length < 2) { continue; }
+            let needsFix = false;
+            for (let k = 0; k < run.items.length; k++) {
+                const expected = k + 1;
+                const actual = parseInt(orderedItem.exec(lines[run.items[k].lineIdx])[2], 10);
+                if (actual !== expected) { needsFix = true; break; }
+            }
+            if (!needsFix) { continue; }
+            // Rewrite each numbered line. Also collapse double blank lines
+            // BETWEEN items to a single blank line so markdown-it joins them
+            // into one <ol> instead of N separate ones.
+            for (let k = 0; k < run.items.length; k++) {
+                const it = run.items[k];
+                const m = orderedItem.exec(lines[it.lineIdx]);
+                out[it.lineIdx] = `${m[1]}${k + 1}. ${m[3]}`;
+            }
+        }
+
+        // Pass 3: collapse blank lines that sit between two ordered-list
+        // items (any indent). markdown-it CommonMark joins items separated
+        // by ONE blank line into a single list; two+ blank lines split.
+        const final = [];
+        for (let i = 0; i < out.length; i++) {
+            if (
+                out[i].trim() === '' &&
+                i > 0 && i + 1 < out.length &&
+                orderedItem.test(out[i - 1]) &&
+                out[i + 1].trim() === '' &&
+                i + 2 < out.length &&
+                orderedItem.test(out[i + 2])
+            ) {
+                continue;  // drop the second blank in a "blank, blank, item" run
+            }
+            final.push(out[i]);
+        }
+        return final.join('\n');
+    }
+
+    // Pick a readable preview string from the first user entry in the export.
+    function _firstUserText(messages) {
+        if (!Array.isArray(messages)) { return ''; }
+        for (const m of messages) {
+            if (!m) continue;
+            // New client-written shape: {type: 'user', text: '...'}
+            if (m.type === 'user' && m.text) { return m.text; }
+            // Legacy backend-export shape: {role: 'user', content: '...'}
+            if (m.role === 'user' && m.content) { return m.content; }
+        }
+        return '';
+    }
+
+    // Normalize a stored event to the renderable shape restoreSession expects.
+    // Handles two sources:
+    //   (a) Client-written (post-v0.2.9): already in webview shape
+    //       {type: 'user'|'agent'|'tool_call'|'tool_result'|'switch'|'system', ...}
+    //   (b) Backend-written (pre-v0.2.9 export): {role, content, kind, ...}
+    // Returns null to skip (empty fragments, unknown kinds).
+    function _diskEntryToRenderable(m) {
+        if (!m || typeof m !== 'object') { return null; }
+        // Path (a): already in webview shape — pass through almost as-is.
+        if (typeof m.type === 'string') {
+            if (m.type === 'user' || m.type === 'agent' || m.type === 'switch'
+                || m.type === 'system' || m.type === 'tool_call' || m.type === 'tool_result'
+                || m.type === 'plan' || m.type === 'plan_update' || m.type === 'thought'
+                || m.type === 'scope_brief') {
+                return m;
+            }
+            return null;
+        }
+        // Path (b): translate the old backend role-based shape.
+        if (m.role === 'user') {
+            return { type: 'user', text: String(m.content || '') };
+        }
+        if (m.role === 'assistant') {
+            if (m.kind === 'draft_section' && m.content) {
+                const title = m.section_title ? `**${m.section_title}**\n\n` : '';
+                return { type: 'agent', agent: m.agent || 'assistant', text: title + m.content };
+            }
+            if (m.content) {
+                return { type: 'agent', agent: m.agent || 'assistant', text: String(m.content) };
+            }
+            return null;
+        }
+        if (m.role === 'tool') {
+            if (m.kind === 'call') {
+                const args = typeof m.args === 'string' ? m.args : JSON.stringify(m.args || {});
+                return { type: 'tool_call', tool: m.tool || 'tool', agent: m.agent || '', args };
+            }
+            if (m.kind === 'result') {
+                return { type: 'tool_result', tool: m.tool || 'tool', result: String(m.result || '') };
+            }
+            return null;
+        }
+        if (m.role === 'system') {
+            if (m.kind === 'agent_switch') {
+                return { type: 'switch', agent: m.agent || '', desc: m.description || '' };
+            }
+            if (m.kind === 'error') {
+                return { type: 'system', text: `⚠ ${m.message || 'error'}` };
+            }
+            return null;
+        }
+        return null;
+    }
+
+    // Best-effort timestamp for sorting/display. Falls back through
+    // updated_at → created_at → ms embedded in the session id (ext_<ms>) → 0.
+    // Never falls back to "now" — that would float stale entries to the top.
+    function _sessionTimestamp(s) {
+        const u = Date.parse(s.updated_at || '');
+        if (!Number.isNaN(u)) { return u; }
+        const c = Date.parse(s.created_at || '');
+        if (!Number.isNaN(c)) { return c; }
+        const m = /^ext_(\d+)$/.exec(s.session_id || '');
+        if (m) { return Number(m[1]); }
+        const d = Date.parse(s.date || '');
+        return Number.isNaN(d) ? 0 : d;
+    }
+
+    function _renderMergedHistory() {
+        const legacy = loadHistory();
+        const diskItems = _diskChats.map(c => ({
+            _source: 'disk',
+            _sessionId: c.session_id,
+            _ts: _sessionTimestamp(c),
+            preview: c.title || _firstUserText(c.messages) || '(untitled)',
+            // Pass through the full event trail — restoreSession renders
+            // tool/system entries in addition to user/assistant.
+            messages: (c.messages || []).map(m => _diskEntryToRenderable(m)).filter(Boolean),
+        }));
+
+        // Dedupe: if a localStorage entry's preview matches a disk title, prefer disk.
+        const seen = new Set(diskItems.map(d => (d.preview || '').trim().toLowerCase()));
+        const legacyItems = legacy
+            .filter(s => !seen.has((s.preview || '').trim().toLowerCase()))
+            .map(s => ({ ...s, _source: 'local', _ts: _sessionTimestamp(s) }));
+
+        const sessions = [...diskItems, ...legacyItems]
+            .sort((a, b) => b._ts - a._ts);
+
         historyList.innerHTML = '';
-        // Show/hide clear button based on whether there are sessions
         if (!sessions.length) {
             btnClearHist.classList.add('hidden');
             historyList.innerHTML = '<div class="history-empty">No previous sessions yet.</div>';
             return;
         }
-        btnClearHist.classList.remove('hidden');
+        // Clear button only clears the localStorage half — disk chats are user-owned files.
+        btnClearHist.classList.toggle('hidden', legacyItems.length === 0);
         sessions.forEach(sess => {
             const item = document.createElement('div');
             item.className = 'history-item';
-            const dateStr = new Date(sess.date).toLocaleString(undefined, {
-                month: 'short', day: 'numeric',
-                hour: '2-digit', minute: '2-digit',
-            });
+            const dateStr = sess._ts
+                ? new Date(sess._ts).toLocaleString(undefined, {
+                    month: 'short', day: 'numeric',
+                    hour: '2-digit', minute: '2-digit',
+                })
+                : '—';
+            const badge = sess._source === 'disk'
+                ? '<span class="history-item-badge" title="Saved to .noteweave/chats">disk</span>'
+                : '';
             item.innerHTML = `
                 <div class="history-item-dot"></div>
                 <div class="history-item-body">
-                    <div class="history-item-date">${dateStr}</div>
+                    <div class="history-item-date">${dateStr}${badge}</div>
                     <div class="history-item-preview">${escapeHtml(sess.preview)}</div>
                 </div>`;
             item.addEventListener('click', () => restoreSession(sess, item));
             historyList.appendChild(item);
         });
+    }
+
+    // One-shot context prefix: when the user reopens a disk-backed chat, the
+    // FIRST message they send is prefixed with a compact transcript so the
+    // agent has continuity. Cleared after the first send. LocalStorage-only
+    // sessions stay read-only because we have no reliable way to reconstruct
+    // their agent state for continuation.
+    let _pendingContinuationContext = null;  // string or null
+
+    function _buildContinuationContext(sess) {
+        const msgs = Array.isArray(sess.messages) ? sess.messages : [];
+        if (!msgs.length) { return null; }
+        const lines = ['Prior conversation (summarize before replying, then answer the new user message below):\n'];
+        const MAX_TURNS = 12;
+        const MAX_CHARS_PER_TURN = 1500;
+        // Only user/assistant text is useful as LLM context — drop tool
+        // call/result entries. Messages at this point have already been
+        // normalized by _diskEntryToRenderable to the webview shape.
+        const tail = msgs.slice(-MAX_TURNS);
+        for (const m of tail) {
+            const role = m.type === 'user' ? 'User' : (m.type === 'agent' ? 'Assistant' : null);
+            if (!role) { continue; }
+            let c = String(m.text || m.content || '').trim();
+            if (!c) { continue; }
+            if (c.length > MAX_CHARS_PER_TURN) { c = c.slice(0, MAX_CHARS_PER_TURN) + '…'; }
+            lines.push(`${role}: ${c}`);
+        }
+        if (lines.length <= 1) { return null; }
+        lines.push('\n---\nNew user message:');
+        return lines.join('\n\n');
     }
 
     function restoreSession(sess, itemEl) {
@@ -404,56 +775,113 @@
         itemEl.classList.add('active');
         historyPanel.classList.add('hidden');
 
-        viewingHistory = true;
+        // Disk-backed chats (_source === 'disk') are *continuable*: we stash a
+        // transcript prefix that gets spliced into the user's next message so
+        // the agent retains context. LocalStorage-only legacy chats remain
+        // read-only — their agent state was never exported.
+        const continuable = sess._source === 'disk';
+        viewingHistory = !continuable;
         messagesEl.innerHTML = '';
 
         // Banner
         const banner = document.createElement('div');
         banner.className = 'history-banner';
-        const dateStr = new Date(sess.date).toLocaleString(undefined, {
-            month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-        });
-        banner.innerHTML = `Session from ${dateStr} — read only
-            <button class="history-banner-new" id="btn-new-session">+ New session</button>`;
+        const ts = sess._ts || _sessionTimestamp(sess);
+        const dateStr = ts
+            ? new Date(ts).toLocaleString(undefined, {
+                month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+            })
+            : '—';
+        if (continuable) {
+            banner.innerHTML = `Continuing session from ${dateStr} — type below to pick up where you left off.
+                <button class="history-banner-new" id="btn-new-session">+ New session</button>`;
+        } else {
+            banner.innerHTML = `Session from ${dateStr} — read only
+                <button class="history-banner-new" id="btn-new-session">+ New session</button>`;
+        }
         messagesEl.appendChild(banner);
 
-        // Replay stored messages
+        // Replay stored messages. Disk-backed chats carry the full event
+        // trail (user / agent / switch / tool_call / tool_result / system);
+        // legacy localStorage chats only have user/agent/switch/system.
         (sess.messages || []).forEach(m => {
             if (m.type === 'user') {
                 _appendUserMsgEl(m.text);
             } else if (m.type === 'agent') {
-                _appendAgentMsgEl(m.agent, m.text);
+                _appendAgentMsgEl(m.agent, _normalizeStoredMarkdown(m.text));
             } else if (m.type === 'switch') {
                 _appendAgentSwitchEl(m.agent, m.desc);
             } else if (m.type === 'system') {
                 _appendSystemMsgEl(m.text);
+            } else if (m.type === 'tool_call' && typeof appendToolCall === 'function') {
+                appendToolCall(m.agent, m.tool, m.args);
+            } else if (m.type === 'tool_result' && typeof appendToolResult === 'function') {
+                appendToolResult(m.tool, m.result);
+            } else if (m.type === 'plan') {
+                renderPlanChecklist(m.args || {});
+            } else if (m.type === 'plan_update') {
+                applyPlanUpdate(m.args || {});
+            } else if (m.type === 'scope_brief') {
+                renderScopeBrief(m.args || {});
+                if (m.args?.pill) { setChatPill(m.args.pill); }
+            } else if (m.type === 'thought' && m.text) {
+                // Replay a saved thought by reusing the agent renderer — thoughts
+                // live in the same nw-response card style as final answers.
+                _appendAgentMsgEl(m.agent || 'agent', _normalizeStoredMarkdown(m.text));
             }
         });
 
         document.getElementById('btn-new-session')?.addEventListener('click', startNewSession);
         scrollBottom();
-        sendBtn.disabled = true;
-        inputEl.placeholder = 'Viewing history — click "+ New session" to start fresh.';
+
+        if (continuable) {
+            // Build the one-shot prefix, enable input, and restore title if any.
+            // Display-only — the host's _sessionId still points at the current
+            // chat, so persisting this title would overwrite *that* chat's
+            // title on disk.
+            _pendingContinuationContext = _buildContinuationContext(sess);
+            if (sess.preview) { setChatTitle(sess.preview, { persist: false }); }
+            sendBtn.disabled = false;
+            inputEl.placeholder = 'Continue this chat…';
+            setStatus('ready', 'connected');
+        } else {
+            sendBtn.disabled = true;
+            inputEl.placeholder = 'Viewing history — click "+ New session" to start fresh.';
+        }
     }
 
     function startNewSession() {
-        vscode.postMessage({ type: 'new_session' });
         viewingHistory = false;
-        messagesEl.innerHTML = '';
+        _pendingContinuationContext = null;
+        // Show welcome UI immediately — do not wait on host session switch.
+        messagesEl.innerHTML = welcomeScreenMarkup();
         currentSessionMsgs = [];
         resetNoteweaveEventDedup();
+        setChatTitle('');
+        setChatPill('');
         sendBtn.disabled = false;
         inputEl.placeholder = 'Describe your research goal…';
         setStatus('ready', 'connected');
         setAgent('system');
         resetPipelineBar();
+        // Wipe per-session UI state — context meter, paper tray. Without
+        // these resets the new chat would inherit stale percentages and
+        // any in-flight loading bars from the previous session.
+        clearCtxMeter();
+        clearPaperTray();
         _currentGroup = _currentGroupContent = _currentSwitchRow = null;
+        vscode.postMessage({ type: 'new_session' });
     }
 
     // ── New-chat button ───────────────────────────────────────────────────────
     document.getElementById('btn-new-chat')?.addEventListener('click', () => {
         historyPanel.classList.add('hidden');
         startNewSession();
+    });
+
+    // ── Open Lab button ───────────────────────────────────────────────────────
+    document.getElementById('btn-open-lab')?.addEventListener('click', () => {
+        vscode.postMessage({ type: 'open_lab' });
     });
 
     btnLogin?.addEventListener('click', () => {
@@ -518,22 +946,28 @@
     let currentMode   = 'auto';
     let currentEffort = 'medium';
     let _pendingToolCallId = null;
+    let _pendingPermissionTool = null;  // name of tool awaiting user decision (ask-mode permission)
     const _savedState = vscode.getState() || {};
     // Whitelist persisted target_agent — older builds allowed planner/reviewer/etc.
-    // If stale state still holds a defunct agent, snap back to auto.
-    const VALID_TARGET_AGENTS = new Set(['auto', 'exploration', 'execution', 'openclaude', 'smart_coding']);
+    // If stale state still holds a defunct agent, snap back to default.
+    // Default to 'exploration' because the UI defaults the slash command to
+    // /explore; keeping the two in sync avoids the orchestrator being invoked
+    // (and then calling route_to_agent -> exploration) when the user already
+    // visibly picked Explore.
+    const VALID_TARGET_AGENTS = new Set(['auto', 'exploration', 'scoping', 'execution', 'smart_coding']);
     let currentTargetAgent = VALID_TARGET_AGENTS.has(_savedState.targetAgent)
         ? _savedState.targetAgent
-        : 'auto';
+        : 'exploration';
     if (currentTargetAgent !== _savedState.targetAgent) {
         vscode.setState({ ..._savedState, targetAgent: currentTargetAgent });
     }
 
-    const MODE_LABELS = { ask: 'Ask', auto: 'Auto', plan: 'Scheme' };
+    const MODE_LABELS = { ask: 'Permission mode', auto: 'Auto mode', plan: 'Plan mode' };
+    // Lucide paths — must match SidebarProvider mode-item SVGs (button is 14px, panel 16px).
     const MODE_ICONS = {
-        auto: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>',
-        ask:  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>',
-        plan: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 14h6"/><path d="M9 18h6"/></svg>',
+        auto: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>',
+        ask: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 12.5V10a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1.4"/><path d="M14 11V9a2 2 0 1 0-4 0v2"/><path d="M10 10.5V5a2 2 0 1 0-4 0v9"/><path d="m7 15-1.76-1.76a2 2 0 0 0-2.83 2.82l3.6 3.6C7.5 21.14 9.2 22 12 22h2a8 8 0 0 0 8-8V7a2 2 0 1 0-4 0v5"/></svg>',
+        plan: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect width="6" height="6" x="3" y="4" rx="1"/></svg>',
     };
 
     function setMode(mode) {
@@ -586,21 +1020,106 @@
     window.addEventListener('resize', syncFloatingPanels);
     window.addEventListener('scroll', syncFloatingPanels, true);
 
-    // ── Tool approval ─────────────────────────────────────────────────────────
-    btnToolApprove.addEventListener('click', () => {
-        toolApprovalPanel.classList.add('hidden');
-        vscode.postMessage({ type: 'tool_approval', approved: true, id: _pendingToolCallId });
-        _pendingToolCallId = null;
-    });
+    // ── Tool approval (ask-mode permission modal) ─────────────────────────────
+    const chkToolRemember = document.getElementById('chk-tool-remember');
+    const reasonEl = document.getElementById('tool-approval-reason');
 
-    btnToolDeny.addEventListener('click', () => {
+    function _resolveToolApproval(choice) {
+        // choice: 'approve' | 'remember' | 'deny'
+        const approved = choice !== 'deny';
+        const remember = choice === 'remember';
+        const reason = (reasonEl && reasonEl.value || '').trim();
         toolApprovalPanel.classList.add('hidden');
-        vscode.postMessage({ type: 'tool_approval', approved: false, id: _pendingToolCallId });
+        document.removeEventListener('keydown', _toolApprovalKeyHandler, true);
+
+        if (_pendingPermissionTool) {
+            vscode.postMessage({
+                type: 'tool_approval',
+                approved,
+                tool: _pendingPermissionTool,
+                remember,
+                reason,
+            });
+        } else {
+            // Legacy local tool_approval_request path (kept for compatibility).
+            vscode.postMessage({ type: 'tool_approval', approved, id: _pendingToolCallId });
+        }
+        _pendingPermissionTool = null;
         _pendingToolCallId = null;
+        if (chkToolRemember) { chkToolRemember.checked = false; }
+        if (reasonEl) { reasonEl.value = ''; }
+    }
+
+    function _toolApprovalKeyHandler(e) {
+        if (toolApprovalPanel.classList.contains('hidden')) { return; }
+        // If the reason textbox is focused, let typing flow except for Esc / Cmd+Enter.
+        const typingInReason = reasonEl && document.activeElement === reasonEl;
+        if (e.key === 'Escape') { e.preventDefault(); _resolveToolApproval('deny'); return; }
+        if (typingInReason) {
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                e.preventDefault(); _resolveToolApproval('approve');
+            }
+            return;
+        }
+        if (e.key === '1') { e.preventDefault(); _resolveToolApproval('approve'); }
+        else if (e.key === '2') { e.preventDefault(); _resolveToolApproval('remember'); }
+        else if (e.key === '3') { e.preventDefault(); _resolveToolApproval('deny'); }
+        else if (e.key === 'Enter') { e.preventDefault(); _resolveToolApproval('approve'); }
+    }
+
+    // Wire the new numbered choice buttons
+    toolApprovalPanel.querySelectorAll('.tool-approval-choice').forEach(btn => {
+        btn.addEventListener('click', () => _resolveToolApproval(btn.dataset.choice || 'approve'));
     });
+    // Legacy hidden buttons still trigger approve/deny if anything invokes them.
+    if (btnToolApprove) { btnToolApprove.addEventListener('click', () => _resolveToolApproval('approve')); }
+    if (btnToolDeny)    { btnToolDeny.addEventListener('click', () => _resolveToolApproval('deny')); }
+
+    /** First line only — multi-line summaries should not show continuation in the permission prompt. */
+    function _firstLine(s) {
+        if (s == null) { return ''; }
+        const t = String(s).trim();
+        const i = t.indexOf('\n');
+        return i === -1 ? t : t.slice(0, i).trim();
+    }
+
+    function showPermissionRequest(msg) {
+        _pendingPermissionTool = msg.tool || '';
+        _pendingToolCallId = null;
+        if (chkToolRemember) { chkToolRemember.checked = false; }
+        if (reasonEl) { reasonEl.value = ''; }
+
+        const titleEl = document.getElementById('tool-approval-title');
+        const nameEl  = toolApprovalPanel.querySelector('.tool-approval-name');
+        const argsEl  = toolApprovalPanel.querySelector('.tool-approval-args');
+        const iconEl  = toolApprovalPanel.querySelector('.tool-approval-icon');
+        const rememberLabel = toolApprovalPanel.querySelector('.choice-tool-name');
+        if (titleEl) { titleEl.textContent = `Allow this ${msg.tool || 'tool'} call?`; }
+        if (nameEl) {
+            const summaryLine = msg.summary ? _firstLine(String(msg.summary).trim()) : '';
+            const line = summaryLine || `Agent wants to call ${msg.tool || 'a tool'}.`;
+            nameEl.textContent = line;
+            nameEl.classList.remove('tool-approval-primary-arg');
+        }
+        if (argsEl) { argsEl.textContent = ''; }
+        toolApprovalPanel.classList.add('tool-approval-permission');
+        if (iconEl) {
+            iconEl.innerHTML = '';
+        }
+        if (rememberLabel) { rememberLabel.textContent = msg.tool || 'this tool'; }
+
+        toolApprovalPanel.classList.remove('hidden');
+        document.addEventListener('keydown', _toolApprovalKeyHandler, true);
+        const firstChoice = toolApprovalPanel.querySelector('.tool-approval-choice');
+        if (firstChoice) { firstChoice.focus(); }
+        scrollBottom();
+    }
 
     function showToolApproval(tool, args, callId) {
         _pendingToolCallId = callId;
+        _pendingPermissionTool = null;
+        if (chkToolRemember) { chkToolRemember.checked = false; }
+        if (reasonEl) { reasonEl.value = ''; }
         const svgIcons = {
             read_file: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>',
             write_file: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg>',
@@ -614,9 +1133,19 @@
             argPreview = parsed.command || parsed.path || parsed.pattern || args;
         } catch (_) {}
 
-        toolApprovalPanel.querySelector('.tool-approval-icon').innerHTML = iconSvg;
-        toolApprovalPanel.querySelector('.tool-approval-name').textContent = tool;
-        toolApprovalPanel.querySelector('.tool-approval-args').textContent = String(argPreview).slice(0, 80);
+        toolApprovalPanel.classList.remove('tool-approval-permission');
+        const legacyIconEl = toolApprovalPanel.querySelector('.tool-approval-icon');
+        if (legacyIconEl) {
+            legacyIconEl.style.display = '';
+            legacyIconEl.innerHTML = iconSvg;
+        }
+        const legacyName = toolApprovalPanel.querySelector('.tool-approval-name');
+        if (legacyName) {
+            legacyName.textContent = tool;
+            legacyName.classList.remove('tool-approval-primary-arg');
+        }
+        const legacyArgs = toolApprovalPanel.querySelector('.tool-approval-args');
+        if (legacyArgs) { legacyArgs.textContent = String(argPreview).slice(0, 2000); }
         toolApprovalPanel.classList.remove('hidden');
         scrollBottom();
     }
@@ -628,10 +1157,54 @@
         keysPanel.classList.toggle('hidden');
         if (!keysPanel.classList.contains('hidden')) {
             historyPanel.classList.add('hidden');
+            agentModelsPanel?.classList.add('hidden');
             showKeysStatus('');
             vscode.postMessage({ type: 'load_keys' });
         }
     });
+
+    // ── Agent Models panel ────────────────────────────────────────────────────
+    // Source of truth lives in vscode.getState() under `agentModels`. Backend
+    // gets a copy on every send — see `runPipeline` callers below.
+    function _loadAgentModelsFromState() {
+        const st = vscode.getState() || {};
+        const overrides = (st.agentModels && typeof st.agentModels === 'object') ? st.agentModels : {};
+        if (modelScopingSel && overrides.scoping) { modelScopingSel.value = overrides.scoping; }
+        if (modelExplorationSel && overrides.exploration) { modelExplorationSel.value = overrides.exploration; }
+    }
+    function _currentAgentModels() {
+        // Read directly from the dropdowns so an unsaved change is included.
+        return {
+            scoping: modelScopingSel ? modelScopingSel.value : '',
+            exploration: modelExplorationSel ? modelExplorationSel.value : '',
+        };
+    }
+    if (btnAgentModels && agentModelsPanel) {
+        btnAgentModels.addEventListener('click', () => {
+            moreMenu?.classList.add('hidden');
+            hideTokenLimitPopup();
+            agentModelsPanel.classList.toggle('hidden');
+            if (!agentModelsPanel.classList.contains('hidden')) {
+                keysPanel?.classList.add('hidden');
+                historyPanel?.classList.add('hidden');
+                if (agentModelsStatus) { agentModelsStatus.textContent = ''; }
+                _loadAgentModelsFromState();
+            }
+        });
+    }
+    if (btnSaveAgentModels) {
+        btnSaveAgentModels.addEventListener('click', () => {
+            const overrides = _currentAgentModels();
+            const st = vscode.getState() || {};
+            vscode.setState({ ...st, agentModels: overrides });
+            if (agentModelsStatus) {
+                agentModelsStatus.textContent = 'Saved. Applies to your next message.';
+                setTimeout(() => { if (agentModelsStatus) { agentModelsStatus.textContent = ''; } }, 2200);
+            }
+        });
+    }
+    // Load once on startup so the dropdowns reflect persisted choices.
+    _loadAgentModelsFromState();
 
     // ── Panel close buttons ───────────────────────────────────────────────────
     document.querySelectorAll('.panel-close-btn').forEach(btn => {
@@ -859,29 +1432,26 @@
             return;
         }
 
-        // Openclaude running + no pending ask_user → interjection (mid-run steer).
-        // For other agents (explore, coding, etc.) a new message cancels the
-        // current run and starts fresh — fall through to the normal send path.
-        if (_pipelineActive && currentTargetAgent === 'openclaude') {
-            appendUserMessage('⎆ ' + text);
-            vscode.postMessage({ type: 'userMessage', text, interject: true });
-            inputEl.value = '';
-            setStatus('interjecting', 'active');
-            return;
-        }
-
         // Show file chips in the user message preview
-        const fileNote = _selectedFiles.length
-            ? `\n\nAttached: ${_selectedFiles.map(f => f.split('/').pop()).join(', ')}`
-            : '';
-        appendUserMessage(text + fileNote);
+        const attachedFiles = _selectedFiles.slice();
+        appendUserMessage(text, { files: attachedFiles });
+        // If the user is continuing a reopened disk chat, prepend the stored
+        // transcript to the outgoing message ONCE so the agent has context.
+        // After this turn the session has its own Redis-backed history and we
+        // drop the prefix. The visible user bubble stays clean (text only).
+        let outgoingText = text;
+        if (_pendingContinuationContext) {
+            outgoingText = `${_pendingContinuationContext}\n\n${text}`;
+            _pendingContinuationContext = null;
+        }
         vscode.postMessage({
             type: 'userMessage',
-            text,
+            text: outgoingText,
             mode:          currentMode,
             effort:        currentEffort,
             target_agent:  currentTargetAgent,
             context_files: _selectedFiles.slice(),
+            model_overrides: _currentAgentModels(),
         });
         inputEl.value = '';
         _selectedFiles = [];
@@ -895,22 +1465,23 @@
     }
 
     // Send button doubles as stop button when pipeline is active.
-    // For openclaude: typing sends an interjection; empty = stop.
-    // For other agents (explore etc.): any click stops the current run; if
-    // there is text, sendMessage() will then start a fresh pipeline.
+    // Any click stops the current run; if there is text, sendMessage()
+    // will then start a fresh pipeline.
     sendBtn.addEventListener('click', () => {
         if (_pipelineActive) {
             const hasText = inputEl.value.trim().length > 0;
-            if (hasText && currentTargetAgent === 'openclaude') {
-                sendMessage();            // routes as interjection (see sendMessage)
-                return;
-            }
-            // Stop the running pipeline; for non-openclaude agents with text,
-            // sendMessage() falls through to start a fresh run below.
             _pendingNoteweaveEventKey = 'pipeline-stopped';
             vscode.postMessage({ type: 'stop_pipeline' });
             _setPipelineActive(false);
             setStatus('stopped', 'error');
+            // CRITICAL: clear the "waiting for ask_user answer" flag.
+            // If the agent was paused on an ask_user when the user stopped
+            // it, that question is now dead — the worker is gone. Without
+            // this reset the NEXT message would be misrouted as an answer
+            // to the dead question, get pushed into a Redis queue with no
+            // listener, and silently disappear.
+            _waitingForAnswer = false;
+            _lastAskUserQuestion = '';
             if (hasText) {
                 sendMessage();            // fresh run after stopping
             }
@@ -932,7 +1503,7 @@
     const slashMenu = document.getElementById('slash-menu');
     const _agentToSlashCmd = {
         exploration: '/explore', execution: '/execution',
-        smart_coding: '/coding', openclaude: '/openclaude',
+        smart_coding: '/coding',
     };
     let currentSlashCmd = _agentToSlashCmd[currentTargetAgent] ?? '/explore';
     if (btnSlash && slashMenu) {
@@ -977,10 +1548,11 @@
             });
             // Update placeholder text based on mode
             const placeholders = {
+                '/auto':       'Ask anything — I\'ll decide whether to scope, search, or just answer…',
+                '/scope':      'Describe your research goal — I\'ll ask a few clarifying questions…',
                 '/explore':    'Search papers, analyze, or plan research…',
                 '/execution':  'Run experiments, code, or refine implementation…',
                 '/coding':     'Describe your ML experiment — will plan, generate code, ask approval, then run…',
-                '/openclaude': 'Describe the coding task — openclaude will drive it…',
             };
             inputEl.placeholder = placeholders[cmd] || 'What do you want to research?';
         }
@@ -994,12 +1566,10 @@
                 if (cmd === '/clear') {
                     messagesEl.innerHTML = '';
                     // Re-add welcome screen
-                    messagesEl.innerHTML = `<div id="welcome-screen">
-                        <img class="welcome-logo" src="${_welcomeLogoSrc}" alt="Noteweave" />
-                        <div class="welcome-title">Research with Noteweave</div>
-                        <div class="welcome-sub">Plan research, search papers, analyze literature, and generate experiment plans.</div>
-                    </div>`;
+                    messagesEl.innerHTML = welcomeScreenMarkup();
                     currentSessionMsgs = [];
+                    clearPaperTray();
+                    clearCtxMeter();
                     inputEl.focus();
                     return;
                 }
@@ -1012,25 +1582,25 @@
                     return;
                 }
 
-                if (cmd === '/openclaude-term') {
-                    vscode.postMessage({ type: 'openclaude_terminal', text: inputEl.value || '' });
-                    inputEl.focus();
-                    return;
-                }
-
                 // For pipeline commands, set as current and map to agent
                 const agentMap = {
-                    '/explore':    { agent: 'exploration', text: '' },
-                    '/execution':  { agent: 'execution', text: '' },
+                    '/auto':       { agent: 'auto',         text: '' },
+                    '/scope':      { agent: 'scoping',      text: '' },
+                    '/explore':    { agent: 'exploration',  text: '' },
+                    '/execution':  { agent: 'execution',    text: '' },
                     '/coding':     { agent: 'smart_coding', text: '' },
-                    '/openclaude': { agent: 'openclaude', text: '' },
                 };
                 const mapping = agentMap[cmd];
                 if (mapping) {
                     setSlashCmd(cmd);
                     currentTargetAgent = mapping.agent;
                     vscode.setState({ ...(vscode.getState() || {}), targetAgent: currentTargetAgent });
-                    inputEl.value = mapping.text;
+                    // Preserve the user's draft when switching agents mid-compose.
+                    // Only seed `mapping.text` if the input is empty AND the
+                    // mapping actually carries seed text (currently none do).
+                    if (mapping.text && !inputEl.value) {
+                        inputEl.value = mapping.text;
+                    }
                     inputEl.focus();
                 }
             });
@@ -1045,10 +1615,7 @@
         // Toggle send button icon between ↑ (send) and ■ (stop)
         if (active) {
             sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>';
-            // openclaude supports mid-run interjections; other agents (explore etc.) do not.
-            sendBtn.title = currentTargetAgent === 'openclaude'
-                ? 'Type to interject, click (empty) to stop'
-                : 'Click to stop';
+            sendBtn.title = 'Click to stop';
             sendBtn.classList.add('stop-active');
             sendBtn.disabled = false;
         } else {
@@ -1105,6 +1672,8 @@
                 _waitingForAnswer = false;
                 _typingIndicatorEl = null;
                 _lastAskUserQuestion = '';
+                clearPaperTray();
+                clearCtxMeter();
                 break;
 
             case 'restore_end':
@@ -1125,6 +1694,11 @@
             case 'session_snapshot': {
                 _pipelineActive = !!msg.pipeline_active;
                 hideTypingIndicator();
+                // Backend publishes title in the snapshot so reconnects pick
+                // up the existing chat title without a fresh LLM call.
+                if (typeof msg.title === 'string') {
+                    setChatTitle(msg.title);
+                }
 
                 if (msg.pending_input?.kind === 'ask_user') {
                     _waitingForAnswer = true;
@@ -1202,14 +1776,18 @@
                 break;
 
             case 'stream':
-                hideTypingIndicator();
                 appendStream(msg.agent, msg.text);
                 break;
 
-            case 'thought': {
-                hideTypingIndicator();
-                finalizeStream();
+            case 'paper_progress':
+                handlePaperProgress(msg);
+                break;
 
+            case 'context_usage':
+                handleContextUsage(msg);
+                break;
+
+            case 'thought': {
                 // Extract Thought and Action lines
                 const lines = (msg.text || '').split('\n');
                 let thoughtText = '';
@@ -1231,15 +1809,24 @@
                 if (actionText === 'ask_user') { break; }
 
                 if (thoughtText) {
-                    const div = document.createElement('div');
-                    div.className = 'msg nw-response';
-                    div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(thoughtText)}</div>`;
-                    renderPendingKatex(div);
-                    _groupAppend(div);
-                    _lastThoughtDiv = div;
+                    // Keep the waiting / streaming shell: inject thought into the same card
+                    // the stream will fill, instead of finalizeStream() nuking an empty bubble.
+                    if (currentStreamMsg && _isStreamLiveEmpty(currentStreamMsg)) {
+                        injectThoughtIntoStreamCard(thoughtText);
+                    } else {
+                        hideTypingIndicator();
+                        finalizeStream();
+                        const div = document.createElement('div');
+                        div.className = 'msg nw-response';
+                        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(thoughtText)}</div>`;
+                        renderPendingKatex(div);
+                        _groupAppend(div);
+                        _lastThoughtDiv = div;
+                    }
+                    _pushSessionMsg({ type: 'thought', agent: msg.agent || '', text: thoughtText });
                 }
 
-                scrollToBottom();
+                scrollBottom({ instant: true });
                 break;
             }
 
@@ -1259,7 +1846,7 @@
                     // Show question prominently + enable input
                     const qDiv = document.createElement('div');
                     qDiv.className = 'msg nw-response';
-                    qDiv.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer"><div class="answer-content">${renderFormattedMessage(question)}</div></div>`;
+                    qDiv.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer"><div class="answer-content">${renderFormattedMessage(question)}</div></div>`;
                     renderPendingKatex(qDiv);
                     // Render option chips if provided (e.g. approve/edit/cancel for plan gate)
                     const options = msg.args?.options;
@@ -1289,12 +1876,22 @@
                     inputEl.focus();
                     setStatus('waiting', 'waiting for answer');
                     _waitingForAnswer = true;
+                } else if (msg.tool === 'plan') {
+                    renderPlanChecklist(msg.args || {});
+                    _pushSessionMsg({ type: 'plan', args: msg.args || {} });
+                } else if (msg.tool === 'plan_update') {
+                    applyPlanUpdate(msg.args || {});
+                    _pushSessionMsg({ type: 'plan_update', args: msg.args || {} });
+                } else if (msg.tool === 'finalize_scope') {
+                    renderScopeBrief(msg.args || {});
+                    _pushSessionMsg({ type: 'scope_brief', args: msg.args || {} });
+                    if (msg.args?.pill) { setChatPill(msg.args.pill); }
                 } else {
                     // Tool call — render with IN/OUT card style
                     const argsStr = typeof msg.args === 'string' ? msg.args : JSON.stringify(msg.args || {});
                     appendToolCall(msg.agent || '', msg.tool, argsStr);
                 }
-                scrollToBottom();
+                scrollBottom();
                 break;
             }
 
@@ -1314,6 +1911,7 @@
             case 'logout_success':
                 hideTypingIndicator();
                 setAuthAction(false);
+                setChatTitle('');
                 appendSystemMessage('Logged out successfully.');
                 break;
 
@@ -1333,6 +1931,19 @@
 
             case 'tool_approval_request':
                 showToolApproval(msg.tool, msg.args, msg.id);
+                break;
+
+            case 'chat_title':
+                setChatTitle(msg.title);
+                break;
+
+            case 'permission_request':
+                showPermissionRequest(msg);
+                break;
+
+            case 'chats_list':
+                _diskChats = Array.isArray(msg.chats) ? msg.chats : [];
+                _renderMergedHistory();
                 break;
 
             case 'files_list':
@@ -1390,9 +2001,12 @@
                     setStatus('ready', 'connected');
                     sendBtn.disabled = false;
                 } else if (msg.state === 'reconnecting') {
-                    // Transient drop — subtle indicator, don't alarm user
+                    // Finalize any in-flight stream so its partial text lands
+                    // on disk even if the reconnect drops subsequent chunks.
+                    finalizeStream();
                     setStatus('reconnecting', 'reconnecting\u2026');
                 } else {
+                    finalizeStream();
                     setStatus('offline', 'disconnected');
                 }
                 break;
@@ -1406,19 +2020,33 @@
                 appendSystemMessage('Session timed out after inactivity. Send a new message to reconnect.');
                 break;
 
+            case 'voice_uploading':
+                // Recording stopped; audio is being uploaded + processed by
+                // Sarvam's batch API. Typical wait: 5-15s depending on length.
+                setVoiceState('transcribing', 'Transcribing voice to text…');
+                break;
+
             case 'voice_result':
                 setVoiceState('idle');
-                if (msg.text) {
-                    inputEl.value += (inputEl.value ? ' ' : '') + msg.text;
-                    inputEl.focus();
+                if (msg.text && inputEl) {
+                    // Append to whatever was already in the input before the user
+                    // started dictating.
+                    inputEl.value = _voiceBaselineInput
+                        ? `${_voiceBaselineInput.replace(/\s+$/, '')} ${msg.text}`
+                        : msg.text;
                     inputEl.style.height = 'auto';
                     inputEl.style.height = inputEl.scrollHeight + 'px';
+                    inputEl.focus();
                     updateSendBtn();
                 }
                 break;
 
             case 'voice_error':
                 setVoiceState('error', msg.message || 'Voice input failed.');
+                if (inputEl) {
+                    inputEl.value = _voiceBaselineInput;
+                    updateSendBtn();
+                }
                 setTimeout(() => {
                     if (_voiceState === 'error') {
                         setVoiceState('idle');
@@ -1505,38 +2133,79 @@
         }
     }
 
-    function getNextAnswerStatus() {
-        const value = ANSWER_STATUS_STEPS[_answerStatusIndex % ANSWER_STATUS_STEPS.length];
-        _answerStatusIndex += 1;
-        return value;
-    }
-
     function setAnswerCardStatus(root, statusText) {
         if (!root) {
             return;
         }
+        const inner = root.querySelector('.nw-goofy-pill-text');
+        if (inner) {
+            inner.textContent = statusText || STREAMING_WAIT_PHRASES[0];
+            return;
+        }
         const label = root.querySelector('.answer-status-pill');
         if (label) {
-            label.textContent = statusText || 'Thinking…';
+            label.textContent = statusText || STREAMING_WAIT_PHRASES[0];
         }
+    }
+
+    function pickStreamingWaitPhrase() {
+        return STREAMING_WAIT_PHRASES[Math.floor(Math.random() * STREAMING_WAIT_PHRASES.length)];
+    }
+
+    function crossfadeGoofyPhrase(root, newText) {
+        const textEl = root?.querySelector('.nw-goofy-pill-text');
+        if (!textEl || textEl.textContent === newText) {
+            return;
+        }
+        let settled = false;
+        const apply = () => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            textEl.textContent = newText;
+            textEl.classList.remove('nw-goofy-pill-text--out');
+        };
+        textEl.classList.remove('nw-goofy-pill-text--out');
+        void textEl.offsetWidth;
+        textEl.classList.add('nw-goofy-pill-text--out');
+        textEl.addEventListener('transitionend', (e) => {
+            if (e.propertyName === 'opacity') {
+                apply();
+            }
+        }, { once: true });
+        setTimeout(apply, GOOFY_CROSSFADE_MS + 120);
     }
 
     function stopAnswerStatusUpdates(finalStatus) {
-        if (_answerStatusInterval) {
-            clearInterval(_answerStatusInterval);
-            _answerStatusInterval = null;
+        if (_goofyPhraseInterval) {
+            clearInterval(_goofyPhraseInterval);
+            _goofyPhraseInterval = null;
         }
-        if (currentStreamMsg) {
-            setAnswerCardStatus(currentStreamMsg, finalStatus || 'Answer ready');
+        if (currentStreamMsg && typeof finalStatus === 'string' && finalStatus.length > 0) {
+            setAnswerCardStatus(currentStreamMsg, finalStatus);
         }
     }
 
+    /** Slow phrase rotation with opacity crossfade; respects prefers-reduced-motion. */
     function startAnswerStatusUpdates(root) {
         stopAnswerStatusUpdates();
-        setAnswerCardStatus(root, getNextAnswerStatus());
-        _answerStatusInterval = setInterval(() => {
-            setAnswerCardStatus(root, getNextAnswerStatus());
-        }, 1600);
+        const textEl = root?.querySelector('.nw-goofy-pill-text');
+        if (!textEl) {
+            setAnswerCardStatus(root, pickStreamingWaitPhrase());
+            return;
+        }
+        let idx = Math.floor(Math.random() * STREAMING_WAIT_PHRASES.length);
+        textEl.classList.remove('nw-goofy-pill-text--out');
+        textEl.textContent = STREAMING_WAIT_PHRASES[idx];
+        const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+        if (reduceMotion) {
+            return;
+        }
+        _goofyPhraseInterval = setInterval(() => {
+            idx = (idx + 1) % STREAMING_WAIT_PHRASES.length;
+            crossfadeGoofyPhrase(root, STREAMING_WAIT_PHRASES[idx]);
+        }, GOOFY_ROTATE_MS);
     }
 
     // ── DOM helpers ───────────────────────────────────────────────────────────
@@ -1550,19 +2219,17 @@
         if (w) { w.remove(); }
     }
 
-    // Show the animated pill (Analysing… / Pondering… / …) immediately on
-    // user send, instead of the legacy 3-dot indicator. The streaming card
-    // this creates is also `currentStreamMsg`, so when the real answer text
-    // starts arriving via appendStream, it flows into the same container
-    // without a jarring swap.
+    // Streaming placeholder card: same DOM node is adopted by appendStream on
+    // first token — do not call hideTypingIndicator() before appendStream or
+    // the empty card is removed and recreated (visible flash).
     function showTypingIndicator() {
         hideWelcome();
         if (currentStreamMsg) { return; }
 
         const div = document.createElement('div');
-        div.className = 'msg nw-response nw-streaming';
+        div.className = 'msg nw-response nw-streaming nw-streaming-placeholder';
         div.dataset.agent = 'orchestrator';
-        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: ANSWER_STATUS_STEPS[0], streaming: true })}</div>`;
+        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { streaming: true })}</div>`;
         _groupAppend(div);
         currentStreamMsg = div;
         _typingIndicatorEl = div;
@@ -1571,20 +2238,47 @@
     }
 
     function hideTypingIndicator() {
-        // Only remove the placeholder if it never got real content.
-        // If appendStream has already written text into it, keep it —
-        // that's now the real streaming message.
-        if (_typingIndicatorEl) {
-            const content = _typingIndicatorEl.querySelector('.answer-content');
-            if (content && !content.textContent.trim()) {
-                stopAnswerStatusUpdates();
-                _typingIndicatorEl.remove();
-                if (currentStreamMsg === _typingIndicatorEl) {
-                    currentStreamMsg = null;
-                }
-            }
-            _typingIndicatorEl = null;
+        // Never remove the streaming card from here — that caused millisecond flashes
+        // when `thought` / `session_snapshot` / etc. ran before the first stream token.
+        // Cleanup is finalizeStream() or explicit error paths only.
+        _typingIndicatorEl = null;
+    }
+
+    function _streamLiveContentEl(root) {
+        return root?.querySelector('.answer-content-live') || null;
+    }
+
+    function _isStreamLiveEmpty(root) {
+        const live = _streamLiveContentEl(root);
+        return !!live && !live.textContent.trim();
+    }
+
+    /** Renders agent "Thought:" into the active streaming row (same bubble as the reply). */
+    function injectThoughtIntoStreamCard(thoughtText) {
+        if (!currentStreamMsg || !thoughtText) {
+            return;
         }
+        const body = currentStreamMsg.querySelector('.msg-body');
+        if (!body) {
+            return;
+        }
+        let slot = body.querySelector('.nw-stream-thought');
+        if (!slot) {
+            slot = document.createElement('div');
+            slot.className = 'nw-stream-thought';
+            const live = _streamLiveContentEl(currentStreamMsg);
+            const shell = currentStreamMsg.querySelector('.nw-streaming-reply-shell');
+            const anchorParent = shell && live && shell.contains(live) ? shell : body;
+            if (live) {
+                anchorParent.insertBefore(slot, live);
+            } else {
+                anchorParent.appendChild(slot);
+            }
+        }
+        const innerHtml = renderFormattedMessage(thoughtText.trim(), { collapsibleHeadings: false });
+        slot.innerHTML = `<div class="nw-thought-body">${innerHtml}</div>`;
+        renderPendingKatex(slot);
+        _lastThoughtDiv = slot;
     }
 
     function resetNoteweaveEventDedup() {
@@ -1646,15 +2340,43 @@
         return text.replace(/^\s*\[DIRECT:[^\]]+\]\s*/i, '');
     }
 
+    function _stripAttachedFiles(text) {
+        // Backend prepends "Attached files:\n\n### path\n```content```\n\n---\n\nOriginal text"
+        const match = text.match(/^Attached files:\s*\n([\s\S]*?)\n---\s*\n\n?([\s\S]*)$/);
+        if (!match) return { text: text, files: [] };
+        const fileBlock = match[1];
+        const originalText = match[2];
+        // Extract file paths from ### headers
+        const files = [];
+        const headerRe = /^###\s+(.+)$/gm;
+        let m;
+        while ((m = headerRe.exec(fileBlock)) !== null) {
+            files.push(m[1].trim());
+        }
+        return { text: originalText, files };
+    }
+
     function appendUserMessage(text, options = {}) {
         hideWelcome();
         hideTypingIndicator();
         finalizeStream();
         resetNoteweaveEventDedup();
-        const displayText = stripDirectPrefix(text);
+        // Strip file content injected by backend, extract filenames
+        const stripped = _stripAttachedFiles(text);
+        const displayText = stripDirectPrefix(stripped.text);
+        const files = options.files && options.files.length ? options.files : stripped.files;
         const div = document.createElement('div');
         div.className = 'msg user';
-        div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}</div>`;
+        let chipsHtml = '';
+        if (files.length) {
+            const fileIcon = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+            const chips = files.map(f => {
+                const name = f.split('/').pop();
+                return `<span class="user-file-chip">${fileIcon}<span class="user-file-chip-name">${escapeHtml(name)}</span></span>`;
+            }).join('');
+            chipsHtml = `<div class="user-file-chips">${chips}</div>`;
+        }
+        div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}${chipsHtml}</div>`;
         // Add separator before user message if there's prior content
         const container = _currentGroupContent || messagesEl;
         if (container.children.length > 0) {
@@ -1668,17 +2390,31 @@
             messagesEl.appendChild(div);
         }
         if (options.store !== false) {
-            currentSessionMsgs.push({ type: 'user', text: displayText });
+            _pushSessionMsg({ type: 'user', text: displayText });
         }
-        scrollBottom();
+        // User just sent a message — they want to see it land at the
+        // bottom regardless of where they were scrolled.
+        _userAtBottom = true;
+        scrollBottom({ force: true });
     }
 
     function _appendUserMsgEl(text) {
-        const displayText = stripDirectPrefix(text);
+        const stripped = _stripAttachedFiles(text);
+        const displayText = stripDirectPrefix(stripped.text);
+        const files = stripped.files;
         resetNoteweaveEventDedup();
         const div = document.createElement('div');
         div.className = 'msg user';
-        div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}</div>`;
+        let chipsHtml = '';
+        if (files.length) {
+            const fileIcon = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+            const chips = files.map(f => {
+                const name = f.split('/').pop();
+                return `<span class="user-file-chip">${fileIcon}<span class="user-file-chip-name">${escapeHtml(name)}</span></span>`;
+            }).join('');
+            chipsHtml = `<div class="user-file-chips">${chips}</div>`;
+        }
+        div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}${chipsHtml}</div>`;
         messagesEl.appendChild(div);
     }
 
@@ -1722,7 +2458,7 @@
         _currentGroupContent = content;
         _currentSwitchRow   = row;
 
-        currentSessionMsgs.push({ type: 'switch', agent, desc: description });
+        _pushSessionMsg({ type: 'switch', agent, desc: description });
         scrollBottom();
     }
 
@@ -1745,6 +2481,9 @@
         if (isHiddenSystemAgent(agent)) {
             return;
         }
+        // Opportunistically pick up "Pill: X" declarations streamed by the
+        // search_papers fusion output to update the header badge live.
+        _maybeSetPillFromText(text);
 
         // If showTypingIndicator set up a placeholder streaming card, adopt it
         // (just re-tag with the real agent). This avoids a visible swap.
@@ -1752,48 +2491,147 @@
             currentStreamMsg.dataset.agent = agent;
             _typingIndicatorEl = null;   // stop treating it as a placeholder
         } else if (!currentStreamMsg || currentStreamMsg.dataset.agent !== agent) {
-            finalizeStream();
-            currentStreamMsg = document.createElement('div');
-            currentStreamMsg.className = 'msg nw-response nw-streaming';
-            currentStreamMsg.dataset.agent = agent;
-            currentStreamMsg.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { statusText: ANSWER_STATUS_STEPS[0], streaming: true })}</div>`;
-            _groupAppend(currentStreamMsg);
-            startAnswerStatusUpdates(currentStreamMsg);
-        }
-        const contentEl = currentStreamMsg.querySelector('.answer-content');
-        if (contentEl) {
-            contentEl.textContent += text;
-        }
-        scrollBottom();
-    }
-
-    function finalizeStream() {
-        if (currentStreamMsg) {
-            const body = currentStreamMsg.querySelector('.msg-body');
-            if (body) {
-                stopAnswerStatusUpdates();
-                body.classList.remove('streaming', 'streaming-answer');
-                currentStreamMsg.classList.remove('nw-streaming');
-                const liveContent = currentStreamMsg.querySelector('.answer-content');
-                const finalText = liveContent?.textContent || '';
-                if (shouldSuppressNoteweaveStatusText(finalText)) {
-                    currentStreamMsg.remove();
-                } else if (_isSearchStatus(finalText)) {
-                    // Silently suppress search status messages
-                    currentStreamMsg.remove();
-                } else {
-                    body.innerHTML = renderAssistantAnswer(finalText);
-                    renderPendingKatex(body);
-                    body.classList.add('formatted-answer');
-                    currentSessionMsgs.push({
-                        type: 'agent',
-                        agent: currentStreamMsg.dataset.agent || 'agent',
-                        text: finalText,
-                    });
+            let rescuedThoughtBodyHtml = '';
+            if (currentStreamMsg && currentStreamMsg.dataset.agent !== agent && _isStreamLiveEmpty(currentStreamMsg)) {
+                const tb = currentStreamMsg.querySelector('.nw-stream-thought .nw-thought-body');
+                if (tb) {
+                    rescuedThoughtBodyHtml = tb.innerHTML;
                 }
             }
-            currentStreamMsg = null;
+            finalizeStream({ discardEmptyShell: true });
+            currentStreamMsg = document.createElement('div');
+            currentStreamMsg.className = 'msg nw-response nw-streaming nw-streaming-placeholder';
+            currentStreamMsg.dataset.agent = agent;
+            currentStreamMsg.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { streaming: true })}</div>`;
+            _groupAppend(currentStreamMsg);
+            startAnswerStatusUpdates(currentStreamMsg);
+            if (rescuedThoughtBodyHtml) {
+                const newBody = currentStreamMsg.querySelector('.msg-body');
+                const liveEl = _streamLiveContentEl(currentStreamMsg);
+                const shell = currentStreamMsg.querySelector('.nw-streaming-reply-shell');
+                const anchor = shell && liveEl && shell.contains(liveEl) ? shell : newBody;
+                if (anchor && liveEl) {
+                    const slot = document.createElement('div');
+                    slot.className = 'nw-stream-thought';
+                    slot.innerHTML = `<div class="nw-thought-body">${rescuedThoughtBodyHtml}</div>`;
+                    anchor.insertBefore(slot, liveEl);
+                    renderPendingKatex(slot);
+                    _lastThoughtDiv = slot;
+                }
+            }
         }
+        const contentEl = _streamLiveContentEl(currentStreamMsg) || currentStreamMsg.querySelector('.answer-content');
+        if (contentEl) {
+            contentEl.textContent += text;
+            if (String(text || '').trim().length > 0) {
+                currentStreamMsg.classList.remove('nw-streaming-placeholder');
+                // First real content chunk arrived — kill the goofy/spinner
+                // indicator immediately. Otherwise it keeps blinking
+                // alongside the streamed text (or briefly flashes for fast
+                // replies where streaming starts a few tokens in).
+                stopAnswerStatusUpdates();
+                const waitEl = currentStreamMsg.querySelector('.nw-streaming-wait');
+                if (waitEl) { waitEl.remove(); }
+            }
+        }
+        scrollBottom({ instant: true });
+    }
+
+    function finalizeStream(options) {
+        const opts = options || {};
+        const discardEmptyShell = !!opts.discardEmptyShell;
+
+        if (!currentStreamMsg) {
+            if (_currentSwitchRow) { _currentSwitchRow.classList.remove('streaming'); }
+            return;
+        }
+        const body = currentStreamMsg.querySelector('.msg-body');
+        if (!body) {
+            currentStreamMsg = null;
+            if (_currentSwitchRow) { _currentSwitchRow.classList.remove('streaming'); }
+            return;
+        }
+
+        const liveContent = _streamLiveContentEl(currentStreamMsg);
+        const streamRaw = liveContent?.textContent || '';
+        const streamTrim = streamRaw.trim();
+        const thoughtSlot = currentStreamMsg.querySelector('.nw-stream-thought');
+        const thoughtTrim = thoughtSlot?.textContent.trim() || '';
+
+        // No streamed tokens yet
+        if (!streamTrim) {
+            stopAnswerStatusUpdates();
+            if (thoughtTrim && !discardEmptyShell) {
+                // Thought-only turn (no model tokens) — commit without flashing a second shell
+                body.classList.remove('streaming', 'streaming-answer');
+                currentStreamMsg.classList.remove('nw-streaming', 'nw-streaming-placeholder');
+                if (shouldSuppressNoteweaveStatusText(thoughtTrim)) {
+                    currentStreamMsg.remove();
+                } else if (_isSearchStatus(thoughtTrim)) {
+                    currentStreamMsg.remove();
+                } else {
+                    const rendered = renderAssistantAnswer(finalText);
+                    // Safety net: if the markdown renderer dropped a large
+                    // chunk (e.g. unclosed code fence, broken list), surface
+                    // the original text rather than show a near-empty card.
+                    const renderedPlain = rendered.replace(/<[^>]+>/g, '');
+                    const tooShort = finalText.length > 400 && renderedPlain.trim().length < finalText.length * 0.4;
+                    if (tooShort) {
+                        console.warn('[noteweave] markdown render lost content; falling back to plain text');
+                        const safe = escapeHtml(finalText).replace(/\n/g, '<br>');
+                        body.innerHTML = `<div class="answer-content">${safe}</div>`;
+                    } else {
+                        body.innerHTML = rendered;
+                    }
+                    renderPendingKatex(body);
+                    body.classList.add('formatted-answer');
+                    // Stash the raw streamed text for debugging — inspect in DevTools.
+                    currentStreamMsg.dataset.rawText = finalText;
+                    _pushSessionMsg({
+                        type: 'agent',
+                        agent: currentStreamMsg.dataset.agent || 'agent',
+                        text: thoughtTrim,
+                    });
+                }
+            } else {
+                currentStreamMsg.remove();
+            }
+            currentStreamMsg = null;
+            if (_currentSwitchRow) { _currentSwitchRow.classList.remove('streaming'); }
+            return;
+        }
+
+        stopAnswerStatusUpdates();
+        body.classList.remove('streaming', 'streaming-answer');
+        currentStreamMsg.classList.remove('nw-streaming', 'nw-streaming-placeholder');
+
+        if (shouldSuppressNoteweaveStatusText(streamRaw)) {
+            currentStreamMsg.remove();
+        } else if (_isSearchStatus(streamRaw)) {
+            currentStreamMsg.remove();
+        } else {
+            // Renumber any 1./1./1. / 1./2./1. sequences before rendering.
+            // LLMs sometimes ignore the prompt's "use a single list" rule;
+            // the markdown-it renderer otherwise emits multiple <ol start="1">
+            // blocks side-by-side. _normalizeStoredMarkdown rewrites and
+            // collapses extra blank lines so the rendered output is clean.
+            const cleanStream = _normalizeStoredMarkdown(streamRaw);
+            let sessionText = cleanStream;
+            let inner = renderAssistantAnswer(cleanStream);
+            if (thoughtTrim) {
+                sessionText = `${thoughtTrim}\n\n${cleanStream.trim()}`;
+                inner = `<div class="nw-thought-persist">${thoughtSlot.innerHTML}</div>${inner}`;
+            }
+            body.innerHTML = inner;
+            renderPendingKatex(body);
+            body.classList.add('formatted-answer');
+            currentSessionMsgs.push({
+                type: 'agent',
+                agent: currentStreamMsg.dataset.agent || 'agent',
+                text: sessionText,
+            });
+        }
+        currentStreamMsg = null;
         if (_currentSwitchRow) { _currentSwitchRow.classList.remove('streaming'); }
     }
 
@@ -1815,8 +2653,9 @@
             // Silently suppress search status messages
             return;
         }
+        _maybeSetPillFromText(text);
         _appendAgentMsgEl(agent, text);
-        currentSessionMsgs.push({ type: 'agent', agent, text });
+        _pushSessionMsg({ type: 'agent', agent, text });
         scrollBottom();
     }
 
@@ -1827,7 +2666,7 @@
         resetNoteweaveEventDedup();
         const div = document.createElement('div');
         div.className = 'msg nw-response';
-        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(text)}</div>`;
+        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(text)}</div>`;
         renderPendingKatex(div);
         _groupAppend(div);
     }
@@ -1929,11 +2768,14 @@
     const _FILE_ICON_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
     const _TERMINAL_ICON_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>';
 
-    function _filePillHtml(path, openable) {
+    function _filePillHtml(path, openable, asAnchor = false) {
         const safePath = String(path || '').trim() || 'file';
         const attrs = openable
             ? `data-file-link="true" data-file-path="${escapeAttribute(safePath)}" data-line-start="1" data-line-end="1"`
             : '';
+        if (openable && asAnchor) {
+            return `<a href="#" class="nw-file-pill" ${attrs}><span class="nw-file-pill-path">${escapeHtml(safePath)}</span></a>`;
+        }
         const tag = openable ? 'button' : 'span';
         const typeAttr = openable ? 'type="button"' : '';
         return `<${tag} ${typeAttr} class="nw-file-pill" ${attrs}><span class="nw-file-pill-path">${escapeHtml(safePath)}</span></${tag}>`;
@@ -1986,10 +2828,167 @@
         return `<span class="nw-action-verb">${checkIcon}${escapeHtml(verb)}</span>${chip}`;
     }
 
+    // ── Plan checklist (live TODO list) ───────────────────────────────────────
+    let _currentPlanBlock = null;  // DOM node of the active plan card (for plan_update targets)
+    let _currentPlanItems = [];     // mirror of backend checklist so updates can re-render
+
+    function _planIconFor(status) {
+        if (status === 'done') {
+            return '<svg class="plan-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+        }
+        if (status === 'in_progress') {
+            return '<svg class="plan-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
+        }
+        return '<svg class="plan-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>';
+    }
+
+    function _normalizeChecklist(input) {
+        if (!Array.isArray(input)) { return []; }
+        return input.map(it => {
+            if (it && typeof it === 'object') {
+                return { text: String(it.text || ''), status: String(it.status || 'pending') };
+            }
+            return { text: String(it), status: 'pending' };
+        });
+    }
+
+    function _renderPlanItems(items) {
+        return items.map((it, i) => {
+            const cls = `plan-item plan-${it.status || 'pending'}`;
+            const text = (it.text || '').replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
+            return `<li class="${cls}" data-index="${i}">${_planIconFor(it.status)}<span class="plan-item-text">${text}</span></li>`;
+        }).join('');
+    }
+
+    function renderPlanChecklist(args) {
+        hideTypingIndicator();
+        finalizeStream();
+        const checklist = _normalizeChecklist(args.checklist);
+        const steps = Array.isArray(args.steps) ? args.steps : [];
+        const rationale = String(args.rationale || '');
+        _currentPlanItems = checklist;
+
+        const block = document.createElement('div');
+        block.className = 'msg nw-plan-block';
+        const stepsHtml = steps.length
+            ? `<div class="plan-section-label">Steps</div><ol class="plan-steps">${steps.map(s => `<li>${String(s).replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))}</li>`).join('')}</ol>`
+            : '';
+        const checklistHtml = checklist.length
+            ? `<div class="plan-section-label">Update Todos</div><ul class="plan-checklist">${_renderPlanItems(checklist)}</ul>`
+            : '';
+        const rationaleHtml = rationale
+            ? `<div class="plan-rationale">${rationale.replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))}</div>`
+            : '';
+        block.innerHTML = `
+            <div class="nw-plan-header"><span class="plan-title">Plan</span></div>
+            ${rationaleHtml}
+            ${checklistHtml}
+            ${stepsHtml}
+        `;
+        _groupAppend(block);
+        _currentPlanBlock = block;
+        scrollBottom();
+    }
+
+    // ── Scope brief (from scoping agent) ──────────────────────────────────────
+    // When scoping finishes, it calls finalize_scope(...). The action event
+    // lands here with tool='finalize_scope'. Render as a structured card so
+    // the user can see (and trust) what exploration is about to search for.
+    function renderScopeBrief(args) {
+        hideTypingIndicator();
+        finalizeStream();
+        const esc = (s) => String(s ?? '').replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
+        const pill       = esc(args.pill || 'general');
+        const q          = esc(args.research_question || '');
+        const keywords   = Array.isArray(args.keywords) ? args.keywords : [];
+        const yearFrom   = args.year_from;
+        const yearTo     = args.year_to;
+        const sort       = esc(args.sort || 'relevance');
+        const depth      = esc(args.depth || 'thorough');
+        const openAccess = !!args.open_access_only;
+        const notes      = esc(args.notes || '');
+
+        const kwChips = keywords.length
+            ? keywords.map(k => `<span class="scope-chip">${esc(k)}</span>`).join('')
+            : '<span class="scope-muted">(none)</span>';
+        const years = (yearFrom || yearTo)
+            ? `${yearFrom || '…'}–${yearTo || '…'}`
+            : 'any';
+        const pillLabel = pill.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+
+        const block = document.createElement('div');
+        block.className = 'msg nw-scope-block';
+        block.innerHTML = `
+            <div class="nw-scope-header">
+                <span class="scope-dot"></span>
+                <span class="scope-title">Research scope</span>
+                <span class="scope-pill">${esc(pillLabel)}</span>
+            </div>
+            ${q ? `<div class="scope-question">${q}</div>` : ''}
+            <div class="scope-fields">
+                <div class="scope-field">
+                    <div class="scope-field-label">Keywords</div>
+                    <div class="scope-field-value scope-field-chips">${kwChips}</div>
+                </div>
+                <div class="scope-field-grid">
+                    <div class="scope-field">
+                        <div class="scope-field-label">Years</div>
+                        <div class="scope-field-value">${esc(years)}</div>
+                    </div>
+                    <div class="scope-field">
+                        <div class="scope-field-label">Sort</div>
+                        <div class="scope-field-value">${sort}</div>
+                    </div>
+                    <div class="scope-field">
+                        <div class="scope-field-label">Depth</div>
+                        <div class="scope-field-value">${depth.replace(/_/g, ' ')}</div>
+                    </div>
+                    <div class="scope-field">
+                        <div class="scope-field-label">Access</div>
+                        <div class="scope-field-value">${openAccess ? 'open-access only' : 'any'}</div>
+                    </div>
+                </div>
+            </div>
+            ${notes ? `<div class="scope-notes"><div class="scope-field-label">Notes</div>${notes}</div>` : ''}
+            <div class="scope-hint">Exploration will now search this scope. Type below to adjust.</div>
+        `;
+        _groupAppend(block);
+        scrollBottom();
+    }
+
+    function applyPlanUpdate(args) {
+        const idx = Number(args.index);
+        const status = String(args.status || 'done');
+        // Prefer the authoritative checklist from the backend payload; fall back
+        // to local mutation if it wasn't included.
+        if (Array.isArray(args.checklist) && args.checklist.length) {
+            _currentPlanItems = _normalizeChecklist(args.checklist);
+        } else if (Number.isFinite(idx) && idx >= 0 && idx < _currentPlanItems.length) {
+            _currentPlanItems[idx] = { ..._currentPlanItems[idx], status };
+        } else {
+            return;
+        }
+        if (!_currentPlanBlock) {
+            // Plan_update arrived before plan — synthesize a minimal card so the
+            // UI still shows progress.
+            renderPlanChecklist({ checklist: _currentPlanItems });
+            return;
+        }
+        const list = _currentPlanBlock.querySelector('.plan-checklist');
+        if (list) {
+            list.innerHTML = _renderPlanItems(_currentPlanItems);
+        }
+        scrollBottom();
+    }
+
     function appendToolCall(_agent, tool, argsJson) {
         hideTypingIndicator();
         finalizeStream();
         resetNoteweaveEventDedup();
+
+        // Every tool call is persisted on disk so reopening a saved chat
+        // shows the full trail — even for tools we hide from the live UI.
+        _pushSessionMsg({ type: 'tool_call', tool, agent: _agent || '', args: argsJson });
 
         // Suppress tool calls that just duplicate the actual chat response
         const HIDDEN_TOOLS = ['chat', 'route_to_agent', 'ask_user', 'search_papers', 'search_datasets'];
@@ -2014,12 +3013,46 @@
 
         block.innerHTML = `<div class="nw-tool-row">${_renderToolActionRow(tool, argsJson, 'active')}</div>`;
 
+        // Expandable preview for write_file into .noteweave/ — we already have
+        // the content in argsJson, so offer a click-to-expand right under the
+        // saved chip instead of making the user open the file separately.
+        if (tool === 'write_file') {
+            try {
+                const parsed = JSON.parse(argsJson || '{}');
+                const p = String(parsed.path || '');
+                const content = String(parsed.content || '');
+                const isNoteweave = p.startsWith('.noteweave/');
+                if (isNoteweave && content.length > 200) {
+                    const fname = p.split('/').pop() || p;
+                    const previewChars = content.length;
+                    const safe = escapeHtml(content).replace(/\n/g, '<br>');
+                    const details = document.createElement('details');
+                    details.className = 'nw-saved-preview';
+                    details.innerHTML = `
+                        <summary class="nw-saved-preview-summary">
+                            <span class="nw-saved-preview-caret">▸</span>
+                            <span class="nw-saved-preview-label">Show saved content</span>
+                            <span class="nw-saved-preview-meta">${escapeHtml(fname)} · ${previewChars} chars</span>
+                        </summary>
+                        <div class="nw-saved-preview-body">${safe}</div>
+                    `;
+                    block.appendChild(details);
+                }
+            } catch { /* malformed JSON — skip preview */ }
+        }
+
         _groupAppend(block);
         _lastToolBlock = block;
         scrollBottom();
     }
 
     function appendToolResult(_tool, result) {
+        // Persist even when there is no active live tool card (the call may
+        // have been a hidden-tools-list entry). Tool name is preferred from
+        // the live block; fall back to the arg if provided.
+        const toolName = (_lastToolBlock && _lastToolBlock.getAttribute('data-tool')) || _tool || '';
+        _pushSessionMsg({ type: 'tool_result', tool: toolName, result: String(result || '') });
+
         if (!_lastToolBlock) { return; }
         const tool = _lastToolBlock.getAttribute('data-tool') || '';
         const argsJson = _lastToolBlock.dataset.argsJson || '';
@@ -2043,7 +3076,7 @@
                 <pre>${escapeHtml(content)}</pre>
             </div>`;
         _groupAppend(div);
-        currentSessionMsgs.push({ type: 'agent', agent: 'draft', text: `${title}\n${content}` });
+        _pushSessionMsg({ type: 'agent', agent: 'draft', text: `${title}\n${content}` });
         scrollBottom();
     }
 
@@ -2056,7 +3089,7 @@
                 rememberNoteweaveEvent(eventKey, element, _lastNoteweaveEventSessionIndex);
             }
         } else {
-            const sessionIndex = currentSessionMsgs.push({ type: 'system', text }) - 1;
+            const sessionIndex = _pushSessionMsg({ type: 'system', text });
             if (eventKey) {
                 rememberNoteweaveEvent(eventKey, element, sessionIndex);
             } else {
@@ -2104,7 +3137,7 @@
             <div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div>
             <div class="msg-body">completed</div>`;
         messagesEl.appendChild(div);
-        currentSessionMsgs.push({ type: 'system', text: 'completed' });
+        _pushSessionMsg({ type: 'system', text: 'completed' });
         scrollBottom();
     }
 
@@ -2115,7 +3148,7 @@
         const shouldFormat = shouldFormatRichText(text);
         if (shouldFormat) {
             div.className = 'msg nw-response';
-            div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="NoteWeave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(text)}</div>`;
+            div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(text)}</div>`;
         } else {
             div.className = 'msg system';
             div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
@@ -2136,18 +3169,36 @@
             requestLogin();
         });
         messagesEl.appendChild(div);
-        currentSessionMsgs.push({ type: 'system', text: text });
+        _pushSessionMsg({ type: 'system', text: text });
         scrollBottom();
     }
 
-    function appendErrorMessage(text) {
+    // Canonical user-facing message for any backend/api failure. Mirrors
+    // the backend's SAFE_USER_ERROR_MESSAGE constant in services/pipeline.py.
+    // We intentionally override whatever `text` was passed in — exception
+    // strings, prompt fragments, or LLM error bodies must never reach the
+    // user. Keep these two strings in sync if either changes.
+    const SAFE_USER_ERROR_HTML =
+        'There was an error on our side. Please contact ' +
+        '<a href="mailto:contact@noteweave.io">contact@noteweave.io</a> or ' +
+        '<a href="mailto:yashwardhan@resxiv.com">yashwardhan@resxiv.com</a> ' +
+        'with a screenshot.';
+    const SAFE_USER_ERROR_TEXT =
+        'There was an error on our side. Please contact ' +
+        'contact@noteweave.io or yashwardhan@resxiv.com with a screenshot.';
+
+    function appendErrorMessage(_text) {
+        // _text is logged for debugging but never rendered — see comment above.
+        if (_text) {
+            try { console.warn('[NW] backend error (suppressed):', String(_text).slice(0, 500)); } catch { /* noop */ }
+        }
         hideTypingIndicator();
         resetNoteweaveEventDedup();
         const div = document.createElement('div');
         div.className = 'msg error';
-        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
+        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body">${SAFE_USER_ERROR_HTML}</div>`;
         messagesEl.appendChild(div);
-        currentSessionMsgs.push({ type: 'system', text: `[error] ${text}` });
+        _pushSessionMsg({ type: 'system', text: `[error] ${SAFE_USER_ERROR_TEXT}` });
         scrollBottom();
     }
 
@@ -2240,11 +3291,260 @@
         scrollBottom();
     }
 
-    function scrollBottom() {
-        requestAnimationFrame(() => {
-            messagesEl.scrollTop = messagesEl.scrollHeight;
+    function scrollBottom(opts) {
+        const force = !!(opts && opts.force);
+        const instant = !!(opts && opts.instant);
+        // If the user has scrolled up to read earlier content, don't yank
+        // them back down. They opt back in by scrolling near the bottom.
+        // Callers that explicitly want to override (e.g. user sends a new
+        // message, "Resume from session" click) pass force:true.
+        if (!force && !_userAtBottom) { return; }
+        if (_scrollBottomRaf) {
+            cancelAnimationFrame(_scrollBottomRaf);
+        }
+        _scrollBottomRaf = requestAnimationFrame(() => {
+            _scrollBottomRaf = null;
+            messagesEl.scrollTo({
+                top: messagesEl.scrollHeight,
+                behavior: instant ? 'auto' : 'smooth',
+            });
         });
     }
+
+    // ── Paper analysis tray ──────────────────────────────────────────────────
+    // Loading bars per paper, docked above the input. Source of truth is a
+    // Map keyed by slug — backend emits paper_progress events with phase
+    // start|progress|done|error. Click a done bar → open the .md file.
+    const _paperTrayState = new Map();   // slug -> {title, percent, phase, mdPath}
+    let _paperTrayCollapsed = false;
+    // Debounce the render: deep_analysis_batch fires N "start" events
+    // within microseconds. Without coalescing the user briefly sees
+    // "0/1 done", then "0/2 done", etc. as papers spawn — visual noise.
+    // Wait 250ms after the last paper_progress event before painting so
+    // all spawn events from one batch coalesce into a single render.
+    let _paperTrayRenderTimer = null;
+    function _schedulePaperTrayRender() {
+        if (_paperTrayRenderTimer) { return; }
+        _paperTrayRenderTimer = setTimeout(() => {
+            _paperTrayRenderTimer = null;
+            renderPaperTray();
+        }, 250);
+    }
+    function handlePaperProgress(msg) {
+        const slug = msg && msg.slug;
+        if (!slug) { return; }
+        const prev = _paperTrayState.get(slug) || {};
+        const phase = msg.phase || prev.phase || 'progress';
+        // Percent is monotonic — never let a stale event reduce it.
+        const incomingPct = Math.max(0, Math.min(100, Number(msg.percent) || 0));
+        const percent = Math.max(prev.percent || 0, incomingPct);
+        _paperTrayState.set(slug, {
+            title: msg.title || prev.title || slug,
+            percent,
+            phase,
+            mdPath: msg.md_path || prev.mdPath || '',
+        });
+        // "done" / "error" are terminal — paint immediately so the user
+        // sees the checkmark / open link without delay. Spawn/progress
+        // events get debounced to avoid the 0/1 → 0/2 flicker.
+        if (phase === 'done' || phase === 'error') {
+            if (_paperTrayRenderTimer) {
+                clearTimeout(_paperTrayRenderTimer);
+                _paperTrayRenderTimer = null;
+            }
+            renderPaperTray();
+        } else {
+            _schedulePaperTrayRender();
+        }
+    }
+    function renderPaperTray() {
+        const tray = document.getElementById('paper-tray');
+        const list = document.getElementById('paper-tray-list');
+        const summaryEl = tray && tray.querySelector('.paper-tray-summary');
+        if (!tray || !list || !summaryEl) { return; }
+        if (_paperTrayState.size === 0) {
+            tray.classList.add('hidden');
+            list.innerHTML = '';
+            return;
+        }
+        tray.classList.remove('hidden');
+        // Summary line — "2 of 3 papers analyzed" or "Analyzing 3 papers"
+        let done = 0, errored = 0;
+        for (const v of _paperTrayState.values()) {
+            if (v.phase === 'done') { done++; }
+            else if (v.phase === 'error') { errored++; }
+        }
+        const total = _paperTrayState.size;
+        summaryEl.textContent = (done + errored === total)
+            ? `${done} of ${total} paper${total === 1 ? '' : 's'} analyzed${errored ? ` (${errored} failed)` : ''}`
+            : `Analyzing ${total} paper${total === 1 ? '' : 's'}… (${done}/${total} done)`;
+        // Body — one row per paper
+        const rows = [];
+        for (const [slug, v] of _paperTrayState.entries()) {
+            const isDone = v.phase === 'done';
+            const isError = v.phase === 'error';
+            const cls = ['paper-tray-row'];
+            if (isDone) { cls.push('done'); }
+            if (isError) { cls.push('error'); }
+            const pct = isError ? 100 : Math.round(v.percent);
+            const titleSafe = (v.title || '').replace(/[<>&"]/g, c =>
+                ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
+            const status = isError ? 'failed' : isDone ? 'open' : `${pct}%`;
+            rows.push(
+                `<div class="${cls.join(' ')}" data-slug="${slug}" data-md="${v.mdPath || ''}" data-done="${isDone ? '1' : '0'}" role="${isDone ? 'button' : 'status'}" tabindex="${isDone ? '0' : '-1'}" title="${isDone ? 'Open analysis' : titleSafe}">`
+                + `<div class="paper-tray-row-title">${titleSafe}</div>`
+                + `<div class="paper-tray-bar"><div class="paper-tray-bar-fill" style="width: ${pct}%"></div></div>`
+                + `<div class="paper-tray-row-status">${status}</div>`
+                + `</div>`
+            );
+        }
+        list.innerHTML = rows.join('');
+        list.classList.toggle('collapsed', _paperTrayCollapsed);
+        // Wire click handlers (re-bound on every render — cheap, N<=10)
+        list.querySelectorAll('.paper-tray-row').forEach(rowEl => {
+            const md = rowEl.getAttribute('data-md');
+            const isDone = rowEl.getAttribute('data-done') === '1';
+            if (!isDone || !md) { return; }
+            rowEl.addEventListener('click', () => {
+                vscode.postMessage({ type: 'open_file', path: md });
+            });
+            rowEl.addEventListener('keydown', e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    vscode.postMessage({ type: 'open_file', path: md });
+                }
+            });
+        });
+    }
+    // Tray collapse/expand toggle. Wire once on DOM ready.
+    function _wirePaperTray() {
+        const toggle = document.getElementById('paper-tray-toggle');
+        if (!toggle || toggle._nwWired) { return; }
+        toggle._nwWired = true;
+        toggle.addEventListener('click', () => {
+            _paperTrayCollapsed = !_paperTrayCollapsed;
+            toggle.setAttribute('aria-expanded', String(!_paperTrayCollapsed));
+            const tray = document.getElementById('paper-tray');
+            if (tray) { tray.classList.toggle('collapsed', _paperTrayCollapsed); }
+        });
+    }
+    _wirePaperTray();
+    // Clear the tray on session-clear / new chat. Hooked in when we find the
+    // /clear handler — for now expose a helper.
+    function clearPaperTray() {
+        _paperTrayState.clear();
+        _paperTrayCollapsed = false;
+        renderPaperTray();
+    }
+
+    // ── Context usage meter ──────────────────────────────────────────────────
+    // Tiny ring near the input. Backend emits `context_usage` after every
+    // LLM call with {tokens_used, tokens_limit, percent, compacting}. The
+    // ring fills clockwise, color goes amber at ≥75 (compaction trigger),
+    // and pulses while `compacting:true` is set.
+    const _CTX_RING_CIRCUMFERENCE = 37.7;  // 2π·r where r=6
+    function _formatTokens(n) {
+        if (!n) { return '0'; }
+        if (n >= 1000) { return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K`; }
+        return String(n);
+    }
+    function _updateCtxTooltip(pct, used, limit, compacting, isIdle) {
+        const root = document.getElementById('ctx-meter');
+        if (!root) { return; }
+        const tipBar = root.querySelector('.ctx-meter-tooltip-bar-fill');
+        const tipUsed = root.querySelector('.ctx-meter-tooltip-used');
+        const tipLimit = root.querySelector('.ctx-meter-tooltip-limit');
+        const tipStatus = root.querySelector('.ctx-meter-tooltip-status');
+        if (tipBar) { tipBar.style.width = `${pct}%`; }
+        if (tipUsed) { tipUsed.textContent = _formatTokens(used); }
+        if (tipLimit) {
+            tipLimit.textContent = limit ? `${_formatTokens(limit)} tokens` : '— tokens';
+        }
+        if (tipStatus) {
+            if (isIdle) {
+                tipStatus.textContent = 'Send a message to start tracking context usage.';
+            } else if (compacting) {
+                tipStatus.textContent = 'Summarizing older turns…';
+            } else {
+                const remaining = Math.max(0, 100 - pct);
+                tipStatus.textContent =
+                    `${remaining}% remaining until auto-compact.`;
+            }
+        }
+    }
+    function handleContextUsage(msg) {
+        const root = document.getElementById('ctx-meter');
+        const ring = root && root.querySelector('.ctx-meter-fill');
+        const pctEl = root && root.querySelector('.ctx-meter-pct');
+        if (!root || !ring || !pctEl) { return; }
+        const pct = Math.max(0, Math.min(100, Number(msg.percent) || 0));
+        const used = Number(msg.tokens_used) || 0;
+        const limit = Number(msg.tokens_limit) || 0;
+        const compacting = !!msg.compacting;
+        // Real data arrived — drop the idle state so the ring fills with
+        // the primary color instead of the muted outline.
+        root.classList.remove('hidden', 'idle');
+        const offset = _CTX_RING_CIRCUMFERENCE * (1 - pct / 100);
+        ring.style.strokeDashoffset = String(offset);
+        pctEl.textContent = `${pct}%`;
+        root.classList.toggle('warn', pct >= 75 && pct < 90);
+        root.classList.toggle('crit', pct >= 90);
+        root.classList.toggle('compacting', compacting);
+        _updateCtxTooltip(pct, used, limit, compacting, false);
+    }
+    function clearCtxMeter() {
+        // After a "+ New chat" / restore, drop back to the idle 0% state —
+        // the meter stays visible so the user can still hover or click to
+        // compact (no-op in idle), but it's clearly empty.
+        const root = document.getElementById('ctx-meter');
+        if (!root) { return; }
+        root.classList.remove('hidden', 'warn', 'crit', 'compacting');
+        root.classList.add('idle');
+        const ring = root.querySelector('.ctx-meter-fill');
+        const pctEl = root.querySelector('.ctx-meter-pct');
+        if (ring) { ring.style.strokeDashoffset = String(_CTX_RING_CIRCUMFERENCE); }
+        if (pctEl) { pctEl.textContent = '0%'; }
+        _updateCtxTooltip(0, 0, 0, false, true);
+    }
+    // First paint: prime the tooltip in idle state so a hover before any
+    // LLM call still shows useful copy instead of the empty static HTML.
+    _updateCtxTooltip(0, 0, 0, false, true);
+
+    // Click-to-compact — fires the `request_compact` message to the
+    // extension which forwards it to the backend. Disabled while idle
+    // (no usage to compact) and while already compacting.
+    document.getElementById('ctx-meter')?.addEventListener('click', () => {
+        const root = document.getElementById('ctx-meter');
+        if (!root) { return; }
+        if (root.classList.contains('idle') || root.classList.contains('compacting')) {
+            return;
+        }
+        vscode.postMessage({ type: 'request_compact' });
+        // Mark as compacting immediately for UX feedback — backend will
+        // also flip this when its compaction starts.
+        root.classList.add('compacting');
+        const tipStatus = root.querySelector('.ctx-meter-tooltip-status');
+        if (tipStatus) { tipStatus.textContent = 'Summarizing older turns…'; }
+    });
+
+    // Track whether the user is pinned near the bottom of the chat.
+    // Wire once after messagesEl exists. Listener is passive for perf —
+    // we only read scrollTop/scrollHeight, never preventDefault.
+    function _wireScrollTracking() {
+        if (!messagesEl || messagesEl._nwScrollTracked) { return; }
+        messagesEl._nwScrollTracked = true;
+        const recompute = () => {
+            const distFromBottom =
+                messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight;
+            _userAtBottom = distFromBottom <= _SCROLL_PIN_SLOP_PX;
+        };
+        messagesEl.addEventListener('scroll', recompute, { passive: true });
+        // Recompute on resize too — clientHeight changes when the input
+        // grows/shrinks, which can shift "near the bottom" boundary.
+        window.addEventListener('resize', recompute, { passive: true });
+        recompute();
+    }
+    _wireScrollTracking();
 
     // ── Dataset picker ────────────────────────────────────────────────────────
 
@@ -2385,22 +3685,41 @@
 
     const FILE_PATH_PATTERN = /(^|[^\w/.-])((?:~\/|\/|\.\.\/|\.\/)?(?:[\w.-]+\/)*[\w.-]+\.[\w-]{1,10})(?::(\d+)(?:-(\d+))?)?(?=$|[^\w/.-])/g;
 
+    function normalizeLooseFilePath(s) {
+        let t = String(s || '').trim();
+        if (!t) { return t; }
+        t = t.replace(/^\.\s+/, './');
+        t = t.replace(/\s+\.(md|markdown|txt|json|yaml|yml|toml|py|ts|tsx|js|jsx|mjs|c|h|cpp|hpp|cc|go|rs|java|rb|php|sql|swift|vue|xml|html|htm|css|scss|sh|ini|cfg|log)$/i, '.$1');
+        return t;
+    }
+
+    function looksLikeClickableFilePath(s) {
+        const n = normalizeLooseFilePath(s);
+        if (!n || n.length > 500 || /[\n\r<>|]/.test(String(s))) { return false; }
+        if (!/\.[a-z0-9]{1,14}$/i.test(n)) { return false; }
+        if (n.includes('/') || n.startsWith('.') || n.startsWith('~')) { return true; }
+        if (/^[A-Za-z]:[\\/]/.test(n)) { return true; }
+        if (/^[\w.-]+\.(md|markdown|txt|json|ya?ml|py|ts|tsx?|js|jsx|mjs|rs|go|java|rb|php|html?|css|sh)$/i.test(n)) { return true; }
+        return false;
+    }
+
     function createFileLink(match, prefix, filePath, lineStart, lineEnd) {
-        if (!filePath || /^https?:/i.test(filePath) || filePath.includes('@')) {
+        const normalizedPath = normalizeLooseFilePath(filePath);
+        if (!normalizedPath || /^https?:/i.test(normalizedPath) || normalizedPath.includes('@')) {
             return match;
         }
 
-        const hasDirectoryHint = filePath.includes('/') || filePath.startsWith('.') || filePath.startsWith('~');
-        const looksCodeLike = /\.(c|cc|cpp|cs|css|go|html|java|js|json|jsx|kt|mjs|md|php|py|rb|rs|scss|sh|sql|swift|tsx?|txt|vue|xml|yaml|yml)$/i.test(filePath);
+        const hasDirectoryHint = normalizedPath.includes('/') || normalizedPath.startsWith('.') || normalizedPath.startsWith('~');
+        const looksCodeLike = /\.(c|cc|cpp|cs|css|go|html|java|js|json|jsx|kt|mjs|md|php|py|rb|rs|scss|sh|sql|swift|tsx?|txt|vue|xml|yaml|yml)$/i.test(normalizedPath);
         if (!hasDirectoryHint && !looksCodeLike) {
             return match;
         }
 
         const start = lineStart ? parseInt(lineStart, 10) : 1;
         const end = lineEnd ? parseInt(lineEnd, 10) : start;
-        const label = `${filePath}${lineStart ? `:${lineStart}${lineEnd ? `-${lineEnd}` : ''}` : ''}`;
+        const label = `${normalizedPath}${lineStart ? `:${lineStart}${lineEnd ? `-${lineEnd}` : ''}` : ''}`;
 
-        return `${prefix}<a href="#" class="file-path-link" data-file-link="true" data-file-path="${escapeAttribute(filePath)}" data-line-start="${start}" data-line-end="${end}">${escapeHtml(label)}</a>`;
+        return `${prefix}<a href="#" class="file-path-link" data-file-link="true" data-file-path="${escapeAttribute(normalizedPath)}" data-line-start="${start}" data-line-end="${end}">${escapeHtml(label)}</a>`;
     }
 
     function autoLinkFilePaths(text) {
@@ -2446,19 +3765,59 @@
             return null;
         }
 
-        const bookSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
         const items = cleanedLines.map((line) => {
             const clean = line.replace(/^\d+[.)]\s+/, '');
             const title = formatInlineMarkdown(clean);
-            return `<li><span class="nw-paper-pill">${bookSvg}<span class="nw-paper-pill-title">${title}</span></span></li>`;
+            return `<li>${title}</li>`;
         });
         return `<ul class="paper-list">${items.join('')}</ul>`;
+    }
+
+    function _consolidatePaperMeta(lines) {
+        // Detect blocks like:
+        //   2025, arXiv:2504.09169
+        //   Link: https://arxiv.org/abs/2504.09169
+        // or:
+        //   2023
+        //   arXiv:2301.06474
+        //   Link: https://arxiv.org/abs/2301.06474
+        const joined = lines.join('\n');
+        // Find a URL in the block
+        const urlMatch = joined.match(/https?:\/\/[^\s]+/);
+        // Check if this looks like paper metadata (has year + arxiv/doi/link)
+        const hasYear = /\b(19|20)\d{2}\b/.test(joined);
+        const hasMeta = /\b(arxiv|doi|link|source|url)\b/i.test(joined);
+        if (!hasYear || !hasMeta) return null;
+        if (!urlMatch) {
+            // No URL found, check if it's just metadata without link
+            const arxivMatch = joined.match(/arXiv[:\s]*([\d.]+)/i);
+            if (arxivMatch) {
+                const url = `https://arxiv.org/abs/${arxivMatch[1]}`;
+                const linkSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
+                const display = `arxiv.org/abs/${arxivMatch[1]}`;
+                return `<p class="paper-meta">arXiv: <a class="nw-link-pill" href="${url}" target="_blank" rel="noopener noreferrer">${linkSvg}<span class="nw-link-pill-text">${escapeHtml(display)}</span></a></p>`;
+            }
+            return null;
+        }
+        const url = urlMatch[0].replace(/[).,;]+$/, '');
+        const display = url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+        const short = display.length > 50 ? display.slice(0, 47) + '\u2026' : display;
+        const linkSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
+        const isArxiv = /arxiv\.org/i.test(url);
+        const label = isArxiv ? 'arXiv' : 'Link';
+        return `<p class="paper-meta">${escapeHtml(label)}:\u00A0 <a class="nw-link-pill" href="${url}" target="_blank" rel="noopener noreferrer">${linkSvg}<span class="nw-link-pill-text">${escapeHtml(short)}</span></a></p>`;
     }
 
     function formatLeadLabel(text) {
         const match = String(text || '').match(/^([A-Za-z][A-Za-z\s]{1,30}):\s+(.+)$/);
         if (!match) {
             return formatInlineMarkdown(text);
+        }
+
+        // Suppress labels like "Link:", "arXiv:", "URL:" — just show the content
+        const label = match[1].trim().toLowerCase();
+        if (/^(link|arxiv|url|doi|source|paper|ref)$/i.test(label)) {
+            return formatInlineMarkdown(match[2]);
         }
 
         return `<span class="inline-label">${escapeHtml(match[1])}</span> ${formatInlineMarkdown(match[2])}`;
@@ -2503,7 +3862,13 @@
 
         html = html.replace(/`([^`]+)`/g, (_match, code) => {
             const token = `\u0002INLINE${placeholders.length}\u0002`;
-            placeholders.push(`<code>${code}</code>`);
+            const raw = String(code);
+            if (looksLikeClickableFilePath(raw)) {
+                const pathForOpen = normalizeLooseFilePath(raw);
+                placeholders.push(_filePillHtml(pathForOpen, true, true));
+            } else {
+                placeholders.push(`<code>${escapeHtml(raw)}</code>`);
+            }
             return token;
         });
 
@@ -2518,6 +3883,35 @@
         html = html.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
         html = autoLinkFilePaths(html);
 
+        // DOI identifiers — render as blue link pills that resolve via doi.org.
+        // Matches `doi:10.NNNN/…` with the standard DOI registrant prefix.
+        html = html.replace(
+            /(?:^|[^a-zA-Z0-9_\/])doi\s*[:\-]?\s*(10\.\d{4,9}\/[^\s<>"',()\[\]]+)/gi,
+            (full, doi) => {
+                const lead = /[a-zA-Z0-9_\/]/.test(full.charAt(0)) ? '' : full.charAt(0);
+                const url = `https://doi.org/${doi}`;
+                const svg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/></svg>';
+                const token = `INLINE${placeholders.length}`;
+                placeholders.push(`<a class="nw-link-pill nw-link-pill-doi" href="${url}" target="_blank" rel="noopener noreferrer">${svg}<span class="nw-link-pill-text">doi:${doi}</span></a>`);
+                return lead + token;
+            },
+        );
+
+        // arXiv IDs — match `arxiv:YYMM.NNNNN` (prefix required so we don't
+        // accidentally linkify arbitrary decimals like "2.5"). Version suffix optional.
+        html = html.replace(
+            /(?:^|[^a-zA-Z0-9])arxiv\s*[:\-]?\s*(\d{4}\.\d{4,5}(?:v\d+)?)/gi,
+            (full, aid) => {
+                const lead = /^arxiv/i.test(full) ? '' : full.charAt(0);
+                const clean = aid.replace(/v\d+$/, '');
+                const url = `https://arxiv.org/abs/${clean}`;
+                const svg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+                const token = `INLINE${placeholders.length}`;
+                placeholders.push(`<a class="nw-link-pill nw-link-pill-arxiv" href="${url}" target="_blank" rel="noopener noreferrer">${svg}<span class="nw-link-pill-text">arxiv:${aid}</span></a>`);
+                return lead + token;
+            },
+        );
+
         // Convert bare URLs into link pills
         html = html.replace(/(?:^|\s)(https?:\/\/[^\s<]+)/g, (_m, url) => {
             const display = url.replace(/^https?:\/\//, '').replace(/\/$/, '');
@@ -2531,13 +3925,42 @@
         return html.replace(/\u0002INLINE(\d+)\u0002/g, (_match, index) => placeholders[parseInt(index, 10)] || '');
     }
 
+    // Provider source chips — fusion's search_papers tool result prefixes
+    // each paper with "[source]" (e.g. "[openalex]", "[biorxiv]"). We don't
+    // want to teach markdown-it about those, so we swap them for styled
+    // chips in post-render HTML. Whitelist known sources so unrelated
+    // bracketed text (e.g. "[Fig 1]") isn't accidentally rewritten.
+    const _KNOWN_SOURCES = new Set([
+        'arxiv', 's2', 'openalex', 'pubmed', 'pubchem',
+        'europepmc', 'biorxiv', 'medrxiv', 'chemrxiv',
+        'huggingface', 'clinicaltrials', 'isrctn',
+    ]);
+    const _SOURCE_CHIP_RE = /\[([a-z]+)\]/g;
+
+    function _decorateSourceChips(html) {
+        if (!html) { return html; }
+        return html.replace(_SOURCE_CHIP_RE, (match, name) => {
+            if (!_KNOWN_SOURCES.has(name)) { return match; }
+            return `<span class="nw-source-chip src-${name}">${name}</span>`;
+        });
+    }
+
     function renderAssistantAnswer(text, options) {
         const opts = options || {};
         const extracted = extractTlDr(text);
-        const bodyHtml = renderFormattedMessage(extracted.content, { collapsibleHeadings: false });
+        let bodyHtml = renderFormattedMessage(extracted.content, { collapsibleHeadings: false });
+        bodyHtml = _decorateSourceChips(bodyHtml);
         const contentClass = opts.streaming ? 'answer-content answer-content-live' : 'answer-content';
-        const statusHtml = opts.streaming ? `<div class="answer-status-pill">${escapeHtml(opts.statusText || 'Thinking…')}</div>` : '';
-        return `${statusHtml}<div class="${contentClass}">${bodyHtml}</div>`;
+        const pillInner = typeof opts.statusText === 'string' && opts.statusText.length
+            ? escapeHtml(opts.statusText)
+            : '';
+        const statusHtml = opts.streaming
+            ? `<div class="answer-status-stack nw-streaming-wait" aria-hidden="true"><span class="answer-status-spinner"></span><div class="answer-status-pill nw-goofy-pill"><span class="nw-goofy-pill-text">${pillInner}</span></div></div>`
+            : '';
+        const streamBlock = opts.streaming
+            ? `<div class="nw-streaming-reply-shell"><div class="${contentClass}">${bodyHtml}</div></div>`
+            : `<div class="${contentClass}">${bodyHtml}</div>`;
+        return `${statusHtml}${streamBlock}`;
     }
 
     // ── LaTeX / KaTeX support ────────────────────────────────────────────────
@@ -2586,6 +4009,10 @@
         let normalized = String(text || '')
             .replace(/\r\n/g, '\n')
             .replace(/\r/g, '\n')
+            // Collapse any run of 2+ blank lines → exactly one blank line. LLMs
+            // often over-split paragraphs with \n\n\n\n which renders as huge
+            // gaps; one blank line is plenty of separation.
+            .replace(/\n{3,}/g, '\n\n')
             .trim();
 
         if (!normalized) {
@@ -2613,6 +4040,55 @@
             const id = _registerKatex(expr, false);
             return `\u0001K${id}\u0001`;
         });
+
+        // ── Renumber runs of "1." list items that were broken by blank lines ──
+        //
+        // LLMs frequently emit ordered lists as separate one-item lists
+        // (each item starts with "1." and is separated by a blank line), which
+        // Markdown renders as "1. ... 1. ... 1." instead of 1, 2, 3. We detect
+        // a run of such items at the same indent level (possibly with nested
+        // content between them) and rewrite the leading "1." → "2.", "3." etc.
+        //
+        // Heuristic: scan for standalone "<indent>1. text" lines where the
+        // next non-blank, same-indent top-level line is also "1. ...". Renumber
+        // those leaders. Also tolerates "1) ".
+        normalized = (function renumberBrokenLists(src) {
+            const rawLines = src.split('\n');
+            // Identify top-level numbered-list leaders (no leading indent
+            // beyond list's own level). Keep it simple: only rewrite runs that
+            // all share the same leading whitespace.
+            const leaderRe = /^(\s*)(\d+)([.)])\s+(.+)$/;
+            const leaderIdx = [];
+            for (let i = 0; i < rawLines.length; i++) {
+                const m = rawLines[i].match(leaderRe);
+                if (m) leaderIdx.push({ i, indent: m[1], num: m[2], sep: m[3], rest: m[4] });
+            }
+            // Group consecutive leaders (allowing any non-leader content
+            // between them — blank lines, sub-bullets, paragraphs) that share
+            // the same indent, then renumber if every leader in the group
+            // starts with "1" and there are 2+ of them.
+            const out = rawLines.slice();
+            let g = 0;
+            while (g < leaderIdx.length) {
+                let h = g;
+                while (
+                    h + 1 < leaderIdx.length
+                    && leaderIdx[h + 1].indent === leaderIdx[g].indent
+                ) h++;
+                const groupLen = h - g + 1;
+                if (groupLen >= 2) {
+                    const allOnes = leaderIdx.slice(g, h + 1).every(x => x.num === '1');
+                    if (allOnes) {
+                        for (let k = 0; k < groupLen; k++) {
+                            const L = leaderIdx[g + k];
+                            out[L.i] = `${L.indent}${k + 1}${L.sep} ${L.rest}`;
+                        }
+                    }
+                }
+                g = h + 1;
+            }
+            return out.join('\n');
+        })(normalized);
 
         const lines = normalized.split('\n');
         const BLOCK_START = /^(\s*)(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s?|-{3,}$|\*{3,}$|_{3,}$|<!--|\u0000CODE\d+\u0000)/;
@@ -2733,6 +4209,13 @@
             const paperList = maybeRenderPaperList(paraLines);
             if (paperList) {
                 appendPart(paperList);
+                continue;
+            }
+
+            // Consolidate paper metadata blocks: year + arXiv ID + Link URL → single "arXiv:" link line
+            const consolidated = _consolidatePaperMeta(paraLines);
+            if (consolidated) {
+                appendPart(consolidated);
                 continue;
             }
 

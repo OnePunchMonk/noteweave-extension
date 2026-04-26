@@ -5,7 +5,7 @@ import { FileSystemBridge } from './FileSystemBridge';
 import { BftsRunner } from './BftsRunner';
 
 /**
- * NoteWeave AgentClient — ReconnectingWSClient.
+ * Noteweave AgentClient — ReconnectingWSClient.
  *
  * This is the ONLY component that knows about connectivity. It reconnects with
  * exponential backoff. On every successful reconnect, the server sends a
@@ -23,6 +23,8 @@ export type BackendMessage =
     | { type: 'agent_switch';  agent: string; description: string }
     | { type: 'thought';       agent: string; text: string }
     | { type: 'action';        agent: string; tool: string; args: Record<string, any> }
+    | { type: 'permission_request'; agent: string; tool: string; args: Record<string, any>; summary: string }
+    | { type: 'chat_title'; title: string }
     | { type: 'stream';        agent: string; text: string }
     | { type: 'user_message';  text: string; source?: string }
     | { type: 'tool_call';     agent: string; tool: string; args: string }
@@ -51,6 +53,7 @@ const DISCONNECT_NOTIFY_THRESHOLD = 4;
 const BUFFERED_TYPES = new Set([
     'agent_switch', 'thought', 'action', 'stream', 'done', 'error',
     'user_message', 'draft_section', 'tool_call', 'tool_result', 'quota_exceeded',
+    'paper_progress', 'context_usage',
 ]);
 
 export class AgentClient {
@@ -264,8 +267,11 @@ export class AgentClient {
     }
 
     /** Start a pipeline run, or forward a mid-run interjection. */
-    async runPipeline(message: string, opts?: { interject?: boolean }): Promise<void> {
-        console.log(`[NW] runPipeline${opts?.interject ? ' (interject)' : ''}: ${message.slice(0, 80)}`);
+    async runPipeline(
+        message: string,
+        opts: { interject?: boolean; modelOverrides?: Record<string, string> } = {},
+    ): Promise<void> {
+        console.log(`[NW] runPipeline${opts.interject ? ' (interject)' : ''}: ${message.slice(0, 80)}`);
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
             const ok = await this.connectWs();
             if (!ok) {
@@ -278,8 +284,12 @@ export class AgentClient {
         // The interject flag tells the backend to route this message to the
         // answer queue (picked up by the running agent's interjection listener)
         // instead of spawning a fresh pipeline job.
-        this.sendWs({ type: 'message', text: message, interject: !!opts?.interject });
-        if (!opts?.interject) {
+        const payload: any = { type: 'message', text: message, interject: !!opts.interject };
+        if (opts.modelOverrides && Object.keys(opts.modelOverrides).length > 0) {
+            payload.model_overrides = opts.modelOverrides;
+        }
+        this.sendWs(payload);
+        if (!opts.interject) {
             this._pipelineActive = true;
         }
     }
@@ -299,7 +309,7 @@ export class AgentClient {
             if (foundStages.length > 0) {
                 lines.splice(1, 0, `**Prior work found:** ${foundStages.join(', ')}\n`);
             } else {
-                lines.splice(1, 0, '**Fresh workspace** — no prior NoteWeave context.\n');
+                lines.splice(1, 0, '**Fresh workspace** — no prior Noteweave context.\n');
             }
         } catch { /* non-critical */ }
         return lines.join('\n');
@@ -313,9 +323,31 @@ export class AgentClient {
         console.log(`[NW] sendApproval: ${decision}`);
         this.sendWs({ type: 'approval', decision });
     }
+    sendModeChange(mode: 'ask' | 'auto' | 'plan'): void {
+        console.log(`[NW] sendModeChange: ${mode}`);
+        this.sendWs({ type: 'mode_change', mode });
+    }
+    sendToolApproval(payload: { approved: boolean; tool: string; remember?: boolean; reason?: string }): void {
+        console.log(`[NW] sendToolApproval: tool=${payload.tool} approved=${payload.approved} remember=${!!payload.remember}`);
+        this.sendWs({
+            type: 'tool_approval',
+            approved: payload.approved,
+            tool: payload.tool,
+            remember: Boolean(payload.remember),
+            reason: payload.reason || '',
+        });
+    }
     sendStop(): void {
         console.log('[NW] sendStop');
         this.sendWs({ type: 'stop' }); this._pipelineActive = false;
+    }
+
+    /** Request immediate compaction of the conversation history. The
+     *  backend will summarize older turns into `session.state['history_summary']`
+     *  and emit a `context_usage` event so the meter drops back. */
+    sendCompactRequest(): void {
+        console.log('[NW] sendCompactRequest');
+        this.sendWs({ type: 'compact' });
     }
 
     /**
@@ -403,6 +435,18 @@ export class AgentClient {
                 const synthetic = { type: 'action', agent: pending.agent || 'system', tool: pending.tool, args: pending.args, _synthetic: true };
                 await this._handleMessage(synthetic);
             }
+            // If worker is blocked waiting for a user permission decision,
+            // re-surface the prompt to the UI.
+            if (pending?.kind === 'permission_request' && pending.tool) {
+                console.log(`[NW][msg] Re-surfacing pending permission_request: ${pending.tool}`);
+                this.onMessage({
+                    type: 'permission_request',
+                    agent: pending.agent || 'agent',
+                    tool: pending.tool,
+                    args: pending.args || {},
+                    summary: `Agent wants to call ${pending.tool}.`,
+                } as any);
+            }
 
             this.onMessage(msg);
             return;
@@ -470,6 +514,18 @@ export class AgentClient {
                 await this.fsBridge.writeFile(args.path, args.content);
                 this.sendWs({ type: 'observation', tool: 'write_file', result: JSON.stringify({ success: true }) });
                 this.onMessage({ type: 'tool_result', tool, result: `✓ Wrote ${args.path}` });
+            } catch (e) { this._reportToolFailure(tool, e); }
+            return;
+        }
+
+        if (tool === 'write_file_binary') {
+            // Strip content from the preview the UI sees — base64 blobs are huge.
+            const previewArgs = { path: args.path, size_b64: (args.content || '').length };
+            this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(previewArgs) });
+            try {
+                await this.fsBridge.writeFileBinary(args.path, args.content || '');
+                this.sendWs({ type: 'observation', tool: 'write_file_binary', result: JSON.stringify({ success: true }) });
+                this.onMessage({ type: 'tool_result', tool, result: `✓ Wrote ${args.path} (binary)` });
             } catch (e) { this._reportToolFailure(tool, e); }
             return;
         }

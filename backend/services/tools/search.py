@@ -196,7 +196,7 @@ async def _run_full_pipeline(session, brief_json: str = "") -> str:
     await _copy_results_to_client(session, records, instructions_md, str(query_session.session_id), orchestrator)
 
     paper_list = "\n".join(
-        f"  {i}. {p['title']} ({p.get('year', '?')})"
+        f"**{i}.** {p['title']} ({p.get('year', '?')})"
         for i, p in enumerate(session.state["papers"], 1)
     )
     return (

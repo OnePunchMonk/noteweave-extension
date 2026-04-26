@@ -1,4 +1,4 @@
-# NoteWeave
+# Noteweave
 
 AI-powered research assistant — from hypothesis to paper, automated.
 
@@ -10,7 +10,7 @@ AI-powered research assistant — from hypothesis to paper, automated.
 
 ## Overview
 
-NoteWeave is a multi-agent research platform that automates the full research lifecycle: literature search, hypothesis generation, experiment execution, paper drafting, and peer review. It consists of three frontends (VS Code extension, web dashboard, CLI) backed by a FastAPI server with Redis-based session management and an RQ worker that runs agent pipelines.
+Noteweave is a multi-agent research platform that automates the full research lifecycle: literature search, hypothesis generation, experiment execution, paper drafting, and peer review. It consists of three frontends (VS Code extension, web dashboard, CLI) backed by a FastAPI server with Redis-based session management and an RQ worker that runs agent pipelines.
 
 ```
 User -> Dashboard / Extension / CLI -> Backend -> OpenAI / Anthropic / S2 / arXiv
@@ -59,7 +59,7 @@ CLI:        noteweave login -> opens dashboard -> paste nw_ext_* -> stored in ~/
 | Frontend (Webapp) | Next.js 16 + React 19 + Tailwind + shadcn/ui |
 | Frontend (Extension) | VS Code Extension API + vanilla JS webview |
 | Frontend (CLI) | Python (click + websockets) |
-| LLMs | OpenAI (gpt-5.4-nano) + Anthropic (claude-sonnet-4-6) |
+| LLMs | OpenAI (gpt-5.4) + Anthropic (claude-sonnet-4-6) |
 | Search | Semantic Scholar + arXiv + Tavily |
 | Deploy | Railway (web + worker + Redis) |
 

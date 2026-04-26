@@ -1,0 +1,722 @@
+fusion_pills:
+  # Keep general as it's still used in other parts of the system
+  - key: general
+    label: General Research
+    providers:
+      openalex: []
+      arxiv: []
+      biorxiv: []
+      medrxiv: []
+      chemrxiv: []
+      pubmed: []
+      pubchem: []
+
+  # ============================================================================
+  # COMPUTATIONAL & INFORMATION SCIENCES
+  # ============================================================================
+
+  - key: artificial_intelligence
+    label: "Artificial Intelligence & Machine Learning"
+    providers:
+      _subdomains:
+        - Deep Learning & Neural Networks
+        - Computer Vision & Image Processing
+        - Natural Language Processing & Linguistics
+        - Reinforcement Learning & Robotics
+        - Explainable AI & AI Safety
+        - Generative Models & GANs
+        - Neural Architecture Search
+      openalex: "*"
+      arxiv:
+        - cs.AI
+        - cs.LG
+        - cs.CV
+        - cs.CL
+        - cs.NE
+        - cs.RO
+        - stat.ML
+      # s2 + huggingface are auto-added by fusion.py for AI queries.
+      # bio/med/chem rxiv intentionally omitted — they dilute AI search
+      # results with off-topic preprints. AI ⊂ {arxiv, openalex, s2, huggingface}.
+
+  - key: computer_science
+    label: "Computer Science & Software Engineering"
+    providers:
+      _subdomains:
+        - Software Engineering & Programming Languages
+        - Distributed Systems & Cloud Computing
+        - Databases & Information Systems
+        - Computer Networks & Security
+        - Human-Computer Interaction & UX
+        - Operating Systems & Architecture
+        - Algorithms & Data Structures
+        - Cryptography & Cybersecurity
+      openalex: "*"
+      arxiv:
+        - cs.SE
+        - cs.DC
+        - cs.OS
+        - cs.PL
+        - cs.AR
+        - cs.DS
+        - cs.DB
+        - cs.NI
+        - cs.CR
+        - cs.HC
+        - cs.SY
+        - cs.GT
+        - cs.IT
+        - eess.SY
+
+  - key: data_science
+    label: "Data Science & Analytics"
+    providers:
+      _subdomains:
+        - Big Data & Data Mining
+        - Statistical Learning & Inference
+        - Data Visualization & Visual Analytics
+        - Business Intelligence & Decision Support
+        - Bioinformatics & Computational Biology
+        - Social Network Analysis
+        - Time Series & Forecasting
+      openalex: "*"
+      arxiv:
+        - stat.*
+        - cs.LG
+        - cs.DB
+        - cs.IR
+        - cs.SI
+        - math.ST
+      biorxiv:
+        - bioinformatics
+        - systems-biology
+      medrxiv:
+        - Health Informatics
+        - Epidemiology
+
+  # ============================================================================
+  # LIFE SCIENCES & HEALTH
+  # ============================================================================
+
+  - key: molecular_cellular_biology
+    label: "Molecular & Cellular Biology"
+    providers:
+      _subdomains:
+        - Molecular Biology & Genetics
+        - Cell Biology & Signaling
+        - Biochemistry & Structural Biology
+        - Genomics & Proteomics
+        - Gene Expression & Regulation
+        - Synthetic Biology & Bioengineering
+        - CRISPR & Gene Editing
+      openalex: "*"
+      biorxiv:
+        - molecular-biology
+        - cell-biology
+        - biochemistry
+        - genetics
+        - genomics
+        - synthetic-biology
+        - biophysics
+      arxiv:
+        - q-bio.MN
+        - q-bio.SC
+        - q-bio.GN
+        - physics.bio-ph
+      chemrxiv:
+        - Biological and Medicinal Chemistry
+      pubmed: "*"
+      pubchem: "*"
+
+  - key: systems_biology
+    label: "Systems Biology & Computational Life Sciences"
+    providers:
+      _subdomains:
+        - Systems Biology & Network Biology
+        - Computational Biology & Bioinformatics
+        - Quantitative Biology & Mathematical Models
+        - Multi-omics Integration
+        - Metabolic Engineering
+        - Personalized Medicine & Precision Health
+      openalex: "*"
+      biorxiv:
+        - systems-biology
+        - bioinformatics
+        - genomics
+        - biophysics
+      arxiv:
+        - q-bio.*
+        - physics.bio-ph
+      medrxiv:
+        - Genetic and Genomic Medicine
+        - Health Informatics
+      pubmed: "*"
+
+  - key: ecology_evolution
+    label: "Ecology, Evolution & Environmental Biology"
+    providers:
+      _subdomains:
+        - Ecology & Ecosystems
+        - Evolutionary Biology & Phylogenetics
+        - Conservation Biology & Biodiversity
+        - Animal Behavior & Cognition
+        - Plant Biology & Botany
+        - Microbial Ecology
+        - Marine & Aquatic Biology
+      openalex: "*"
+      biorxiv:
+        - ecology
+        - evolutionary-biology
+        - animal-behavior-and-cognition
+        - plant-biology
+        - microbiology
+      arxiv:
+        - q-bio.PE
+        - q-bio.QM
+      pubmed: "*"
+
+  - key: neuroscience_cognition
+    label: "Neuroscience & Cognitive Science"
+    providers:
+      _subdomains:
+        - Neuroscience & Brain Imaging
+        - Cognitive Neuroscience & Psychology
+        - Computational Neuroscience
+        - Neurophysiology & Neuroanatomy
+        - Behavioral Neuroscience
+        - Neural Engineering & Brain-Computer Interfaces
+        - Consciousness Studies
+      openalex: "*"
+      biorxiv:
+        - neuroscience
+        - animal-behavior-and-cognition
+        - biophysics
+      medrxiv:
+        - Neurology
+        - Psychiatry and Clinical Psychology
+      arxiv:
+        - q-bio.NC
+        - q-bio.QM
+      chemrxiv:
+        - Biological and Medicinal Chemistry
+      pubmed: "*"
+
+  - key: immunology_microbiology
+    label: "Immunology, Microbiology & Infectious Disease"
+    providers:
+      _subdomains:
+        - Immunology & Immune System
+        - Microbiology & Virology
+        - Infectious Diseases & Epidemiology
+        - Vaccines & Immunotherapy
+        - Host-Pathogen Interactions
+        - Antimicrobial Resistance
+      openalex: "*"
+      biorxiv:
+        - immunology
+        - microbiology
+      medrxiv:
+        - Allergy and Immunology
+        - Infectious Diseases (except HIV/AIDS)
+        - HIV/AIDS
+        - Epidemiology
+      pubmed: "*"
+
+  - key: cancer_oncology
+    label: "Cancer Biology & Oncology"
+    providers:
+      _subdomains:
+        - Cancer Biology & Tumor Microenvironment
+        - Medical Oncology & Cancer Treatment
+        - Radiation Oncology
+        - Immunotherapy & CAR-T Therapy
+        - Cancer Genomics & Precision Oncology
+        - Drug Discovery & Development
+      openalex: "*"
+      biorxiv:
+        - cancer-biology
+      medrxiv:
+        - Oncology
+      chemrxiv:
+        - Biological and Medicinal Chemistry
+      pubmed: "*"
+
+  - key: clinical_medicine
+    label: "Clinical Medicine & Healthcare"
+    providers:
+      _subdomains:
+        - Internal Medicine & Primary Care
+        - Surgery & Surgical Specialties
+        - Cardiology & Cardiovascular Disease
+        - Pediatrics & Child Health
+        - Obstetrics & Gynecology
+        - Emergency Medicine & Critical Care
+        - Radiology & Medical Imaging
+        - Anesthesiology & Pain Medicine
+      openalex: "*"
+      medrxiv:
+        - Cardiovascular Medicine
+        - Surgery
+        - Pediatrics
+        - Obstetrics and Gynecology
+        - Emergency Medicine
+        - Intensive Care and Critical Care Medicine
+        - Radiology and Imaging
+        - Anesthesia
+        - Pain Medicine
+        - Primary Care Research
+      arxiv:
+        - physics.med-ph
+      pubmed: "*"
+
+  - key: mental_health
+    label: "Mental Health & Psychiatry"
+    providers:
+      _subdomains:
+        - Psychiatry & Mental Disorders
+        - Clinical Psychology & Psychotherapy
+        - Addiction Medicine & Substance Abuse
+        - Child & Adolescent Psychiatry
+        - Neuropsychiatry
+        - Mental Health Policy & Services
+      openalex: "*"
+      medrxiv:
+        - Psychiatry and Clinical Psychology
+        - Addiction Medicine
+        - Neurology
+      biorxiv:
+        - neuroscience
+      pubmed: "*"
+
+  - key: public_health
+    label: "Public Health & Epidemiology"
+    providers:
+      _subdomains:
+        - Epidemiology & Disease Prevention
+        - Global Health & Health Equity
+        - Health Policy & Health Systems
+        - Environmental Health & Occupational Medicine
+        - Nutrition & Dietetics
+        - Health Economics & Outcomes Research
+        - Digital Health & Telemedicine
+      openalex: "*"
+      medrxiv:
+        - Public and Global Health
+        - Epidemiology
+        - Health Policy
+        - Health Systems and Quality Improvement
+        - Health Economics
+        - Occupational and Environmental Health
+        - Nutrition
+        - Health Informatics
+      pubmed: "*"
+
+  - key: pharmacology_drug_development
+    label: "Pharmacology & Drug Development"
+    providers:
+      _subdomains:
+        - Pharmacology & Drug Action
+        - Drug Discovery & Medicinal Chemistry
+        - Clinical Trials & Drug Development
+        - Toxicology & Drug Safety
+        - Pharmacogenomics & Personalized Medicine
+        - Pharmaceutical Sciences
+      openalex: "*"
+      biorxiv:
+        - pharmacology-and-toxicology
+      medrxiv:
+        - Pharmacology and Therapeutics
+        - Toxicology
+      chemrxiv:
+        - Biological and Medicinal Chemistry
+      pubmed: "*"
+      pubchem: "*"
+
+  # ============================================================================
+  # PHYSICAL SCIENCES
+  # ============================================================================
+
+  - key: physics
+    label: "Physics & Fundamental Science"
+    providers:
+      _subdomains:
+        - Quantum Physics & Quantum Computing
+        - Particle Physics & High Energy Physics
+        - Nuclear Physics
+        - General Relativity & Cosmology
+        - Condensed Matter Physics
+        - Atomic, Molecular & Optical Physics
+        - Plasma Physics
+        - Biophysics
+      openalex: "*"
+      arxiv:
+        - physics.*
+        - quant-ph
+        - hep-ph
+        - hep-ex
+        - hep-th
+        - hep-lat
+        - nucl-ex
+        - nucl-th
+        - gr-qc
+        - cond-mat.*
+
+  - key: astronomy_astrophysics
+    label: "Astronomy & Astrophysics"
+    providers:
+      _subdomains:
+        - Astrophysics & Cosmology
+        - Exoplanets & Planetary Science
+        - Stellar & Solar Physics
+        - Galaxies & Large-Scale Structure
+        - Gravitational Waves & Black Holes
+        - Astrobiology
+        - Space Instrumentation
+      openalex: "*"
+      arxiv:
+        - astro-ph.*
+
+  - key: chemistry
+    label: "Chemistry & Chemical Sciences"
+    providers:
+      _subdomains:
+        - Organic Chemistry & Synthesis
+        - Inorganic & Coordination Chemistry
+        - Physical Chemistry & Chemical Physics
+        - Analytical Chemistry & Instrumentation
+        - Computational Chemistry & Theory
+        - Biochemistry
+        - Catalysis & Reaction Mechanisms
+        - Green Chemistry & Sustainable Synthesis
+      openalex: "*"
+      chemrxiv:
+        - Organic Chemistry
+        - Inorganic Chemistry
+        - Physical Chemistry
+        - Analytical Chemistry
+        - Theoretical and Computational Chemistry
+        - Catalysis
+      arxiv:
+        - physics.chem-ph
+      biorxiv:
+        - biochemistry
+      pubchem: "*"
+
+  - key: materials_science
+    label: "Materials Science & Engineering"
+    providers:
+      _subdomains:
+        - Materials Synthesis & Characterization
+        - Nanomaterials & Nanotechnology
+        - Electronic & Optical Materials
+        - Biomaterials & Biomedical Materials
+        - Polymers & Soft Matter
+        - Metals & Alloys
+        - Ceramics & Composites
+        - 2D Materials & Quantum Materials
+      openalex: "*"
+      chemrxiv:
+        - Materials Science
+        - Materials Chemistry
+        - Nanoscience
+        - Polymer Science
+      arxiv:
+        - cond-mat.mtrl-sci
+        - cond-mat.mes-hall
+        - cond-mat.soft
+        - cond-mat.supr-con
+
+  - key: mathematics
+    label: "Mathematics & Mathematical Sciences"
+    providers:
+      _subdomains:
+        - Pure Mathematics & Algebra
+        - Analysis & Differential Equations
+        - Geometry & Topology
+        - Number Theory & Cryptography
+        - Applied Mathematics & Modeling
+        - Computational Mathematics
+        - Mathematical Physics
+        - Discrete Mathematics & Combinatorics
+      openalex: "*"
+      arxiv:
+        - math.*
+        - cs.DM
+        - cs.CC
+
+  - key: statistics
+    label: "Statistics & Probability"
+    providers:
+      _subdomains:
+        - Mathematical Statistics & Theory
+        - Bayesian Statistics & Methods
+        - Statistical Computing & Machine Learning
+        - Biostatistics & Clinical Trials
+        - Time Series & Econometrics
+        - Spatial Statistics & Geostatistics
+        - Causal Inference
+      openalex: "*"
+      arxiv:
+        - stat.*
+        - math.ST
+        - math.PR
+
+  # ============================================================================
+  # ENGINEERING & APPLIED SCIENCES
+  # ============================================================================
+
+  - key: electrical_computer_engineering
+    label: "Electrical & Computer Engineering"
+    providers:
+      _subdomains:
+        - Signal Processing & Communications
+        - Power Systems & Smart Grids
+        - Microelectronics & VLSI Design
+        - Control Systems & Automation
+        - Embedded Systems & IoT
+        - Photonics & Optoelectronics
+        - Quantum Engineering
+      openalex: "*"
+      arxiv:
+        - eess.*
+        - cs.SY
+      chemrxiv:
+        - Materials Science
+
+  - key: mechanical_aerospace
+    label: "Mechanical & Aerospace Engineering"
+    providers:
+      _subdomains:
+        - Mechanical Design & Manufacturing
+        - Aerospace & Aeronautical Engineering
+        - Robotics & Mechatronics
+        - Fluid Mechanics & CFD
+        - Thermodynamics & Heat Transfer
+        - Structural Mechanics & FEA
+        - Space Systems & Satellite Technology
+      openalex: "*"
+      arxiv:
+        - physics.flu-dyn
+        - cs.RO
+        - physics.app-ph
+
+  - key: chemical_bioengineering
+    label: "Chemical & Bioengineering"
+    providers:
+      _subdomains:
+        - Chemical Engineering & Process Design
+        - Bioengineering & Biotechnology
+        - Tissue Engineering & Regenerative Medicine
+        - Biochemical Engineering
+        - Food Engineering & Technology
+        - Pharmaceutical Engineering
+      openalex: "*"
+      chemrxiv:
+        - Chemical Engineering and Industrial Chemistry
+        - Agriculture and Food Chemistry
+      biorxiv:
+        - synthetic-biology
+        - bioengineering
+
+  - key: civil_environmental_engineering
+    label: "Civil & Environmental Engineering"
+    providers:
+      _subdomains:
+        - Structural Engineering & Construction
+        - Transportation Engineering & Urban Planning
+        - Water Resources & Hydraulics
+        - Environmental Engineering & Remediation
+        - Geotechnical Engineering
+        - Sustainable Infrastructure
+      openalex: "*"
+      arxiv:
+        - physics.geo-ph
+
+  - key: energy_technology
+    label: "Energy & Sustainable Technology"
+    providers:
+      _subdomains:
+        - Renewable Energy (Solar, Wind, Hydro)
+        - Energy Storage & Batteries
+        - Nuclear Energy & Fusion
+        - Fuel Cells & Hydrogen Technology
+        - Smart Grids & Energy Systems
+        - Carbon Capture & Climate Technology
+        - Energy Policy & Economics
+      openalex: "*"
+      chemrxiv:
+        - Energy
+        - Catalysis
+      arxiv:
+        - physics.app-ph
+        - eess.SY
+        - cond-mat.mtrl-sci
+
+  # ============================================================================
+  # EARTH, ENVIRONMENT & PLANETARY SCIENCES
+  # ============================================================================
+
+  - key: earth_sciences
+    label: "Earth Sciences & Geosciences"
+    providers:
+      _subdomains:
+        - Geology & Geophysics
+        - Oceanography & Marine Science
+        - Atmospheric Science & Meteorology
+        - Hydrology & Water Cycle
+        - Paleoclimatology & Paleontology
+        - Seismology & Natural Hazards
+        - Remote Sensing & GIS
+      openalex: "*"
+      arxiv:
+        - physics.geo-ph
+        - physics.ao-ph
+        - astro-ph.EP
+
+  - key: climate_environment
+    label: "Climate Change & Environmental Science"
+    providers:
+      _subdomains:
+        - Climate Science & Modeling
+        - Environmental Chemistry & Pollution
+        - Ecosystem Science & Services
+        - Biodiversity & Conservation
+        - Sustainability Science
+        - Environmental Policy & Management
+        - Climate Adaptation & Mitigation
+      openalex: "*"
+      chemrxiv:
+        - Earth, Space, and Environmental Chemistry
+        - Agriculture and Food Chemistry
+      arxiv:
+        - physics.ao-ph
+      biorxiv:
+        - ecology
+      medrxiv:
+        - Occupational and Environmental Health
+        - Public and Global Health
+
+  - key: agriculture_food
+    label: "Agriculture, Food Science & Technology"
+    providers:
+      _subdomains:
+        - Crop Science & Agronomy
+        - Animal Science & Veterinary Medicine
+        - Food Science & Technology
+        - Agricultural Engineering & Precision Farming
+        - Soil Science & Plant Nutrition
+        - Sustainable Agriculture & Agroecology
+      openalex: "*"
+      chemrxiv:
+        - Agriculture and Food Chemistry
+      biorxiv:
+        - plant-biology
+
+  # ============================================================================
+  # SOCIAL SCIENCES & HUMANITIES
+  # ============================================================================
+
+  - key: economics_finance
+    label: "Economics & Finance"
+    providers:
+      _subdomains:
+        - Microeconomics & Macroeconomics
+        - Financial Economics & Markets
+        - Econometrics & Quantitative Finance
+        - Behavioral Economics
+        - Development Economics
+        - Health Economics & Policy
+        - Environmental & Resource Economics
+      openalex: "*"
+      arxiv:
+        - q-fin.*
+        - econ.*
+      medrxiv:
+        - Health Economics
+
+  - key: social_sciences
+    label: "Social Sciences & Policy"
+    providers:
+      _subdomains:
+        - Sociology & Social Networks
+        - Political Science & Governance
+        - Education & Learning Sciences
+        - Science & Technology Studies
+        - Communication & Media Studies
+        - Human Geography & Urban Studies
+        - Public Policy & Administration
+      openalex: "*"
+      arxiv:
+        - physics.soc-ph
+        - cs.CY
+      medrxiv:
+        - Health Policy
+        - Medical Ethics
+        - Medical Education
+
+  - key: psychology_behavior
+    label: "Psychology & Behavioral Sciences"
+    providers:
+      _subdomains:
+        - Cognitive Psychology
+        - Social Psychology
+        - Developmental Psychology
+        - Organizational Behavior
+        - Human Factors & Ergonomics
+        - Behavioral Economics & Decision Making
+      openalex: "*"
+      medrxiv:
+        - Psychiatry and Clinical Psychology
+      biorxiv:
+        - animal-behavior-and-cognition
+
+  # ============================================================================
+  # CROSS-CUTTING & EMERGING
+  # ============================================================================
+
+  - key: interdisciplinary
+    label: "Interdisciplinary & Emerging Research"
+    providers:
+      _subdomains:
+        - Complex Systems & Network Science
+        - Science of Science & Scientometrics
+        - Quantum Information & Computing
+        - Bio-inspired & Soft Robotics
+        - Science Communication & Outreach
+        - Open Science & Research Methods
+        - Citizen Science & Participatory Research
+      openalex: "*"
+      biorxiv:
+        - scientific-communication-and-education
+      chemrxiv:
+        - Theoretical and Computational Chemistry
+      arxiv:
+        - cs.CY
+        - cs.ET
+        - physics.soc-ph
+      medrxiv:
+        - Medical Education
+        - Medical Ethics
+
+  - key: education_training
+    label: "Education, Training & Research Methods"
+    providers:
+      _subdomains:
+        - STEM Education & Pedagogy
+        - Medical Education & Training
+        - Online Learning & EdTech
+        - Research Methods & Reproducibility
+        - Science Communication
+        - Curriculum Development
+        - Assessment & Evaluation
+      openalex: "*"
+      biorxiv:
+        - scientific-communication-and-education
+      chemrxiv:
+        - Chemical Education
+      arxiv:
+        - physics.ed-ph
+      medrxiv:
+        - Medical Education
+        - Health Systems and Quality Improvement
+

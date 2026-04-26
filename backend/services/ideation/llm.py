@@ -1,11 +1,11 @@
 """
 noteweave/llm.py
 ────────────────
-Unified LLM helpers for NoteWeave.
+Unified LLM helpers for Noteweave.
 
 Backend is selected at CLI startup via NOTEWEAVE_BACKEND env var:
   NOTEWEAVE_BACKEND=opensource   →  Ollama (local, curl-based, existing path)
-  NOTEWEAVE_BACKEND=closesource  →  OpenAI gpt-5.4-nano (general) + Anthropic claude-sonnet-4-6 (coding)
+  NOTEWEAVE_BACKEND=closesource  →  OpenAI gpt-5.4 (general) + Anthropic claude-sonnet-4-6 (coding)
 
 All public functions keep the same signature so callers don't change:
   get_response_from_llm(prompt, client, model, system_message, ...) -> (str, history)
@@ -65,7 +65,7 @@ AVAILABLE_LLMS_OPENSOURCE = [
 
 # Close-source: OpenAI + Anthropic
 AVAILABLE_LLMS_CLOSESOURCE = [
-    "openai/gpt-5.4-nano",        # general: routing, ideation, writeup, chat, vision, extractor
+    "openai/gpt-5.4",        # general: routing, ideation, writeup, chat, vision, extractor
     "anthropic/claude-sonnet-4-6", # coding agent (BFTS)
 ]
 
@@ -162,7 +162,7 @@ def _openai_chat(
     temperature: float = 1.0,
     format_schema: dict | None = None,
 ) -> str:
-    """Call OpenAI gpt-5.4-nano with streaming. Tokens printed to stderr as they arrive."""
+    """Call OpenAI gpt-5.4 with streaming. Tokens printed to stderr as they arrive."""
     from services.ideation.backends.openai_backend import (
         _get_sync_client,
         OPENAI_GENERAL_MODEL,
@@ -378,7 +378,7 @@ def create_client(model: str) -> tuple[Any, str]:
     """
     backend = _current_backend()
     if backend == "closesource":
-        print(f"[close-source] Using OpenAI gpt-5.4-nano (general) / Anthropic claude-sonnet-4-6 (coding).")
+        print(f"[close-source] Using OpenAI gpt-5.4 (general) / Anthropic claude-sonnet-4-6 (coding).")
         return None, model
     else:
         if not model.startswith("ollama/"):

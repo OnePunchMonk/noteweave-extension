@@ -56,7 +56,7 @@ def decode_jwt(token: str) -> dict:
         if "sub" not in payload or "email" not in payload:
             # Log the payload keys to help diagnose what token was sent
             logger.warning("JWT missing required fields. Keys present: %s", list(payload.keys()))
-            raise AuthError("Invalid token format: not a NoteWeave JWT")
+            raise AuthError("Invalid token format: not a Noteweave JWT")
         return {
             "user_id": payload["sub"],
             "email": payload["email"],
@@ -97,11 +97,11 @@ async def send_verification_email(to_email: str, code: str) -> None:
         return
 
     msg = EmailMessage()
-    msg["Subject"] = f"NoteWeave — Verification code: {code}"
+    msg["Subject"] = f"Noteweave — Verification code: {code}"
     msg["From"] = s.smtp_from
     msg["To"] = to_email
     msg.set_content(
-        f"Your NoteWeave verification code is:\n\n"
+        f"Your Noteweave verification code is:\n\n"
         f"  {code}\n\n"
         f"This code expires in 10 minutes.\n"
         f"If you didn't request this, ignore this email."

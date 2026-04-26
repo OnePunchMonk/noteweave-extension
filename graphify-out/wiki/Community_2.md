@@ -1,50 +1,53 @@
 # Community 2
 
-> 110 nodes · cohesion 0.04
+> 160 nodes
 
 ## Key Concepts
 
-- **AsyncSessionStore** (38 connections) — `backend/core/session_store.py`
-- **SyncSessionStore** (29 connections) — `backend/core/session_store.py`
-- **RedisSession** (21 connections) — `backend/core/session.py`
-- **WebSocketBridge** (18 connections) — `backend/core/session.py`
-- **session.py** (15 connections) — `backend/core/session.py`
-- **session_store.py** (15 connections) — `backend/core/session_store.py`
-- **.disconnect_client()** (10 connections) — `backend/core/session_store.py`
-- **._get_redis()** (9 connections) — `backend/core/session.py`
-- **._publish()** (8 connections) — `backend/core/session.py`
-- **buffer_key()** (8 connections) — `backend/core/session_store.py`
-- **.update_runtime()** (7 connections) — `backend/core/session_store.py`
-- **runtime_key()** (7 connections) — `backend/core/session_store.py`
-- **job_key()** (6 connections) — `backend/core/session_store.py`
-- **._wait_for_reconnect()** (5 connections) — `backend/core/session.py`
-- **.append_event()** (5 connections) — `backend/core/session_store.py`
-- **.get_snapshot()** (5 connections) — `backend/core/session_store.py`
-- **.initialize_session()** (5 connections) — `backend/core/session_store.py`
-- **state_key()** (5 connections) — `backend/core/session_store.py`
-- **._is_client_connected()** (4 connections) — `backend/core/session.py`
-- **active_key()** (4 connections) — `backend/core/session_store.py`
-- **.clear_pending()** (4 connections) — `backend/core/session_store.py`
-- **.push_answer()** (4 connections) — `backend/core/session_store.py`
-- **.push_observation()** (4 connections) — `backend/core/session_store.py`
-- **.set_pending()** (4 connections) — `backend/core/session_store.py`
-- **cancelled_key()** (4 connections) — `backend/core/session_store.py`
-- *... and 85 more nodes in this community*
+- **main.py** (150 connections) — `backend/services/deep_analysis/main.py`
+- **escapeHtml()** (24 connections) — `frontend/extension/media/main.js`
+- **scrollBottom()** (21 connections) — `frontend/extension/media/main.js`
+- **finalizeStream()** (15 connections) — `frontend/extension/media/main.js`
+- **_pushSessionMsg()** (12 connections) — `frontend/extension/media/main.js`
+- **resetNoteweaveEventDedup()** (12 connections) — `frontend/extension/media/main.js`
+- **_repl()** (11 connections) — `frontend/cli/noteweave_cli/main.py`
+- **appendUserMessage()** (11 connections) — `frontend/extension/media/main.js`
+- **appendStream()** (11 connections) — `frontend/extension/media/main.js`
+- **appendToolCall()** (10 connections) — `frontend/extension/media/main.js`
+- **renderAssistantAnswer()** (10 connections) — `frontend/extension/media/main.js`
+- **startNewSession()** (8 connections) — `frontend/extension/media/main.js`
+- **hideTypingIndicator()** (8 connections) — `frontend/extension/media/main.js`
+- **_groupAppend()** (8 connections) — `frontend/extension/media/main.js`
+- **appendAgentMessage()** (8 connections) — `frontend/extension/media/main.js`
+- **_renderToolActionRow()** (8 connections) — `frontend/extension/media/main.js`
+- **renderPlanChecklist()** (8 connections) — `frontend/extension/media/main.js`
+- **renderFormattedMessage()** (8 connections) — `frontend/extension/media/main.js`
+- **showTypingIndicator()** (7 connections) — `frontend/extension/media/main.js`
+- **appendAgentSwitch()** (7 connections) — `frontend/extension/media/main.js`
+- **_appendAgentMsgEl()** (7 connections) — `frontend/extension/media/main.js`
+- **appendSystemMessage()** (7 connections) — `frontend/extension/media/main.js`
+- **_appendSystemMsgEl()** (7 connections) — `frontend/extension/media/main.js`
+- **restoreSession()** (6 connections) — `frontend/extension/media/main.js`
+- **sendMessage()** (6 connections) — `frontend/extension/media/main.js`
+- *... and 135 more nodes in this community*
 
 ## Relationships
 
-- No strong cross-community connections detected
+- [[Community 12]] (9 shared connections)
+- [[Community 0]] (1 shared connections)
+- [[Community 30]] (1 shared connections)
 
 ## Source Files
 
-- `backend/core/session.py`
-- `backend/core/session_store.py`
-- `backend/jobs/pipeline_job.py`
+- `backend/main.py`
+- `backend/services/deep_analysis/main.py`
+- `frontend/cli/noteweave_cli/main.py`
+- `frontend/extension/media/main.js`
 
 ## Audit Trail
 
-- EXTRACTED: 366 (85%)
-- INFERRED: 63 (15%)
+- EXTRACTED: 730 (99%)
+- INFERRED: 9 (1%)
 - AMBIGUOUS: 0 (0%)
 
 ---

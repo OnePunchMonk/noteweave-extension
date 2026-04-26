@@ -364,6 +364,8 @@ def run_enhanced_two_pass(
     output_dir: str | Path = "outputs/enhanced_two_pass",
     max_tokens: int = DEFAULT_MAX_TOKENS,
     patterns_markdown_path: str | Path | None = None,
+    persona_override: str | None = None,
+    pass2_on_chunk=None,
 ) -> dict[str, Any]:
     from services.llm.llm_provider import LLMProvider
 
@@ -387,16 +389,23 @@ def run_enhanced_two_pass(
     )
 
     # ── PASS 1: abstract only → persona ──────────────────────────────────────
-    logger.info("PASS 1 (abstract → persona) | hash=%s | model=%s/%s", paper_hash, provider, model)
-    p1_user = PASS1_USER_TEMPLATE.format(title=title, abstract=abstract)
+    # If caller provided a domain-specific persona, skip Pass 1 entirely.
+    # Saves one LLM call; keeps tone consistent across papers in the same pill.
     t0 = time.time()
-    persona_text = llm.complete(
-        system=PASS1_SYSTEM,
-        user=p1_user,
-        call_label="enhanced_two_pass_p1",
-    )
-    pass1_elapsed = round(time.time() - t0, 2)
-    logger.info("PASS 1 done: %d chars in %.1fs", len(persona_text), pass1_elapsed)
+    if persona_override and persona_override.strip():
+        persona_text = persona_override.strip()
+        pass1_elapsed = 0.0
+        logger.info("PASS 1 skipped — using persona_override (%d chars)", len(persona_text))
+    else:
+        logger.info("PASS 1 (abstract → persona) | hash=%s | model=%s/%s", paper_hash, provider, model)
+        p1_user = PASS1_USER_TEMPLATE.format(title=title, abstract=abstract)
+        persona_text = llm.complete(
+            system=PASS1_SYSTEM,
+            user=p1_user,
+            call_label="enhanced_two_pass_p1",
+        )
+        pass1_elapsed = round(time.time() - t0, 2)
+        logger.info("PASS 1 done: %d chars in %.1fs", len(persona_text), pass1_elapsed)
 
     # ── PASS 2: persona in system + full paper in user ────────────────────────
     logger.info("PASS 2 (full paper review) starting ...")
@@ -419,11 +428,22 @@ def run_enhanced_two_pass(
 
     p2_user = PASS2_USER_TEMPLATE.format(title=title, paper_text=paper_text, patterns_block=patterns_block)
     t1 = time.time()
-    review_text = llm.complete(
-        system=p2_system,
-        user=p2_user,
-        call_label="enhanced_two_pass_p2",
-    )
+    # Pass 2 is the longest single LLM wait in the pipeline. Stream it when
+    # the caller passes a callback — the webview gets the review materialize
+    # live rather than a 15-20s blank wait.
+    if pass2_on_chunk is not None and callable(pass2_on_chunk):
+        review_text = llm.complete_stream(
+            system=p2_system,
+            user=p2_user,
+            on_chunk=pass2_on_chunk,
+            call_label="enhanced_two_pass_p2",
+        )
+    else:
+        review_text = llm.complete(
+            system=p2_system,
+            user=p2_user,
+            call_label="enhanced_two_pass_p2",
+        )
     pass2_elapsed = round(time.time() - t1, 2)
     total_elapsed = round(time.time() - t0, 2)
     logger.info("PASS 2 done: %d chars in %.1fs | total %.1fs", len(review_text), pass2_elapsed, total_elapsed)

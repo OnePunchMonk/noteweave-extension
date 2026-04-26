@@ -1,18 +1,19 @@
 # Community 28
 
-> 9 nodes · cohesion 0.33
+> 10 nodes
 
 ## Key Concepts
 
-- **draft_tools.py** (8 connections) — `backend/services/tools/draft_tools.py`
-- **_assemble_and_compile()** (4 connections) — `backend/services/tools/draft_tools.py`
-- **_extract_stdout()** (3 connections) — `backend/services/tools/draft_tools.py`
-- **_fix_references()** (3 connections) — `backend/services/tools/draft_tools.py`
-- **services/tools/draft_tools.py — Draft writing tools: write_section, assemble_and** (2 connections) — `backend/services/tools/draft_tools.py`
-- **_sanitize_latex()** (2 connections) — `backend/services/tools/draft_tools.py`
-- **assemble_and_compile_tool()** (1 connections) — `backend/services/tools/draft_tools.py`
-- **_write_section()** (1 connections) — `backend/services/tools/draft_tools.py`
-- **write_section_tool()** (1 connections) — `backend/services/tools/draft_tools.py`
+- **dedupe.py** (6 connections) — `backend/services/search/fusion/dedupe.py`
+- **_dedup_key()** (5 connections) — `backend/services/search/fusion/dedupe.py`
+- **dedupe_papers()** (4 connections) — `backend/services/search/fusion/dedupe.py`
+- **_score()** (3 connections) — `backend/services/search/fusion/dedupe.py`
+- **_norm_title()** (2 connections) — `backend/services/search/fusion/dedupe.py`
+- **_first_author()** (2 connections) — `backend/services/search/fusion/dedupe.py`
+- **services/search/fusion/dedupe.py — DOI / arXiv-id / title-author dedupe.  Papers** (1 connections) — `backend/services/search/fusion/dedupe.py`
+- **Return a stable dedup key, strongest identifier wins.      Priority: DOI > arXiv** (1 connections) — `backend/services/search/fusion/dedupe.py`
+- **Higher score = more info; used to prefer the 'better' copy on collision.** (1 connections) — `backend/services/search/fusion/dedupe.py`
+- **Return deduped list; on collision, keep the copy with the most fields.      Pres** (1 connections) — `backend/services/search/fusion/dedupe.py`
 
 ## Relationships
 
@@ -20,12 +21,12 @@
 
 ## Source Files
 
-- `backend/services/tools/draft_tools.py`
+- `backend/services/search/fusion/dedupe.py`
 
 ## Audit Trail
 
-- EXTRACTED: 24 (96%)
-- INFERRED: 1 (4%)
+- EXTRACTED: 26 (100%)
+- INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 
 ---

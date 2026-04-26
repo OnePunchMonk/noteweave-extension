@@ -1,38 +1,49 @@
 # Community 15
 
-> 16 nodes · cohesion 0.20
+> 28 nodes
 
 ## Key Concepts
 
-- **llm.py** (10 connections) — `backend/services/ideation/llm.py`
-- **_current_backend()** (5 connections) — `backend/services/ideation/llm.py`
-- **get_batch_responses_from_llm()** (5 connections) — `backend/services/ideation/llm.py`
-- **get_structured_response_from_llm()** (5 connections) — `backend/services/ideation/llm.py`
-- **_ollama_chat()** (5 connections) — `backend/services/ideation/llm.py`
-- **_openai_chat()** (4 connections) — `backend/services/ideation/llm.py`
-- **create_client()** (3 connections) — `backend/services/ideation/llm.py`
-- **get_response_from_llm()** (2 connections) — `backend/services/ideation/llm.py`
-- **_gpu_env_for_model()** (2 connections) — `backend/services/ideation/llm.py`
-- **extract_json_between_markers()** (1 connections) — `backend/services/ideation/llm.py`
-- **noteweave/llm.py ──────────────── Unified LLM helpers for NoteWeave.  Backend is** (1 connections) — `backend/services/ideation/llm.py`
-- **Call Ollama /api/chat via streaming curl. Returns full response string.** (1 connections) — `backend/services/ideation/llm.py`
-- **Call OpenAI gpt-5.4-nano with streaming. Tokens printed to stderr as they arrive** (1 connections) — `backend/services/ideation/llm.py`
-- **Read the backend from env (can be changed at startup by CLI).** (1 connections) — `backend/services/ideation/llm.py`
-- **Call LLM with a Pydantic schema for structured output.     - Ollama: uses `forma** (1 connections) — `backend/services/ideation/llm.py`
-- **Create a placeholder client for the given model name.     For close-source mode,** (1 connections) — `backend/services/ideation/llm.py`
+- **AppConfig** (16 connections) — `backend/services/llm/config.py`
+- **LLMModelConfig** (13 connections) — `backend/services/llm/config.py`
+- **llm_provider.py** (8 connections) — `backend/services/llm/llm_provider.py`
+- **.complete_stream()** (7 connections) — `backend/services/llm/llm_provider.py`
+- **.complete()** (6 connections) — `backend/services/llm/llm_provider.py`
+- **._dispatch()** (4 connections) — `backend/services/llm/llm_provider.py`
+- **._log_usage()** (4 connections) — `backend/services/llm/llm_provider.py`
+- **.complete_raw()** (3 connections) — `backend/services/llm/llm_provider.py`
+- **core/llm_provider.py ==================== Unified, provider-agnostic LLM client.** (3 connections) — `backend/services/llm/llm_provider.py`
+- **Activate per-call token logging for the current async/thread context.** (3 connections) — `backend/services/llm/llm_provider.py`
+- **Deactivate token logging.** (3 connections) — `backend/services/llm/llm_provider.py`
+- **Provider-agnostic text completion client.      Instantiate via from_config() for** (3 connections) — `backend/services/llm/llm_provider.py`
+- **Single system+user turn with automatic retry.          Returns:             Raw** (3 connections) — `backend/services/llm/llm_provider.py`
+- **Single-prompt completion (no system/user split).         Useful for providers th** (3 connections) — `backend/services/llm/llm_provider.py`
+- **Streaming variant: fires `on_chunk(str)` for each text delta, then         retur** (3 connections) — `backend/services/llm/llm_provider.py`
+- **Route to the appropriate provider implementation.** (3 connections) — `backend/services/llm/llm_provider.py`
+- **Append one JSON line to runs/<session_id>/llm_usage.jsonl if context is set.** (3 connections) — `backend/services/llm/llm_provider.py`
+- **.get_api_key()** (2 connections) — `backend/services/llm/config.py`
+- **set_usage_context()** (2 connections) — `backend/services/llm/llm_provider.py`
+- **clear_usage_context()** (2 connections) — `backend/services/llm/llm_provider.py`
+- **._stream_openai()** (2 connections) — `backend/services/llm/llm_provider.py`
+- **._stream_anthropic()** (2 connections) — `backend/services/llm/llm_provider.py`
+- **Create an LLMProvider from AppConfig + LLMModelConfig.          Resolves API key** (2 connections) — `backend/services/llm/llm_provider.py`
+- **Configuration for a single LLM provider/model pair.** (1 connections) — `backend/services/llm/config.py`
+- **Top-level configuration for the entire pipeline.      All modules receive this (** (1 connections) — `backend/services/llm/config.py`
+- *... and 3 more nodes in this community*
 
 ## Relationships
 
-- No strong cross-community connections detected
+- [[Community 0]] (17 shared connections)
 
 ## Source Files
 
-- `backend/services/ideation/llm.py`
+- `backend/services/llm/config.py`
+- `backend/services/llm/llm_provider.py`
 
 ## Audit Trail
 
-- EXTRACTED: 48 (100%)
-- INFERRED: 0 (0%)
+- EXTRACTED: 62 (59%)
+- INFERRED: 43 (41%)
 - AMBIGUOUS: 0 (0%)
 
 ---

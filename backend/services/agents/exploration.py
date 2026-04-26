@@ -25,6 +25,7 @@ from services.tools.exploration_tools import (
     search_papers_tool,
     download_and_read_tool,
     deep_analysis_tool,
+    deep_analysis_batch_tool,
     write_instructions_tool,
 )
 
@@ -50,6 +51,7 @@ class ExplorationAgent(ReACTAgent):
         self.register_tool(search_papers_tool(self.name))
         self.register_tool(download_and_read_tool(self.name))
         self.register_tool(deep_analysis_tool(self.name))
+        self.register_tool(deep_analysis_batch_tool(self.name))
         self.register_tool(write_instructions_tool(self.name))
 
     async def _load_brief_from_context(self) -> dict:
@@ -83,6 +85,44 @@ class ExplorationAgent(ReACTAgent):
                 f"Proceed with search, analysis, or instruction generation as appropriate."
             )
 
+        # Scope brief from the scoping agent — drives pill, keywords, year
+        # filters, depth, persona. Inject it prominently so the exploration
+        # LLM doesn't waste a turn re-asking.
+        scope = self.session.state.get("scope_brief") or {}
+        if scope.get("pill"):
+            # Mirror the pill into current_pill so search_papers picks it up
+            # as the default without the LLM having to remember to pass it.
+            self.session.state.setdefault("current_pill", scope.get("pill"))
+            task = (
+                f"{task}\n\n"
+                f"Scope brief (from scoping agent — already finalized):\n"
+                f"```json\n{json.dumps(scope, indent=2, default=str)}\n```\n"
+                f"You have everything you need. Do NOT ask clarifying questions. "
+                f"Steps:\n"
+                f"1. Call search_papers with pill='{scope.get('pill')}', "
+                f"your own query (synthesize from research_question + keywords), "
+                f"and year_from/year_to if the brief specifies them.\n"
+                f"2. Based on `depth`:\n"
+                f"     - quick_scan → list papers, then finish.\n"
+                f"     - thorough → download_and_read the top 2-3, then deep_analysis_batch on all of them in ONE call.\n"
+                f"     - E3_on_top_papers → download_and_read top 5, then deep_analysis_batch on all 5 in ONE call.\n"
+                f"3. Pass pill='{scope.get('pill')}' so the reviewer persona matches.\n"
+                f"   Always prefer `deep_analysis_batch(titles=[...])` over multiple "
+                f"`deep_analysis(title=...)` calls when you have 2+ papers — batch runs them in parallel.\n"
+                f"4. Optionally call write_instructions to produce a plan.\n"
+                f"\n"
+                f"IMPORTANT — end-of-turn rules:\n"
+                f"- After you present your final reply to the user (the paper list "
+                f"or analysis summary), call `finish` IMMEDIATELY on the same turn. "
+                f"Do not loop back through search_papers / deep_analysis again "
+                f"unless the user explicitly asks for more.\n"
+                f"- DO NOT call write_file for files under `.noteweave/` — the "
+                f"backend writes context_exploration.md automatically after you "
+                f"return. Calling write_file yourself duplicates the work and "
+                f"duplicates the answer in the UI.\n"
+                f"- Never restate the same paper list twice in one response."
+            )
+
         # Inject existing state summary
         state_summary_parts = []
         found = self.session.state.get("found_papers", [])
@@ -104,6 +144,7 @@ class ExplorationAgent(ReACTAgent):
 
         return AgentResult(output={
             "brief": self.session.state.get("brief", {}),
+            "scope_brief": self.session.state.get("scope_brief", {}),
             "requirements": self.session.state.get("requirements", ""),
             "papers": self.session.state.get("papers", []),
             "paper_records": self.session.state.get("paper_records", []),
@@ -148,11 +189,19 @@ class ExplorationAgent(ReACTAgent):
                     lines.append(f"   {abstract[:200]}...")
                 lines.append("")
 
+        if analyses:
+            lines.append(f"## Deep analyses ({len(analyses)} paper(s))")
+            lines.append(
+                "See [`.noteweave/analysis.md`](analysis.md) for the master "
+                "index with excerpts and links to each per-paper "
+                "`papers/<slug>/analysis.md`.\n"
+            )
+
         if instructions:
             lines.append("## Experimental Plan (preview)")
             lines.append(instructions[:5000])
             if len(instructions) > 5000:
-                lines.append(f"\n... (truncated, {len(instructions)} chars)")
+                lines.append(f"\n... (truncated, {len(instructions)} chars — see `.noteweave/instructions.md`)")
 
         exploration_content = "\n".join(lines)
         try:
@@ -209,6 +258,60 @@ class ExplorationAgent(ReACTAgent):
                 await self.session.send_action(self.name, "write_file", {
                     "path": ".noteweave/context_hypothesis.md",
                     "content": "\n".join(hypo_lines),
+                })
+                await self.session.wait_observation("write_file", timeout=10)
+            except Exception:
+                pass
+
+        # --- Write .noteweave/analysis.md (parent index of per-paper analyses) ---
+        # One-stop read for the Coding agent: links to every per-paper
+        # analysis.md, plus inlined excerpts so a skim gives enough context
+        # without having to open N files.
+        if analyses:
+            from services.search.models import PaperRecord
+
+            parent_lines = [
+                f"<!-- Updated: {datetime.now().isoformat()} -->",
+                "# Research Analysis — Master Index\n",
+                f"Generated by exploration agent. {len(analyses)} paper(s) deeply analyzed.\n",
+            ]
+
+            if brief.get("system_description"):
+                parent_lines.append("## Research goal")
+                parent_lines.append(f"> {brief.get('system_description', '')}\n")
+
+            parent_lines.append("## Per-paper analyses (full files)")
+            for title in analyses.keys():
+                slug = PaperRecord.slug_from_title(title)
+                parent_lines.append(f"- [{title}](papers/{slug}/analysis.md)")
+            parent_lines.append("")
+
+            parent_lines.append("## Inline excerpts")
+            parent_lines.append(
+                "_First 1500 chars of each analysis. Read the linked file "
+                "above for the full deep-analysis._\n"
+            )
+            for title, review_text in analyses.items():
+                slug = PaperRecord.slug_from_title(title)
+                parent_lines.append(f"### {title}")
+                parent_lines.append(f"**Full analysis:** [`.noteweave/papers/{slug}/analysis.md`](papers/{slug}/analysis.md)\n")
+                excerpt = (review_text or "").strip()
+                if len(excerpt) > 1500:
+                    excerpt = excerpt[:1500].rstrip() + f"\n\n_... (truncated — {len(review_text)} chars total in the linked file)_"
+                parent_lines.append(excerpt)
+                parent_lines.append("")
+
+            if instructions:
+                parent_lines.append("## Experimental plan")
+                parent_lines.append(
+                    "See [`.noteweave/instructions.md`](instructions.md) for the "
+                    "full plan synthesized from these analyses.\n"
+                )
+
+            try:
+                await self.session.send_action(self.name, "write_file", {
+                    "path": ".noteweave/analysis.md",
+                    "content": "\n".join(parent_lines),
                 })
                 await self.session.wait_observation("write_file", timeout=10)
             except Exception:

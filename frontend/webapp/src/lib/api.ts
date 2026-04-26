@@ -82,6 +82,12 @@ export async function getActivity(token: string) {
   );
 }
 
+export async function getExtensionStatus(token: string) {
+  return api<{ connected: boolean; last_seen: string | null }>(
+    "/users/me/extension-status", { token },
+  );
+}
+
 export async function changePlan(token: string, plan: string) {
   return api<{ plan: string; tokens_limit: number; message: string }>(
     "/users/me/plan", { method: "POST", body: { plan }, token },

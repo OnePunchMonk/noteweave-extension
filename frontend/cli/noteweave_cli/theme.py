@@ -1,5 +1,5 @@
 """
-theme.py — NoteWeave CLI brand colors, Rich theme, and welcome banner.
+theme.py — Noteweave CLI brand colors, Rich theme, and welcome banner.
 
 Rosemary/terracotta palette — matches the VS Code extension (media/style.css).
 """
@@ -43,7 +43,7 @@ NW_THEME = Theme({
 })
 
 # ── Pixel-art mascot — wave creature ─────────────────────────────────────────
-# A small pixel-art soundwave character matching the NoteWeave wave icon
+# A small pixel-art soundwave character matching the Noteweave wave icon
 
 MASCOT = """\
         ╭╮
@@ -63,7 +63,7 @@ def print_welcome(console, user_email: str = "", plan: str = "") -> None:
     if user_email:
         left.append("  Welcome back!\n", style=f"bold {CREAM}")
     else:
-        left.append("  Welcome to NoteWeave!\n", style=f"bold {CREAM}")
+        left.append("  Welcome to Noteweave!\n", style=f"bold {CREAM}")
     left.append("\n")
     for line in MASCOT.splitlines():
         left.append(f"   {line}\n", style=PRIMARY_LT)
@@ -95,7 +95,7 @@ def print_welcome(console, user_email: str = "", plan: str = "") -> None:
 
     console.print(Panel(
         grid,
-        title=f"[bold {PRIMARY}]NoteWeave[/] [{MUTED}]v{VERSION}[/]",
+        title=f"[bold {PRIMARY}]Noteweave[/] [{MUTED}]v{VERSION}[/]",
         border_style=PRIMARY,
         padding=(1, 2),
     ))
