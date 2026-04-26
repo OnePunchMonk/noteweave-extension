@@ -1,48 +1,48 @@
 # Community 8
 
-> 50 nodes · cohesion 0.07
+> 75 nodes
 
 ## Key Concepts
 
-- **RunStorage** (24 connections) — `backend/services/llm/storage.py`
-- **.get_run_dir()** (9 connections) — `backend/services/llm/storage.py`
-- **.get_stage_dir()** (9 connections) — `backend/services/llm/storage.py`
-- **.get_manifest()** (8 connections) — `backend/services/llm/storage.py`
-- **.update_manifest()** (7 connections) — `backend/services/llm/storage.py`
-- **._write_json()** (7 connections) — `backend/services/llm/storage.py`
-- **storage.py** (6 connections) — `backend/services/llm/storage.py`
-- **.get_run_summary()** (6 connections) — `backend/services/llm/storage.py`
-- **.mark_stage_complete()** (6 connections) — `backend/services/llm/storage.py`
-- **._read_json()** (6 connections) — `backend/services/llm/storage.py`
-- **.to_dict()** (5 connections) — `backend/services/llm/storage.py`
-- **.create_run()** (5 connections) — `backend/services/llm/storage.py`
-- **RunManifest** (4 connections) — `backend/services/llm/storage.py`
-- **.get_next_continuation_number()** (4 connections) — `backend/services/llm/storage.py`
-- **.list_runs()** (4 connections) — `backend/services/llm/storage.py`
-- **.load_brief()** (4 connections) — `backend/services/llm/storage.py`
-- **.load_stage_json()** (4 connections) — `backend/services/llm/storage.py`
-- **.save_brief()** (4 connections) — `backend/services/llm/storage.py`
-- **.save_continuation()** (4 connections) — `backend/services/llm/storage.py`
-- **.save_stage_json()** (4 connections) — `backend/services/llm/storage.py`
-- **.save_stage_markdown()** (4 connections) — `backend/services/llm/storage.py`
-- **from_dict()** (3 connections) — `backend/services/llm/storage.py`
-- **.list_stage_files()** (3 connections) — `backend/services/llm/storage.py`
-- **.load_stage_markdown()** (3 connections) — `backend/services/llm/storage.py`
-- **.mark_run_status()** (3 connections) — `backend/services/llm/storage.py`
-- *... and 25 more nodes in this community*
+- **handler()** (37 connections) — `frontend/extension/media/katex/katex.min.js`
+- **to** (27 connections) — `frontend/extension/media/katex/katex.min.js`
+- **Zn** (25 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.fetch()** (16 connections) — `frontend/extension/media/katex/katex.min.js`
+- **Kr()** (15 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.consume()** (14 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.parseGroup()** (14 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.parseExpression()** (13 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.future()** (11 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.expandOnce()** (11 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.consumeSpaces()** (11 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.scanArgument()** (10 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.has()** (9 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.parseGroupOfType()** (9 connections) — `frontend/extension/media/katex/katex.min.js`
+- **m()** (8 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.consumeArg()** (8 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.expect()** (8 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.parseAtom()** (8 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.parseStringGroup()** (8 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.parseSizeGroup()** (8 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.parseArgumentGroup()** (8 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.endGroup()** (7 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.popToken()** (7 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.parse()** (7 connections) — `frontend/extension/media/katex/katex.min.js`
+- **.subparse()** (7 connections) — `frontend/extension/media/katex/katex.min.js`
+- *... and 50 more nodes in this community*
 
 ## Relationships
 
-- No strong cross-community connections detected
+- [[Community 4]] (39 shared connections)
 
 ## Source Files
 
-- `backend/services/llm/storage.py`
+- `frontend/extension/media/katex/katex.min.js`
 
 ## Audit Trail
 
-- EXTRACTED: 171 (99%)
-- INFERRED: 1 (1%)
+- EXTRACTED: 491 (100%)
+- INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 
 ---

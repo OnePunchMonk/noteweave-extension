@@ -1,22 +1,25 @@
 # Community 20
 
-> 13 nodes · cohesion 0.22
+> 16 nodes
 
 ## Key Concepts
 
-- **voice.py** (7 connections) — `frontend/cli/noteweave_cli/voice.py`
-- **record_and_transcribe()** (7 connections) — `frontend/cli/noteweave_cli/voice.py`
-- **_find_recorder()** (3 connections) — `frontend/cli/noteweave_cli/voice.py`
-- **_start_recording()** (3 connections) — `frontend/cli/noteweave_cli/voice.py`
-- **_stop_recording()** (3 connections) — `frontend/cli/noteweave_cli/voice.py`
-- **_transcribe()** (3 connections) — `frontend/cli/noteweave_cli/voice.py`
-- **_cleanup()** (2 connections) — `frontend/cli/noteweave_cli/voice.py`
-- **voice.py — Voice recording and transcription for the CLI.  Mirrors the VS Code e** (1 connections) — `frontend/cli/noteweave_cli/voice.py`
-- **Detect available audio recorder: arecord or ffmpeg.** (1 connections) — `frontend/cli/noteweave_cli/voice.py`
-- **Start recording audio to a WAV file.** (1 connections) — `frontend/cli/noteweave_cli/voice.py`
-- **Gracefully stop the recording process.** (1 connections) — `frontend/cli/noteweave_cli/voice.py`
-- **Send WAV file to backend /transcribe and return text.** (1 connections) — `frontend/cli/noteweave_cli/voice.py`
-- **Interactive voice recording flow:     1. Check for recorder availability     2.** (1 connections) — `frontend/cli/noteweave_cli/voice.py`
+- **openai_backend.py** (9 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **_get_sync_client()** (5 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **call_openai_vision()** (4 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **call_openai_chat()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **call_openai_chat_async()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **get_openai_structured()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **_encode_image()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **stream_openai_chat()** (3 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **_get_async_client()** (2 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **noteweave/backends/openai_backend.py ──────────────────────────────────── OpenAI** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **Sync OpenAI chat call. Returns full content string.     If stream=True, prints t** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **Async OpenAI chat call (used by extractor for concurrent paragraph condensation)** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **Call OpenAI with JSON schema enforcement via response_format.     Returns (valid** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **Convert image file to base64 JPEG string.** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **Vision call via OpenAI. Images are embedded as base64 data URIs.     Returns (co** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
+- **Stream OpenAI chat response token-by-token.     Writes tokens to stderr (same pa** (1 connections) — `backend/services/ideation/backends/openai_backend.py`
 
 ## Relationships
 
@@ -24,11 +27,11 @@
 
 ## Source Files
 
-- `frontend/cli/noteweave_cli/voice.py`
+- `backend/services/ideation/backends/openai_backend.py`
 
 ## Audit Trail
 
-- EXTRACTED: 34 (100%)
+- EXTRACTED: 42 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

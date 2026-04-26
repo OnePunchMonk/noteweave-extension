@@ -22,12 +22,20 @@ class OrchestratorAgent(ReACTAgent):
     max_iterations = 25
     static_prompt = ORCHESTRATOR_STATIC
     enable_bash = False
-    enable_read_file = False
+    enable_read_file = True   # list/read/grep workspace so orchestrator can inspect prior stage artifacts
     enable_write_file = False
     enable_plan = True  # orchestrator may still want a live checklist for multi-step routing
 
     def __init__(self, session) -> None:
         super().__init__(session)
+        # Orchestrator only makes routing decisions — it never writes long
+        # answers, never analyzes papers. Use the cheapest gpt-5 model so
+        # auto-mode routing is near-free. Picker doesn't expose this; it's
+        # internal. If the user already pinned an override (unusual but
+        # possible via a future power-user surface), respect that.
+        if not self.model_id:
+            self.model_id = "gpt-5-nano"
+            self.llm_provider = "openai"
         self._agent_registry: dict = {}
 
         # route_to_agent needs custom execute (accesses agent registry)
@@ -77,3 +85,57 @@ class OrchestratorAgent(ReACTAgent):
         )
         full_task = f"User message: {task}\n\nCurrent pipeline state:\n{state_summary}"
         return await super().run(full_task, context)
+
+    async def _save_stage_context(self, result: dict) -> None:
+        """Write .noteweave/context_orchestrator.md — routing summary + pointers.
+
+        Base impl dumps `result` which is usually just the last sub-agent's
+        return value. Here we write a human-readable map of what ran, what
+        each sub-agent produced, and where to look for details.
+        """
+        from datetime import datetime
+
+        state = self.session.state
+        scope = state.get("scope_brief") or {}
+        brief = state.get("brief") or {}
+        papers = state.get("papers") or state.get("found_papers") or []
+        analyses = state.get("analyses") or {}
+        instructions = state.get("instructions_md") or ""
+
+        lines = [
+            f"<!-- Updated: {datetime.now().isoformat()} -->",
+            "# Orchestrator Routing Summary\n",
+        ]
+
+        lines.append("## Pipeline state")
+        lines.append(f"- Scope finalized: {'yes' if scope.get('pill') else 'no'}"
+                     + (f" (pill=`{scope.get('pill')}`)" if scope.get("pill") else ""))
+        lines.append(f"- Research brief: {'yes' if brief.get('system_description') else 'no'}")
+        lines.append(f"- Papers found: {len(papers)}")
+        lines.append(f"- Papers analyzed: {len(analyses)}")
+        lines.append(f"- Instructions generated: {'yes' if instructions else 'no'}")
+        lines.append("")
+
+        lines.append("## Per-stage artifacts (read these for details)")
+        lines.append("- `.noteweave/context_scoping.md` — research question, pill, keywords")
+        lines.append("- `.noteweave/context_exploration.md` — papers surveyed + plan preview")
+        lines.append("- `.noteweave/analysis.md` — parent index of all per-paper analyses")
+        lines.append("- `.noteweave/papers/<slug>/analysis.md` — deep analysis per paper")
+        lines.append("- `.noteweave/instructions.md` — experimental plan (if generated)")
+        lines.append("- `.noteweave/context_coding.md` — coding agent env + progress")
+        lines.append("- `.noteweave/context_draft.md` — draft sections + compiled PDF path")
+        lines.append("")
+
+        if isinstance(result, dict) and result:
+            lines.append("## Last routing outcome")
+            lines.append(f"```json\n{json.dumps(result, indent=2, default=str)[:2000]}\n```")
+
+        content = "\n".join(lines)
+        try:
+            await self.session.send_action(self.name, "write_file", {
+                "path": ".noteweave/context_orchestrator.md",
+                "content": content,
+            })
+            await self.session.wait_observation("write_file", timeout=10)
+        except Exception:
+            pass

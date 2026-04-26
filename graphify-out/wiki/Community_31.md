@@ -1,26 +1,31 @@
 # Community 31
 
-> 4 nodes · cohesion 0.50
+> 9 nodes
 
 ## Key Concepts
 
-- **theme.py** (2 connections) — `frontend/cli/noteweave_cli/theme.py`
-- **print_welcome()** (2 connections) — `frontend/cli/noteweave_cli/theme.py`
-- **theme.py — NoteWeave CLI brand colors, Rich theme, and welcome banner.  Rosemary** (1 connections) — `frontend/cli/noteweave_cli/theme.py`
-- **Print a Claude Code-style welcome banner: left=greeting+mascot, right=tips.** (1 connections) — `frontend/cli/noteweave_cli/theme.py`
+- **enhanced_two_pass.py** (8 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **run_enhanced_two_pass()** (7 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **_flatten_paper_json()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **_extract_title()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **_load_api_key()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **_parse_synthesis()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **_save_json()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **main()** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
+- **experiments/single_shot_critic/enhanced_two_pass.py ============================** (2 connections) — `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
 
 ## Relationships
 
-- No strong cross-community connections detected
+- [[Community 0]] (1 shared connections)
 
 ## Source Files
 
-- `frontend/cli/noteweave_cli/theme.py`
+- `backend/services/experiments/single_shot_critic/enhanced_two_pass.py`
 
 ## Audit Trail
 
-- EXTRACTED: 6 (100%)
-- INFERRED: 0 (0%)
+- EXTRACTED: 28 (97%)
+- INFERRED: 1 (3%)
 - AMBIGUOUS: 0 (0%)
 
 ---

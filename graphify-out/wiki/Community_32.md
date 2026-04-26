@@ -1,26 +1,31 @@
 # Community 32
 
-> 4 nodes · cohesion 0.50
+> 9 nodes
 
 ## Key Concepts
 
-- **redis_setup.py** (2 connections) — `backend/core/redis_setup.py`
-- **configure_redis()** (2 connections) — `backend/core/redis_setup.py`
-- **core/redis_setup.py — Apply Redis config at server startup.  Same config for loc** (1 connections) — `backend/core/redis_setup.py`
-- **Apply production-grade Redis config. Idempotent — safe to call on every startup.** (1 connections) — `backend/core/redis_setup.py`
+- **draft_tools.py** (8 connections) — `backend/services/tools/draft_tools.py`
+- **_assemble_and_compile()** (4 connections) — `backend/services/tools/draft_tools.py`
+- **_fix_references()** (3 connections) — `backend/services/tools/draft_tools.py`
+- **_extract_stdout()** (3 connections) — `backend/services/tools/draft_tools.py`
+- **_sanitize_latex()** (2 connections) — `backend/services/tools/draft_tools.py`
+- **services/tools/draft_tools.py — Draft writing tools: write_section, assemble_and** (2 connections) — `backend/services/tools/draft_tools.py`
+- **write_section_tool()** (1 connections) — `backend/services/tools/draft_tools.py`
+- **assemble_and_compile_tool()** (1 connections) — `backend/services/tools/draft_tools.py`
+- **_write_section()** (1 connections) — `backend/services/tools/draft_tools.py`
 
 ## Relationships
 
-- No strong cross-community connections detected
+- [[Community 3]] (1 shared connections)
 
 ## Source Files
 
-- `backend/core/redis_setup.py`
+- `backend/services/tools/draft_tools.py`
 
 ## Audit Trail
 
-- EXTRACTED: 6 (100%)
-- INFERRED: 0 (0%)
+- EXTRACTED: 24 (96%)
+- INFERRED: 1 (4%)
 - AMBIGUOUS: 0 (0%)
 
 ---

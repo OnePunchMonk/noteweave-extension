@@ -146,9 +146,12 @@ def search_papers_tool(agent_name: str) -> Tool:
             aid = f", arxiv:{d['arxiv_id']}" if d.get("arxiv_id") else ""
             doi = f", doi:{d['doi']}" if d.get("doi") and not aid else ""
             abstract_preview = (d.get("abstract") or "")[:150].replace("\n", " ")
-            lines.append(f"  {i}. [{d.get('source')}] {d.get('title', '')} ({year}{cites}{aid}{doi})")
+            # Use **N.** (bold, not an ordered-list marker) so the webview
+            # markdown renderer doesn't treat each entry as a fresh nested
+            # sublist and reset numbering to 1 each time.
+            lines.append(f"**{i}.** [{d.get('source')}] {d.get('title', '')} ({year}{cites}{aid}{doi})")
             if abstract_preview:
-                lines.append(f"     {abstract_preview}...")
+                lines.append(f"    {abstract_preview}...")
 
         total = len(session.state["found_papers"])
         lines.append(f"\nTotal papers accumulated: {total}")
@@ -371,6 +374,21 @@ def download_and_read_tool(agent_name: str) -> Tool:
         except Exception:
             pass
 
+        # Copy the PDF itself to the client workspace so the user can open
+        # it locally (and so any agent can re-read it later via read_file
+        # on .noteweave/papers/<slug>/paper.pdf). We send bytes as base64
+        # via the write_file_binary action.
+        try:
+            import base64
+            pdf_bytes = pdf_path.read_bytes()
+            await session.send_action(agent_name, "write_file_binary", {
+                "path": f".noteweave/papers/{record.slug}/paper.pdf",
+                "content": base64.b64encode(pdf_bytes).decode("ascii"),
+            })
+            await session.wait_observation("write_file_binary", timeout=30)
+        except Exception as e:
+            logger.warning("Failed to copy PDF to client for %s: %s", record.slug, e)
+
         # Clean up server-side PDF
         try:
             import shutil
@@ -427,75 +445,113 @@ def download_and_read_tool(agent_name: str) -> Tool:
 # deep_analysis — E3 two-pass critic
 # ---------------------------------------------------------------------------
 
+async def _run_deep_analysis_for_paper(
+    session, agent_name: str, title: str,
+    text: str = "", domain: str = "auto", pill: str = "",
+    suppress_token_stream: bool = False,
+) -> str:
+    """Run E3 on a single paper. Emits paper_progress events and writes
+    .noteweave/papers/<slug>/analysis.md. Returns the review text.
+
+    Used by both `deep_analysis` (single paper, with token streaming) and
+    `deep_analysis_batch` (parallel papers, with `suppress_token_stream=True`
+    so multiple streams don't interleave in chat — the loading bars are
+    the visual feedback instead).
+    """
+    if not title:
+        return "Error: title is required."
+
+    from services.search.models import PaperRecord
+
+    slug = PaperRecord.slug_from_title(title)
+
+    if not text:
+        paper_texts = session.state.get("paper_texts", {})
+        text = paper_texts.get(slug, "")
+
+    if not text:
+        await session.send_paper_progress(
+            slug=slug, title=title, phase="error", percent=0,
+        )
+        return (
+            f"Error: No text found for '{title}'. "
+            f"Use download_and_read first to get the paper text."
+        )
+
+    resolved_pill = (pill or "").strip() or session.state.get("current_pill", "") or "general"
+    from services.search.fusion.personas import persona_for_pill, persona_name_for_pill
+    persona_text = persona_for_pill(resolved_pill)
+    persona_name = persona_name_for_pill(resolved_pill)
+
+    # Tray UI: announce the paper card.
+    await session.send_paper_progress(
+        slug=slug, title=title, phase="start", percent=5,
+    )
+
+    from services.agents.tools_e3 import run_e3_critic
+
+    # Token streaming: in single-paper mode this lets the user watch the
+    # review render live in chat. In batch mode we suppress it because N
+    # streams interleaving in one chat box is unreadable — the tray bar
+    # is the progress signal.
+    original_send = session.send_stream
+    chunk_count = [0]
+
+    async def _patched_send(name, msg):
+        # Bump the bar a little for each chunk we receive. Caps at 90 so
+        # the final 10% reflects "writing analysis.md to workspace".
+        chunk_count[0] += 1
+        # Throttle: every ~20 chunks send a progress event.
+        if chunk_count[0] % 20 == 0:
+            pct = min(90, 5 + (chunk_count[0] // 20) * 4)
+            await session.send_paper_progress(
+                slug=slug, title=title, phase="progress", percent=pct,
+            )
+        if suppress_token_stream:
+            return  # Drop the chunk — tray progress is the only signal.
+        return await original_send(agent_name, msg)
+
+    session.send_stream = _patched_send
+    try:
+        review_text = await run_e3_critic(
+            session, text=text, domain=domain, title=title,
+            persona_override=persona_text,
+        )
+    finally:
+        session.send_stream = original_send
+
+    analyses = session.state.get("analyses", {})
+    analyses[title] = review_text
+    session.state["analyses"] = analyses
+
+    md_path = f".noteweave/papers/{slug}/analysis.md"
+    try:
+        await session.send_action(agent_name, "write_file", {
+            "path": md_path,
+            "content": f"# Analysis: {title}\n\n{review_text}",
+        })
+        await session.wait_observation("write_file", timeout=10)
+    except Exception:
+        pass
+
+    await session.send_paper_progress(
+        slug=slug, title=title, phase="done", percent=100, md_path=md_path,
+    )
+
+    return review_text
+
+
 def deep_analysis_tool(agent_name: str) -> Tool:
     """Run E3 enhanced two-pass critic on paper text, with pill-specific persona."""
 
     async def _deep_analysis(
         session, title: str = "", domain: str = "auto", text: str = "", pill: str = "",
     ) -> str:
-        if not title:
-            return "Error: title is required."
-
-        # If no text provided, look up from session state by slug
-        if not text:
-            from services.search.models import PaperRecord
-
-            slug = PaperRecord.slug_from_title(title)
-            paper_texts = session.state.get("paper_texts", {})
-            text = paper_texts.get(slug, "")
-
-        if not text:
-            return (
-                f"Error: No text found for '{title}'. "
-                f"Use download_and_read first to get the paper text."
-            )
-
-        # Resolve pill → persona (pill arg → session default → general)
-        resolved_pill = (pill or "").strip() or session.state.get("current_pill", "") or "general"
-        from services.search.fusion.personas import persona_for_pill, persona_name_for_pill
-        persona_text = persona_for_pill(resolved_pill)
-        persona_name = persona_name_for_pill(resolved_pill)
-        await session.send_stream(
-            agent_name,
-            f"Deep analysis: persona={persona_name} (pill={resolved_pill})\n",
+        return await _run_deep_analysis_for_paper(
+            session, agent_name,
+            title=title, text=text, domain=domain, pill=pill,
+            suppress_token_stream=False,
         )
-
-        from services.agents.tools_e3 import run_e3_critic
-
-        # Patch the agent name for streaming (tools_e3 hardcodes "reviewer")
-        original_send = session.send_stream
-
-        async def _patched_send(name, msg):
-            return await original_send(agent_name, msg)
-
-        session.send_stream = _patched_send
-        try:
-            review_text = await run_e3_critic(
-                session, text=text, domain=domain, title=title,
-                persona_override=persona_text,
-            )
-        finally:
-            session.send_stream = original_send
-
-        # Store in session state
-        analyses = session.state.get("analyses", {})
-        analyses[title] = review_text
-        session.state["analyses"] = analyses
-
-        # Copy analysis to client
-        from services.search.models import PaperRecord
-
-        slug = PaperRecord.slug_from_title(title)
-        try:
-            await session.send_action(agent_name, "write_file", {
-                "path": f".noteweave/papers/{slug}/analysis.md",
-                "content": f"# Analysis: {title}\n\n{review_text}",
-            })
-            await session.wait_observation("write_file", timeout=10)
-        except Exception:
-            pass
-
-        return review_text
 
     return Tool(
         name="deep_analysis",
@@ -534,6 +590,123 @@ def deep_analysis_tool(agent_name: str) -> Tool:
             "required": ["title"],
         },
         execute=_deep_analysis,
+    )
+
+
+# ---------------------------------------------------------------------------
+# deep_analysis_batch — run E3 on multiple papers in parallel
+# ---------------------------------------------------------------------------
+
+def deep_analysis_batch_tool(agent_name: str) -> Tool:
+    """Run E3 on N papers concurrently. Tray UI shows progress per paper."""
+
+    async def _deep_analysis_batch(
+        session, titles: list | None = None, pill: str = "", domain: str = "auto",
+    ) -> str:
+        if not titles:
+            return "Error: titles is required (list of paper titles)."
+        if not isinstance(titles, list):
+            return "Error: titles must be a list of strings."
+
+        # Dedup while preserving order.
+        seen: set[str] = set()
+        unique_titles: list[str] = []
+        for t in titles:
+            tt = str(t).strip()
+            if tt and tt not in seen:
+                seen.add(tt)
+                unique_titles.append(tt)
+
+        if not unique_titles:
+            return "Error: titles list is empty after cleanup."
+
+        await session.send_stream(
+            agent_name,
+            f"\nStarting deep analysis on {len(unique_titles)} papers in parallel...\n",
+        )
+
+        # Fire all papers concurrently. Each task emits paper_progress events
+        # (start/progress/done) which the tray UI renders as a loading bar.
+        # Token streams are suppressed in batch mode — N interleaving streams
+        # in one chat box would be unreadable; tray bars are the visual.
+        tasks = [
+            asyncio.create_task(
+                _run_deep_analysis_for_paper(
+                    session, agent_name, title=t,
+                    pill=pill, domain=domain,
+                    suppress_token_stream=True,
+                ),
+                name=f"e3:{t[:40]}",
+            )
+            for t in unique_titles
+        ]
+
+        # return_exceptions=True so one failed paper doesn't kill the others.
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        ok_titles: list[str] = []
+        failed: list[tuple[str, str]] = []
+        for title, result in zip(unique_titles, results):
+            if isinstance(result, Exception):
+                failed.append((title, str(result)))
+            elif isinstance(result, str) and result.startswith("Error:"):
+                failed.append((title, result))
+            else:
+                ok_titles.append(title)
+
+        # Compose a terse summary observation. Per-paper details are in the
+        # written .md files — agent shouldn't echo them; user sees the tray.
+        lines = [f"Deep analysis complete on {len(ok_titles)}/{len(unique_titles)} paper(s)."]
+        for t in ok_titles:
+            from services.search.models import PaperRecord
+            slug = PaperRecord.slug_from_title(t)
+            lines.append(f"  - {t} -> .noteweave/papers/{slug}/analysis.md")
+        if failed:
+            lines.append(f"\nFailed: {len(failed)}")
+            for t, err in failed:
+                lines.append(f"  - {t}: {err[:160]}")
+
+        return "\n".join(lines)
+
+    return Tool(
+        name="deep_analysis_batch",
+        description=(
+            "Run E3 deep analysis on MULTIPLE papers concurrently. Use this "
+            "instead of calling deep_analysis N times in a row when you have "
+            "2+ papers to analyze — it runs them in parallel (much faster) "
+            "and renders a per-paper loading tray in the UI. The user sees "
+            "progress bars they can click to open each paper's analysis.md "
+            "when done. Per-paper text must already be in session state via "
+            "prior download_and_read calls. Returns a one-line summary; the "
+            "actual reviews are written to .noteweave/papers/<slug>/analysis.md."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "titles": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "List of paper titles to analyze. Each must match a "
+                        "paper previously downloaded via download_and_read."
+                    ),
+                },
+                "pill": {
+                    "type": "string",
+                    "description": (
+                        "Research domain pill — sets the reviewer persona "
+                        "(same value for all papers in the batch). Defaults "
+                        "to session's current_pill."
+                    ),
+                },
+                "domain": {
+                    "type": "string",
+                    "description": "(Legacy) domain hint, stored in metadata only.",
+                },
+            },
+            "required": ["titles"],
+        },
+        execute=_deep_analysis_batch,
     )
 
 

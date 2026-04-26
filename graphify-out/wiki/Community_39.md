@@ -1,10 +1,13 @@
 # Community 39
 
-> 1 nodes · cohesion 1.00
+> 4 nodes
 
 ## Key Concepts
 
-- **Abstract method that should be implemented by subclasses to define the functiona** (0 connections) — `backend/services/ideation/tools/base_tool.py`
+- **papers_crawl_job.py** (2 connections) — `backend/jobs/papers_crawl_job.py`
+- **run_papers_crawl()** (2 connections) — `backend/jobs/papers_crawl_job.py`
+- **jobs/papers_crawl_job.py — RQ job to crawl bioRxiv + medRxiv.  Enqueue from anyw** (1 connections) — `backend/jobs/papers_crawl_job.py`
+- **RQ job entrypoint. Returns the per-server summary list.** (1 connections) — `backend/jobs/papers_crawl_job.py`
 
 ## Relationships
 
@@ -12,11 +15,11 @@
 
 ## Source Files
 
-- `backend/services/ideation/tools/base_tool.py`
+- `backend/jobs/papers_crawl_job.py`
 
 ## Audit Trail
 
-- EXTRACTED: 0 (0%)
+- EXTRACTED: 6 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 

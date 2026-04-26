@@ -1,11 +1,36 @@
 ## graphify
 
-This project has a graphify knowledge graph at graphify-out/.
+This project has a graphify knowledge graph at `graphify-out/`. **Use it before grep/find/raw file reads** for any "what/where/how does X work" question.
 
-Rules:
-- Before answering architecture or codebase questions, read graphify-out/GRAPH_REPORT.md for god nodes and community structure
-- If graphify-out/wiki/index.md exists, navigate it instead of reading raw files
-- After modifying code files in this session, run `python3 -c "from graphify.watch import _rebuild_code; from pathlib import Path; _rebuild_code(Path('.'))"` to keep the graph current
+### Lookup order (always)
+1. `graphify-out/wiki/index.md` — 10 god nodes + 43 community articles
+2. `graphify-out/wiki/<GodNode>.md` — if the question names a god node (e.g. `ReACTAgent.md`, `Tool.md`, `SearchConfig.md`)
+3. `graphify-out/wiki/Community_N.md` — for subsystem questions (routing, agents, providers, etc.)
+4. `graphify query "<question>"` — BFS over graph.json for anything not covered by a wiki article
+5. Raw file Read **only** if wiki + query don't give enough, or you need exact line-level detail
+
+### Commands
+
+```bash
+# Query the graph (fast, index-only, no file reads)
+backend/.venv/bin/graphify query "coding agent tool use" --budget 3000
+backend/.venv/bin/graphify query "how does routing work" --budget 2000 --dfs
+
+# Rebuild after editing code in this session (keeps graph + wiki current)
+python3 -c "from graphify.watch import _rebuild_code; from pathlib import Path; _rebuild_code(Path('.'))"
+
+# Save a notable Q&A back into the graph memory (feedback loop)
+backend/.venv/bin/graphify save-result --question "..." --answer "..." --nodes CodingAgent ReACTAgent
+```
+
+> The `graphify` CLI lives in `backend/.venv/bin/graphify` (not on global PATH). `python3 -m graphify` won't work outside that venv.
+
+### Trust levels
+- `EXTRACTED` edges → AST-derived, trust them.
+- `INFERRED` edges → LLM-guessed, verify before acting.
+
+### When the graph is stale
+If you just edited code, rebuild before answering structural questions — otherwise the wiki's method/edge list lags your changes.
 
 ## Running Services
 

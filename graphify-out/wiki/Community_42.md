@@ -1,10 +1,12 @@
 # Community 42
 
-> 1 nodes · cohesion 1.00
+> 3 nodes
 
 ## Key Concepts
 
-- **Create a PaperRecord from a search Paper.** (0 connections) — `backend/services/search/models.py`
+- **worker.py** (2 connections) — `backend/worker.py`
+- **main()** (1 connections) — `backend/worker.py`
+- **worker.py — RQ worker entry point.  Usage:     python worker.py** (1 connections) — `backend/worker.py`
 
 ## Relationships
 
@@ -12,11 +14,11 @@
 
 ## Source Files
 
-- `backend/services/search/models.py`
+- `backend/worker.py`
 
 ## Audit Trail
 
-- EXTRACTED: 0 (0%)
+- EXTRACTED: 4 (100%)
 - INFERRED: 0 (0%)
 - AMBIGUOUS: 0 (0%)
 
