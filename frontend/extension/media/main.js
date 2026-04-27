@@ -1044,10 +1044,10 @@
         vscode.setState({ ..._savedState, targetAgent: currentTargetAgent });
     }
 
-    const MODE_LABELS = { ask: 'Permission mode', auto: 'Blend', plan: 'Plan mode' };
+    const MODE_LABELS = { ask: 'Permission mode', auto: 'Auto', plan: 'Plan mode' };
     // Lucide paths — must match SidebarProvider mode-item SVGs; toolbar icons are 16px.
     const MODE_ICONS = {
-        auto: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>',
+        auto: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M3 5h4"/><path d="M19 17v4"/><path d="M17 19h4"/></svg>',
         ask: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 12.5V10a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1.4"/><path d="M14 11V9a2 2 0 1 0-4 0v2"/><path d="M10 10.5V5a2 2 0 1 0-4 0v9"/><path d="m7 15-1.76-1.76a2 2 0 0 0-2.83 2.82l3.6 3.6C7.5 21.14 9.2 22 12 22h2a8 8 0 0 0 8-8V7a2 2 0 1 0-4 0v5"/></svg>',
         plan: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect width="6" height="6" x="3" y="4" rx="1"/></svg>',
     };
@@ -1223,6 +1223,7 @@
         if (rememberLabel) { rememberLabel.textContent = _permissionNounForTool(msg.tool); }
 
         toolApprovalPanel.classList.remove('hidden');
+        document.removeEventListener('keydown', _toolApprovalKeyHandler, true);
         document.addEventListener('keydown', _toolApprovalKeyHandler, true);
         const firstChoice = toolApprovalPanel.querySelector('.tool-approval-choice');
         if (firstChoice) { firstChoice.focus(); }
@@ -1267,6 +1268,10 @@
         const legacyArgs = toolApprovalPanel.querySelector('.tool-approval-args');
         if (legacyArgs) { legacyArgs.textContent = String(argPreview).slice(0, 2000); }
         toolApprovalPanel.classList.remove('hidden');
+        document.removeEventListener('keydown', _toolApprovalKeyHandler, true);
+        document.addEventListener('keydown', _toolApprovalKeyHandler, true);
+        const firstChoiceAsk = toolApprovalPanel.querySelector('.tool-approval-choice');
+        if (firstChoiceAsk) { firstChoiceAsk.focus(); }
         scrollBottom();
     }
 
@@ -1721,7 +1726,7 @@
             });
             // Update placeholder text based on mode
             const placeholders = {
-                '/auto':       'Ask anything — I\'ll decide whether to scope, search, or just answer…',
+                '/auto':       'Ask anything — an agent will be picked automatically for your task…',
                 '/scope':      'Describe your research goal — I\'ll ask a few clarifying questions…',
                 '/explore':    'Search papers, analyze, or plan research…',
                 '/execution':  'Run experiments, code, or refine implementation…',
@@ -3162,7 +3167,7 @@
     // ── Questionnaire (ask_user_batch) ───────────────────────────────────────
     // Scoping agent emits ONE batch of questions in a single tool call.
     // Render them as a form (single-select chips, multi-select chips, text,
-    // textarea) with skip-per-question + submit-all. Answers are
+    // textarea) + submit-all. Unanswered fields default to "_skip". Answers are
     // JSON.stringified into the user_answer event so the backend tool's
     // wait_user_answer() resolves with the whole batch at once.
     //
@@ -3180,7 +3185,6 @@
         const headerHtml = `
             <div class="nw-questionnaire-header">
                 <span class="nw-questionnaire-title">Quick questions</span>
-                <span class="nw-questionnaire-hint">Pick or skip — I'll fill in defaults for skipped fields.</span>
             </div>
         `;
 
@@ -3200,7 +3204,11 @@
     function _renderQuestionSection(q, idx) {
         const safeId = String(q.id || '').replace(/[^a-zA-Z0-9_-]/g, '_') || `q${idx}`;
         const labelEsc = escapeHtml(String(q.label || ''));
-        const helpEsc  = q.help ? `<div class="nw-q-help">${escapeHtml(String(q.help))}</div>` : '';
+        const helpTitle = q.help ? escapeAttribute(String(q.help)) : '';
+        const helpBtn = q.help
+            ? `<button type="button" class="nw-q-help-btn" title="${helpTitle}" aria-label="${helpTitle}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></button>`
+            : '';
+        const labelRow = `<div class="nw-q-label-row"><span class="nw-q-label">${labelEsc}</span>${helpBtn}</div>`;
         const allowOther = !!q.allow_other;
         const placeholder = escapeAttribute(String(q.placeholder || ''));
 
@@ -3217,29 +3225,17 @@
             const otherInput = allowOther
                 ? `<input type="text" class="nw-q-other-input hidden" data-q="${safeId}" placeholder="Type your own…" />`
                 : '';
-            const skipChip = `<button type="button" class="nw-q-chip nw-q-chip-skip" data-q="${safeId}" data-opt-skip="1">Skip</button>`;
-            bodyHtml = `<div class="nw-q-chips">${chips}${otherChip}${skipChip}</div>${otherInput}`;
+            bodyHtml = `<div class="nw-q-chips">${chips}${otherChip}</div>${otherInput}`;
         } else if (q.type === 'textarea') {
-            bodyHtml = `
-                <textarea class="nw-q-textarea" data-q="${safeId}" rows="3" placeholder="${placeholder}"></textarea>
-                <div class="nw-q-actions">
-                    <button type="button" class="nw-q-skip-btn" data-q="${safeId}">Skip</button>
-                </div>
-            `;
+            bodyHtml = `<textarea class="nw-q-textarea" data-q="${safeId}" rows="3" placeholder="${placeholder}"></textarea>`;
         } else {
             // text (single line) — also default for unknown types
-            bodyHtml = `
-                <input type="text" class="nw-q-text" data-q="${safeId}" placeholder="${placeholder}" />
-                <div class="nw-q-actions">
-                    <button type="button" class="nw-q-skip-btn" data-q="${safeId}">Skip</button>
-                </div>
-            `;
+            bodyHtml = `<input type="text" class="nw-q-text" data-q="${safeId}" placeholder="${placeholder}" />`;
         }
 
         return `
             <div class="nw-q-section" data-q-section="${safeId}" data-q-type="${escapeAttribute(String(q.type || 'text'))}">
-                <div class="nw-q-label">${labelEsc}</div>
-                ${helpEsc}
+                ${labelRow}
                 ${bodyHtml}
             </div>
         `;
@@ -3247,20 +3243,18 @@
 
     function _wireQuestionnaireCard(block, questions) {
         // For each section, manage selection state on the chips. Multi-select
-        // toggles, single-select swaps. Skip button clears + marks skipped.
-        // "Other…" reveals the text input and deselects other chips (single)
-        // or coexists with multi.
+        // toggles, single-select swaps. "Other…" reveals the text input and
+        // deselects other chips (single) or coexists with multi.
         const sections = block.querySelectorAll('.nw-q-section');
-        const sectionState = new Map();   // qid -> {type, value, skipped}
+        const sectionState = new Map();   // qid -> {type, value}
         questions.forEach(q => {
             const safeId = String(q.id || '').replace(/[^a-zA-Z0-9_-]/g, '_') || '';
-            sectionState.set(safeId, { type: q.type, value: null, skipped: false });
+            sectionState.set(safeId, { type: q.type, value: null });
         });
 
         function setActive(qid, opts) {
             const sec = block.querySelector(`[data-q-section="${qid}"]`);
             if (!sec) { return; }
-            // Clear active states for non-skip chips first
             sec.querySelectorAll('.nw-q-chip').forEach(el => el.classList.remove('selected'));
             if (opts.activeIndices) {
                 opts.activeIndices.forEach(i => {
@@ -3272,11 +3266,6 @@
                 const el = sec.querySelector('.nw-q-chip[data-opt-other="1"]');
                 if (el) { el.classList.add('selected'); }
             }
-            if (opts.activeSkip) {
-                const el = sec.querySelector('.nw-q-chip[data-opt-skip="1"]');
-                if (el) { el.classList.add('selected'); }
-            }
-            sec.classList.toggle('skipped', !!opts.activeSkip);
         }
 
         sections.forEach(sec => {
@@ -3289,15 +3278,6 @@
 
             sec.querySelectorAll('.nw-q-chip').forEach(chip => {
                 chip.addEventListener('click', () => {
-                    state.skipped = false;
-                    if (chip.dataset.optSkip) {
-                        // Skip
-                        state.value = '_skip';
-                        state.skipped = true;
-                        if (otherInput) { otherInput.classList.add('hidden'); otherInput.value = ''; }
-                        setActive(qid, { activeSkip: true });
-                        return;
-                    }
                     if (chip.dataset.optOther) {
                         // Other → reveal input. For single, deselect option chips.
                         if (otherInput) {
@@ -3363,17 +3343,6 @@
             if (textInput) {
                 textInput.addEventListener('input', () => {
                     state.value = textInput.value;
-                    state.skipped = false;
-                    sec.classList.remove('skipped');
-                });
-            }
-            const skipBtn = sec.querySelector('.nw-q-skip-btn');
-            if (skipBtn) {
-                skipBtn.addEventListener('click', () => {
-                    state.value = '_skip';
-                    state.skipped = true;
-                    if (textInput) { textInput.value = ''; }
-                    sec.classList.add('skipped');
                 });
             }
         });

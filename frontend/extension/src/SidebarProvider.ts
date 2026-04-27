@@ -1172,7 +1172,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         </label>
         <div class="overlay-tile agent-model-row disabled">
           <span class="agent-model-name">Execution</span>
-          <span class="agent-model-coming-soon slash-coming-soon">Coming soon</span>
+          <span class="nw-coming-soon-pill">Coming soon</span>
         </div>
       </div>
       <div class="floating-panel-footer">
@@ -1235,10 +1235,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       <div id="file-picker-list"></div>
     </div>
 
-    <!-- Modes dropdown panel -->
-    <!-- Input area -->
-    <div id="input-area">
-    <!-- Tool approval (permission mode) — docked above composer, no full-viewport blur -->
+    <!-- Tool approval — same DOM stack + chrome as #file-picker (above composer) -->
     <div id="tool-approval-panel" class="hidden" role="dialog" aria-modal="true" aria-labelledby="tool-approval-title">
       <div class="tool-approval-modal">
         <div class="tool-approval-head">
@@ -1261,6 +1258,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         <button id="btn-tool-deny" class="hidden"></button>
       </div>
     </div>
+
+    <!-- Input area (composer) -->
+    <div id="input-area">
       <!-- Paper analysis tray — loading bars per paper, click to open .md when done -->
       <div id="paper-tray" class="hidden" aria-label="Paper analysis progress">
         <button id="paper-tray-toggle" class="paper-tray-toggle" type="button" aria-expanded="true">
@@ -1279,12 +1279,12 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       <div class="input-actions">
         <div class="input-left-actions">
           <button id="btn-attach" class="input-tool-btn" title="Attach files"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
-          <button id="btn-slash" class="input-tool-btn" title="Commands (/)"><span class="slash-btn-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span><span class="slash-label">Auto</span></button>
+          <button id="btn-slash" class="input-tool-btn" title="Commands (/)"><span class="slash-btn-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></span><span class="slash-label">Agent</span></button>
           <div id="slash-menu" class="hidden">
             <div class="slash-menu-title">Commands</div>
-            <div class="slash-item selected" data-cmd="/auto" data-desc="Let the assistant decide which agent to route to based on your message and prior context">
-              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">Auto</span><span class="slash-desc">Let the assistant pick the right agent</span></span>
+            <div class="slash-item selected" data-cmd="/auto" data-desc="Automatically picks the right agent for you based on your message and context">
+              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></span>
+              <span class="slash-text"><span class="slash-cmd">Agent</span><span class="slash-desc">Automatically picks the right agent for you</span></span>
             </div>
             <div class="slash-item" data-cmd="/scope" data-desc="Scope the research question with a few clarifying questions — hands off to Explore">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></svg></span>
@@ -1297,7 +1297,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             <div class="slash-item disabled" data-cmd="/execution" data-desc="Code, experiments, and implementation (coming soon)" aria-disabled="true">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
               <span class="slash-text"><span class="slash-cmd">Execution</span><span class="slash-desc">Code &amp; experiments</span></span>
-              <span class="slash-coming-soon">Coming soon</span>
+              <span class="nw-coming-soon-pill">Coming soon</span>
             </div>
             <div class="slash-item hidden" data-cmd="/status" data-desc="Show current pipeline state">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg></span>
@@ -1331,13 +1331,13 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         </div>
         <div class="input-right-actions">
           <div class="mode-select-wrap">
-            <button id="btn-mode" class="input-tool-btn mode-btn" title="Agent mode"><span class="mode-btn-icon"></span><span class="mode-btn-label">Blend</span></button>
+            <button id="btn-mode" class="input-tool-btn mode-btn" title="Agent mode"><span class="mode-btn-icon"></span><span class="mode-btn-label">Auto</span></button>
             <div id="modes-panel" class="hidden">
               <div class="modes-header">Modes</div>
               <div class="mode-item selected" data-mode="auto">
-                <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span>
+                <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M3 5h4"/><path d="M19 17v4"/><path d="M17 19h4"/></svg></span>
                 <div class="mode-content">
-                  <span class="mode-name">Blend</span>
+                  <span class="mode-name">Auto</span>
                   <span class="mode-desc">Agent chooses tools freely; may self-plan.</span>
                 </div>
               </div>
