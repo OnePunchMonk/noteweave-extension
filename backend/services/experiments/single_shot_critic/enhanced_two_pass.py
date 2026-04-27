@@ -430,20 +430,14 @@ def run_enhanced_two_pass(
     t1 = time.time()
     # Pass 2 is the longest single LLM wait in the pipeline. Stream it when
     # the caller passes a callback — the webview gets the review materialize
-    # live rather than a 15-20s blank wait.
-    if pass2_on_chunk is not None and callable(pass2_on_chunk):
-        review_text = llm.complete_stream(
-            system=p2_system,
-            user=p2_user,
-            on_chunk=pass2_on_chunk,
-            call_label="enhanced_two_pass_p2",
-        )
-    else:
-        review_text = llm.complete(
-            system=p2_system,
-            user=p2_user,
-            call_label="enhanced_two_pass_p2",
-        )
+    # live rather than a 15-20s blank wait. Use the continuation helper so
+    # truncated reviews auto-resume until the [[END]] sentinel is emitted.
+    review_text = llm.complete_with_continuation(
+        system=p2_system,
+        user=p2_user,
+        call_label="enhanced_two_pass_p2",
+        on_chunk=pass2_on_chunk if (pass2_on_chunk and callable(pass2_on_chunk)) else None,
+    )
     pass2_elapsed = round(time.time() - t1, 2)
     total_elapsed = round(time.time() - t0, 2)
     logger.info("PASS 2 done: %d chars in %.1fs | total %.1fs", len(review_text), pass2_elapsed, total_elapsed)
