@@ -9,39 +9,33 @@
 }
 
 :root {
-  /* Core palette */
-  --color-bg: #1e1e2e;
-  --color-bg-dark: #181828;
-  --color-bg-thumb: #2a2a3a;
-  --color-border: #4a4a6a;
-  --color-accent: #6030ff;
-  --color-accent-bright: #746fff;
+  /* Same neutral ramp as extension sidebar (Noteweave nw-*) */
+  --color-bg: #252526;
+  --color-bg-dark: #252526;
+  --color-bg-thumb: #515151;
+  --color-border: #7C7C7D;
+  --color-accent: #A8A8A8;
+  --color-accent-bright: #D3D3D4;
 
-  /* Text */
-  --color-text: rgba(255, 255, 255, 0.9);
-  --color-text-muted: rgba(255, 255, 255, 0.5);
+  --color-text: #FBFBFB;
+  --color-text-muted: #A8A8A8;
 
-  /* Buttons */
-  --color-btn-bg: rgb(53, 52, 69);
-  --color-btn-hover: rgb(78, 75, 104);
-  --color-active-bg: rgb(44, 43, 109);
+  --color-btn-bg: #515151;
+  --color-btn-hover: #7C7C7D;
+  --color-active-bg: #252526;
 
-  /* Semantic */
-  --color-reset-text: #ecc;
-  --color-danger: #d14249;
-  --color-warning: #ff8d14;
+  --color-reset-text: #E5E5E5;
+  --color-danger: #7C7C7D;
+  --color-warning: #A8A8A8;
 
-  /* Status */
-  --color-status-permission: #cca700;
-  --color-status-active: #3794ff;
-  --color-status-success: #89d185;
+  --color-status-permission: #D3D3D4;
+  --color-status-active: #E5E5E5;
+  --color-status-success: #A8A8A8;
   --color-status-error: var(--color-danger);
 
-  /* Shadow */
-  --shadow-pixel: 2px 2px 0px #0a0a14;
+  --shadow-pixel: 2px 2px 0px #252526;
 
-  /* Non-utility values */
-  --vignette: radial-gradient(ellipse at center, transparent 50%, rgba(0, 0, 0, 0.6) 100%);
+  --vignette: radial-gradient(ellipse at center, transparent 50%, color-mix(in srgb, #252526 60%, transparent) 100%);
   --btn-disabled-opacity: 0.35;
 }
 
