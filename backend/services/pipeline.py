@@ -5,8 +5,9 @@ Routes:
   - auto (no prefix) → orchestrator decides which agents to call
   - [DIRECT:agent_name] prefix → run that specific agent directly
 
-Currently only the exploration agent is active.
-Execution (coding + draft + review) is coming soon.
+Exploration is the default specialist. Execution is a stub entrypoint for
+coding / experiments (see agents/execution.py); orchestrator still routes
+only to exploration until that is extended.
 """
 from __future__ import annotations
 
@@ -31,10 +32,27 @@ SAFE_USER_ERROR_MESSAGE = (
     "contact@noteweave.io or yashwardhan@resxiv.com with a screenshot."
 )
 
-AGENTS = {
-    "scoping": ScopingAgent,
-    "exploration": ExplorationAgent,
-}
+# Execution graph deps (langgraph/langchain-core) load inside execution.py at run() time.
+_DIRECT_AGENT_NAMES = frozenset({"scoping", "exploration", "execution", "smart_coding"})
+
+
+def _make_direct_agent(name: str, session: Session):
+    if name == "scoping":
+        # User picked /scope explicitly — run the scoping agent directly so
+        # it can emit its questionnaire (ask_user_batch) instead of having
+        # the orchestrator reroute to exploration → search_papers.
+        return ScopingAgent(session)
+    if name == "exploration":
+        return ExplorationAgent(session)
+    if name == "execution":
+        from services.agents.execution import ExecutionAgent
+
+        return ExecutionAgent(session)
+    if name == "smart_coding":
+        from services.agents.smart_coding import SmartCodingAgent
+
+        return SmartCodingAgent(session)
+    raise KeyError(name)
 
 
 def _build_task_with_history(session: Session, message: str) -> str:
@@ -100,13 +118,13 @@ async def run_pipeline(session: Session, first_message: str) -> None:
             task = _build_task_with_history(session, task)
             log.info("pipeline.route", mode="direct", agent=agent_name)
 
-            if agent_name not in AGENTS:
+            if agent_name not in _DIRECT_AGENT_NAMES:
                 # Defensive: old extension state can pin target_agent to agents
                 # that no longer exist (planner/reviewer/etc). Fall back to
                 # exploration rather than erroring — same policy as the
                 # orchestrator's router.
                 fallback = "exploration"
-                if fallback not in AGENTS:
+                if fallback not in _DIRECT_AGENT_NAMES:
                     log.error("pipeline.route.unknown_agent", requested=agent_name)
                     await session.send_error(SAFE_USER_ERROR_MESSAGE)
                     return
@@ -117,7 +135,7 @@ async def run_pipeline(session: Session, first_message: str) -> None:
                 )
                 agent_name = fallback
 
-            agent = AGENTS[agent_name](session)
+            agent = _make_direct_agent(agent_name, session)
             result = await agent.run(task, context={"direct": True})
 
         else:

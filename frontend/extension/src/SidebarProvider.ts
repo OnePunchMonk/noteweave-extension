@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
+import * as fs from 'fs';
 import { AgentClient } from './AgentClient';
 import { PixelLabPanel } from './PixelLabPanel';
 import { track, identify, clearIdentity } from './analytics';
@@ -262,12 +263,26 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     if (token) {
                     this._postAuthState(true);
                         await this._initClient();
-                        if (hadPersistedSession) {
-                            await this.client?.restoreSession();
+                        // Don't auto-restore — ask the user first. Replaying a
+                        // previous session's buffered messages re-executes
+                        // client-side tools (write_file, run_code, …) which can
+                        // crash the extension host.
+                        if (hadPersistedSession && this.client) {
+                            this._postToWebview({
+                                type: 'session_choice_needed',
+                                sessionId: this._sessionId,
+                            });
                         }
                     } else {
                     this._postAuthState(false);
                     this._postToWebview({ type: 'needs_login', message: 'Login to start using Noteweave.' });
+                    }
+                    break;
+                }
+
+                case 'resume_session': {
+                    if (this.client) {
+                        await this.client.restoreSession();
                     }
                     break;
                 }
@@ -300,20 +315,21 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     }
 
                     const agent = msg.target_agent ?? 'auto';
+                    const interject = !!msg.interject;
                     const modelOverrides = (msg.model_overrides && typeof msg.model_overrides === 'object')
                         ? msg.model_overrides as Record<string, string>
                         : undefined;
 
-                    track(this.context, 'pipeline_started', { agent });
+                    track(this.context, 'pipeline_started', { agent, interject });
 
                     // Always send via runPipeline — server checks Redis for pipeline state
                     // and routes correctly (new job vs user answer to running agent)
                     if (agent !== 'auto') {
                         // Specific agent selected → direct call (skip orchestrator)
-                        await this.client?.runPipeline(`[DIRECT:${agent}] ${messageWithFiles}`, { modelOverrides });
+                        await this.client?.runPipeline(`[DIRECT:${agent}] ${messageWithFiles}`, { interject, modelOverrides });
                     } else {
                         // auto mode → server decides: new job or route to running pipeline
-                        await this.client?.runPipeline(messageWithFiles, { modelOverrides });
+                        await this.client?.runPipeline(messageWithFiles, { interject, modelOverrides });
                     }
                     break;
                 }
@@ -913,6 +929,23 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
     // ── Terminal execution ─────────────────────────────────────────────────
 
+    /** Return the user's saved OpenAI key, or empty string if platform keys are in use. */
+    private async _getSavedOpenAIKey(): Promise<string> {
+        const raw = await this.context.secrets.get(API_KEYS_SECRET);
+        if (!raw) {
+            return '';
+        }
+        try {
+            const parsed = JSON.parse(raw) as { openai_api_key?: string; use_platform_keys?: boolean };
+            if (parsed.use_platform_keys) {
+                return '';
+            }
+            return parsed.openai_api_key ?? '';
+        } catch {
+            return '';
+        }
+    }
+
     private async _runInTerminal(
         command: string,
         cwd: string,
@@ -1011,8 +1044,35 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
     private _getHtml(webview: vscode.Webview): string {
         const mediaBase = vscode.Uri.file(path.join(this.context.extensionPath, 'media'));
-        const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(mediaBase, 'main.js'));
-        const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(mediaBase, 'style.css'));
+        // Cache-bust webview assets by appending each file's mtime as a query
+        // param. Without this, VS Code's webview cache happily serves a stale
+        // style.css / main.js after we rebuild — which silently broke the
+        // questionnaire UI until we tracked the cache down. The query param
+        // changes whenever the file changes, so the webview always fetches
+        // the current bytes.
+        const stamp = (rel: string): string => {
+            try {
+                const full = path.join(this.context.extensionPath, 'media', rel);
+                return String(fs.statSync(full).mtimeMs | 0);
+            } catch {
+                return String(Date.now());
+            }
+        };
+        const withStamp = (uri: vscode.Uri, rel: string) =>
+            uri.with({ query: `v=${stamp(rel)}` });
+
+        const scriptUri = withStamp(
+            webview.asWebviewUri(vscode.Uri.joinPath(mediaBase, 'main.js')),
+            'main.js',
+        );
+        const vendorUri = withStamp(
+            webview.asWebviewUri(vscode.Uri.joinPath(mediaBase, 'vendor.bundle.js')),
+            'vendor.bundle.js',
+        );
+        const styleUri = withStamp(
+            webview.asWebviewUri(vscode.Uri.joinPath(mediaBase, 'style.css')),
+            'style.css',
+        );
         const logoUri = webview.asWebviewUri(vscode.Uri.joinPath(mediaBase, 'noteweave-symbol.jpg'));
         const wordmarkUri = webview.asWebviewUri(vscode.Uri.joinPath(mediaBase, 'noteweave-logo.png'));
         const katexCssUri = webview.asWebviewUri(vscode.Uri.joinPath(mediaBase, 'katex', 'katex.min.css'));
@@ -1036,6 +1096,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   <link href="${styleUri}" rel="stylesheet">
   <link href="${katexCssUri}" rel="stylesheet">
   <script nonce="${nonce}" src="${katexJsUri}"></script>
+  <script nonce="${nonce}" src="${vendorUri}"></script>
   <title>Noteweave</title>
 </head>
 <body>
@@ -1162,14 +1223,6 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     <div id="messages">
       <div id="welcome-screen">
         <img class="welcome-logo" src="${wordmarkUri}" alt="Noteweave" />
-        <div class="welcome-prompts-wrap">
-          <p class="welcome-try-heading" id="welcome-try-heading">Try these:</p>
-          <div class="welcome-starters" role="group" aria-labelledby="welcome-try-heading">
-            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Create an experiment plan"><span class="welcome-starter-label">Create an experiment plan</span><span class="welcome-starter-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span></button>
-            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Research on business goal"><span class="welcome-starter-label">Research on business goal</span><span class="welcome-starter-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span></button>
-            <button type="button" class="input-tool-btn mode-btn auto welcome-starter-btn" data-welcome-prompt="Find scholarly papers on a specific topic and summarize the most relevant findings."><span class="welcome-starter-label">Find papers on a specific topic</span><span class="welcome-starter-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span></button>
-          </div>
-        </div>
       </div>
     </div>
 
@@ -1182,6 +1235,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     <div id="file-picker" class="hidden">
       <div class="file-picker-header">
         <input id="file-search-input" type="text" placeholder="Search files…" />
+        <button id="file-picker-close" class="file-picker-close" type="button" title="Close" aria-label="Close file picker"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </div>
       <div id="file-picker-list"></div>
     </div>
@@ -1218,6 +1272,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           <svg class="paper-tray-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
           <span class="paper-tray-summary"></span>
         </button>
+        <button id="paper-tray-close" class="paper-tray-close" type="button" title="Close" aria-label="Dismiss paper tray"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
         <div id="paper-tray-list" class="paper-tray-list"></div>
       </div>
       <div id="file-chips" class="hidden"></div>
@@ -1229,10 +1284,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       <div class="input-actions">
         <div class="input-left-actions">
           <button id="btn-attach" class="input-tool-btn" title="Attach files"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
-          <button id="btn-slash" class="input-tool-btn" title="Commands (/)"><span class="slash-btn-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></span><span class="slash-label">Explore</span></button>
+          <button id="btn-slash" class="input-tool-btn" title="Commands (/)"><span class="slash-btn-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span><span class="slash-label">Auto</span></button>
           <div id="slash-menu" class="hidden">
             <div class="slash-menu-title">COMMANDS</div>
-            <div class="slash-item" data-cmd="/auto" data-desc="Let the assistant decide which agent to route to based on your message and prior context">
+            <div class="slash-item selected" data-cmd="/auto" data-desc="Let the assistant decide which agent to route to based on your message and prior context">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span>
               <span class="slash-text"><span class="slash-cmd">Auto</span><span class="slash-desc">Let the assistant pick the right agent</span></span>
               <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
@@ -1242,15 +1297,15 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
               <span class="slash-text"><span class="slash-cmd">Scope</span><span class="slash-desc">Clarify research question &amp; pick the domain</span></span>
               <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
             </div>
-            <div class="slash-item selected" data-cmd="/explore" data-desc="Search papers across 12 providers (pill-routed), read PDFs, domain-specific deep analysis">
+            <div class="slash-item" data-cmd="/explore" data-desc="Search papers across 12 providers (pill-routed), read PDFs, domain-specific deep analysis">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></span>
               <span class="slash-text"><span class="slash-cmd">Explore</span><span class="slash-desc">Search, read &amp; analyze papers</span></span>
               <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
             </div>
-            <div class="slash-item disabled" data-cmd="/execution" data-desc="Code, draft, and review — coming soon">
+            <div class="slash-item disabled" data-cmd="/execution" data-desc="Code, experiments, and implementation (coming soon)" aria-disabled="true">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">Execution</span><span class="slash-desc">Code, draft &amp; review — coming soon</span></span>
-              <span class="slash-check"></span>
+              <span class="slash-text"><span class="slash-cmd">Execution</span><span class="slash-desc">Code &amp; experiments</span></span>
+              <span class="slash-coming-soon">Coming soon</span>
             </div>
             <div class="slash-item hidden" data-cmd="/status" data-desc="Show current pipeline state">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg></span>
@@ -1264,7 +1319,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             </div>
           </div>
           <span id="file-context" class="file-context hidden" title="Current file context"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13H8"/><path d="M16 17H8"/><path d="M16 13h-2"/></svg><span id="file-context-text"></span></span>
-          <span id="ctx-meter" class="ctx-meter idle" aria-label="Context usage" tabindex="0">
+          <div id="ctx-meter" class="ctx-meter idle" aria-label="Context usage" role="button" tabindex="0">
             <svg class="ctx-meter-ring" width="14" height="14" viewBox="0 0 16 16">
               <circle class="ctx-meter-track" cx="8" cy="8" r="6" fill="none" stroke-width="2"/>
               <circle class="ctx-meter-fill"  cx="8" cy="8" r="6" fill="none" stroke-width="2"
@@ -1272,26 +1327,26 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 transform="rotate(-90 8 8)"/>
             </svg>
             <span class="ctx-meter-pct">0%</span>
-            <div id="ctx-meter-tooltip" class="ctx-meter-tooltip" role="tooltip" aria-hidden="true">
-              <div class="ctx-meter-tooltip-status"></div>
-              <div class="ctx-meter-tooltip-hint">Click to compact now.</div>
+            <div id="ctx-meter-tooltip" class="ctx-meter-tooltip" role="dialog" aria-hidden="true">
+              <div class="ctx-meter-tooltip-status">Idle — nothing to compact yet.</div>
               <div class="ctx-meter-tooltip-bar"><div class="ctx-meter-tooltip-bar-fill"></div></div>
               <div class="ctx-meter-tooltip-stats">
                 <span class="ctx-meter-tooltip-used">0</span>
                 <span class="ctx-meter-tooltip-sep">/</span>
                 <span class="ctx-meter-tooltip-limit">— tokens</span>
               </div>
+              <button id="ctx-meter-compact-btn" type="button" class="ctx-meter-compact-btn" disabled>Click to compact</button>
             </div>
-          </span>
+          </div>
         </div>
         <div class="input-right-actions">
           <div class="mode-select-wrap">
-            <button id="btn-mode" class="input-tool-btn mode-btn" title="Agent mode"><span class="mode-btn-icon"></span><span class="mode-btn-label">Auto mode</span></button>
+            <button id="btn-mode" class="input-tool-btn mode-btn" title="Agent mode"><span class="mode-btn-icon"></span><span class="mode-btn-label">Blend</span></button>
             <div id="modes-panel" class="hidden">
               <div class="mode-item selected" data-mode="auto">
                 <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span>
                 <div class="mode-content">
-                  <span class="mode-name">Auto mode</span>
+                  <span class="mode-name">Blend</span>
                   <span class="mode-desc">Agent chooses tools freely; may self-plan.</span>
                 </div>
               </div>

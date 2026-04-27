@@ -6,11 +6,13 @@ AI-powered research assistant — from hypothesis to paper, automated.
 
 ![Full Architecture](docs/full-architecture.png)
 
+The diagram above is the 30-second tour. Three frontends on the left feed into the FastAPI core; inside the core, the web process and RQ workers communicate **only through Redis** — they never call each other directly. Workers fan out to LLM providers, search providers, and Postgres. The bottom panel shows the actual WS message types that flow over the wire.
+
 ---
 
 ## Overview
 
-Noteweave is a multi-agent research platform that automates the full research lifecycle: literature search, hypothesis generation, experiment execution, paper drafting, and peer review. It consists of three frontends (VS Code extension, web dashboard, CLI) backed by a FastAPI server with Redis-based session management and an RQ worker that runs agent pipelines.
+Noteweave is a multi-agent research platform that automates the full research lifecycle: literature search, hypothesis generation, experiment execution, paper drafting, and peer review. It consists of three frontends (VS Code extension, web dashboard, CLI) backed by a FastAPI server with Redis-based session management and an RQ worker pool that runs agent pipelines.
 
 ```
 User -> Dashboard / Extension / CLI -> Backend -> OpenAI / Anthropic / S2 / arXiv
@@ -21,9 +23,13 @@ User -> Dashboard / Extension / CLI -> Backend -> OpenAI / Anthropic / S2 / arXi
 
 ![Frontend Architecture](docs/frontend-architecture.png)
 
-## Backend Architecture
+The webapp **issues** `nw_ext_*` tokens; the extension **uses** them. They are otherwise completely independent apps — different stacks (Next.js vs raw VS Code Extension API), different transports (HTTP vs WebSocket), different state stores (localStorage vs `vscode.SecretStorage`). For deeper detail see [`frontend/extension/README.md`](frontend/extension/README.md) and [`frontend/webapp/README.md`](frontend/webapp/README.md).
+
+## Backend ArchitecturShimming, smooshing, clauding, pondering, philosophising, churning, flibbergibilating, forging, determining, scheming, frolicking, mulling, susssing, coalescing, calculating, germinating, bakinge
 
 ![Backend Architecture](docs/backend-architecture.png)
+
+Read the timeline left-to-right to follow the life of one user message — from WebSocket arrival through the worker's ReACT loop and back out as live events. The four reference panels under the timeline document the agent registry, mode/permission gates, Redis key shape, and Postgres tables. See [`backend/README.md`](backend/README.md) for the full layout.
 
 ---
 

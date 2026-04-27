@@ -5,7 +5,7 @@ import { Loader2 } from "lucide-react";
 
 import { useDashboard } from "../layout";
 import { listTokens, type ExtTokenListItem } from "@/lib/api";
-import { TokensCard } from "@/components/tokens-card";
+import { CreateTokenCard, TokensListCard } from "@/components/tokens-card";
 
 export default function TokensPage() {
   const { token } = useDashboard();
@@ -35,7 +35,18 @@ export default function TokensPage() {
           <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
         </div>
       ) : (
-        <TokensCard tokens={tokens} sessionToken={token} onRefresh={refresh} />
+        <>
+          <CreateTokenCard
+            sessionToken={token}
+            existingNames={tokens.map((t) => t.name)}
+            onCreated={refresh}
+          />
+          <TokensListCard
+            tokens={tokens}
+            sessionToken={token}
+            onChanged={refresh}
+          />
+        </>
       )}
     </div>
   );

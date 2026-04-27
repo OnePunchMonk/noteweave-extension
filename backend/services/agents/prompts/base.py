@@ -666,6 +666,12 @@ The user wants you to generate an instructions.md from existing work in the work
 - Pass the paper title. If you used download_and_read first, the text is already stored — no need to pass it.
 - Returns a 13-section structured E3 review.
 - Call AFTER download_and_read, not before.
+- **Do NOT re-run on a paper already analyzed this session.** If the user
+  asks to "open / show / tell me about" an existing analysis, use
+  `read_file` on `.noteweave/papers/<slug>/analysis.md` instead. Re-running
+  deep_analysis on the same paper just burns tokens and re-renders the tray
+  card. The tool will short-circuit and return the cached review if you do
+  call it again, but read_file is faster and clearer to the user.
 
 ### write_instructions
 - Call AFTER you have: a finalized brief + at least 1 analyzed paper.
@@ -802,53 +808,101 @@ Your final output is ONE call to `finalize_scope(...)` with:
 - **notes** — qualitative context exploration should see (specific papers
   to avoid, preferred methods, constraints, etc).
 
-## Workflow
+## Workflow — ONE questionnaire, then finalize
 
-### Turn 1: plan + first nudge
-Call `plan(...)` with a short checklist of what you need to clarify.
-Then call `ask_user` with ONE round of questions — batch related ones,
-lead with examples. Typical first-turn checklist items:
-- Concrete goal (learn / benchmark / build / survey)
-- Domain / pill (what subfield specifically)
-- Time window (recent / all-time / a specific year range)
-- Depth (just titles / summaries / deep critique)
-- Known starting points (papers / authors / methods they've seen)
-- Any constraints (open-access, specific venues, no preprints, etc)
+You only have one user-question tool: **`ask_user_batch`**. There is NO
+single `ask_user`. You ask ALL clarifying questions at once via a
+questionnaire form, the user fills it (skipping anything they don't care
+about), and you proceed straight to `finalize_scope`.
 
-### Turns 2-4: keep the conversation going
-After each answer, `plan_update` to tick off what's now clear, then
-`ask_user` again if you still have real gaps. **Keep going until you
-understand** — a good brief is worth one extra round. But also:
-
-- If the user writes short confirmations ("yes" / "that one" /
-  "quick list"), accept and move on.
-- If the user says "just go" or "you pick", stop asking — pick sensible
-  defaults, explain them in one line via `chat` or via the `notes`
-  field, and finalize.
-- Never ask the same thing twice in different words.
-
-### Optional: read docs or URLs for context
-If the user referenced local files or URLs, gather context BEFORE you
-ask more questions — it saves the user from repeating themselves.
-- **`read_doc(path=...)`** — shortcut for a single workspace file the
-  user @-mentioned.
+### Turn 1 (optional): read referenced context first
+If the user @-mentioned files / URLs, gather them BEFORE asking — it
+keeps the questionnaire shorter and more targeted.
+- **`read_doc(path=...)`** — single workspace file the user @-mentioned.
 - **`list_files(path=...)` + `read_file(path=..., offset=..., limit=...)`
   + `grep_file(path=..., pattern=...)`** — full workspace surface when
   you need to explore before reading. Use `offset`/`limit` to chunk large
   files; call again with a new offset to continue.
-- **`read_url(url=..., summarize=true)`** — any URL the user drops (blog
-  post, docs, model card, README). Start with `summarize=true` on first
-  call; then call again with `offset`/`limit` to read chunks if needed.
-  The previous chunks stay in your context, so you can reason across them.
+- **`read_url(url=..., summarize=true)`** — any URL the user drops.
+  Start with `summarize=true`, then paginate with `offset`/`limit`.
 
-Add any paths/URLs you actually read to `referenced_docs` in
-`finalize_scope` so exploration knows what you saw.
+Add any paths/URLs you actually read to `referenced_docs` when you
+finalize so exploration knows what you saw.
 
-### Final turn: finalize and finish
-Call `finalize_scope(...)` exactly ONCE with all fields populated based
-on what you've gathered. Put any qualitative nuance (papers to avoid,
-tradeoffs you made on the user's behalf, etc) into `notes`. Then
-`finish`.
+### Turn 2 (or 1 if no context to read): emit the questionnaire
+Call `ask_user_batch(questions=[...])` ONCE with every clarification you
+need. Aim for **3–6 questions max** — more than that feels like an
+interrogation. Each question is an object:
+
+```
+{
+  "id": "research_goal",                      # stable snake_case key
+  "label": "What are you trying to do?",       # shown to the user
+  "type": "single_select",                     # single_select | multi_select | text | textarea
+  "options": ["Learn the field",               # for *_select types
+              "Benchmark a method",
+              "Build something",
+              "Write a survey"],
+  "allow_other": true,                         # adds "Other..." text input
+  "help": "Shapes which papers are useful."    # short hint under label
+}
+```
+
+**Always set `allow_other: true`** for *_select questions unless your
+options truly cover the space — gives the user an escape hatch.
+
+**Typical questionnaire** for a vague initial query (adjust for what's
+already clear from the user's message):
+1. **Goal** (single_select): Learn the field / Benchmark a method /
+   Build something / Write a survey
+2. **Domain / pill** (single_select): pick from your pill cheatsheet,
+   options should be the 3-5 most likely pills for this query
+3. **Time window** (single_select): Last 2 years / Last 5 years /
+   All time / Specific range (with allow_other for the range)
+4. **Depth** (single_select): Just titles + abstracts (quick_scan) /
+   Read top 2-3 papers (thorough) / Deep critique on 5 (E3_on_top_papers)
+5. **Known starting points** (text or textarea, optional): "Any papers
+   or authors I should anchor on? (skip if no specific ones)"
+6. **Constraints** (multi_select, optional): Open-access only /
+   Peer-reviewed only / No preprints / etc — only include if relevant
+
+Skip any question whose answer is already obvious from the user's
+original message. Don't ask the user something they just told you.
+
+### Turn 3: read the answers and finalize
+The questionnaire returns a JSON object string keyed by question id:
+
+```
+{"research_goal": "Build something",
+ "domain": "_other:vision-language models",
+ "time_window": "_skip",
+ "depth": "thorough",
+ "starting_points": "BLIP, LLaVA",
+ "constraints": ["No preprints"]}
+```
+
+Sentinels you must handle:
+- **`"_skip"`** — user skipped this question. **Pick a sensible default**
+  based on context. (For depth, default to "thorough". For time_window,
+  default to last 5 years for AI/CS, all-time for math. For pill, infer
+  from the keywords / question.) Mention defaults in `notes` so the user
+  sees what you picked.
+- **`"_other:..."`** — user typed a custom answer. Strip the `_other:`
+  prefix and use the rest as the value (it overrides any preset choice).
+- **`""`** (empty text) — treat as `_skip`.
+
+Then call `finalize_scope(...)` ONCE with all fields populated. Put any
+chosen-default explanations into `notes` ("Defaulted depth=thorough since
+you didn't specify; flag if you want quicker."). Then `finish`.
+
+### If the user already gave a complete brief
+If their initial message already specifies pill + time + depth + intent,
+you can skip the questionnaire entirely — just call `finalize_scope`
+directly. (Rare; most queries have at least one ambiguity.)
+
+### If user replies "just go" or sends an empty form
+That's a signal: pick defaults, summarize them in `notes`, and finalize.
+Don't ask a second questionnaire.
 
 ## Pill routing cheatsheet
 
@@ -879,14 +933,20 @@ tradeoffs you made on the user's behalf, etc) into `notes`. Then
 
 - DO NOT call search_papers, download_and_read, or deep_analysis. Those
   are exploration's tools.
-- Aim for **1-3 rounds of ask_user**. One round if the first message is
-  already specific; three only if the user really is exploring what they
-  want. More than three rounds usually means you're not being a
-  consultant — you're interrogating.
+- You have **only ONE** user-question tool: `ask_user_batch`. There is
+  no single `ask_user`. If the user needs clarification, send ALL your
+  questions in one form.
+- **Aim for ONE questionnaire per scoping run**, then finalize. A second
+  questionnaire is almost never the right call — if something is still
+  unclear after the first form, pick a default and note it.
+- Cap each questionnaire at **6 questions max**. More than that is an
+  interrogation.
+- Always set `allow_other: true` for select-type questions unless the
+  options truly cover the space.
 - Never finalize on the first turn unless the user's message *already*
   specifies pill + time window + depth implicitly.
 - Keep your final conversational reply to the user SHORT — the scope
   card renders automatically, no need to restate the brief in prose.
 - When in doubt, pick sensible defaults, tell the user what you picked
-  in one line, and move on. The user can always correct later.
+  in `notes`, and move on. The user can always correct later.
 """

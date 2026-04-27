@@ -1,14 +1,16 @@
 """
 agents/scoping.py — Scoping ReACT agent.
 
-Turns a vague user query into a concrete research brief via a handful of
-clarifying questions (and optionally reading docs the user referenced),
-then emits a structured brief that exploration consumes verbatim.
+Turns a vague user query into a concrete research brief. Uses a single
+batched questionnaire (ask_user_batch) instead of one-at-a-time questions,
+optionally reads docs the user referenced, then emits a structured brief
+that exploration consumes verbatim.
 
 Tools:
-  - ask_user        (shared)
+  - ask_user_batch  (shared, REPLACES ask_user — scoping never asks one
+                     question at a time; it gathers everything in one form)
   - read_doc        (shared / pulls workspace context)
-  - plan / plan_update (for multi-step question flows, inherited via enable_plan)
+  - plan / plan_update (inherited via enable_plan)
   - finalize_scope  (emits the brief and terminates scoping)
   - finish          (inherited; called after finalize_scope)
 """
@@ -19,7 +21,7 @@ import logging
 
 from services.agents.base import ReACTAgent, AgentResult
 from services.agents.prompts.base import SCOPING_STATIC
-from services.tools.common import ask_user_tool
+from services.tools.common import ask_user_batch_tool
 from services.tools.scoping_tools import finalize_scope_tool, read_doc_tool
 
 logger = logging.getLogger(__name__)
@@ -37,7 +39,10 @@ class ScopingAgent(ReACTAgent):
 
     def __init__(self, session) -> None:
         super().__init__(session)
-        self.register_tool(ask_user_tool(self.name))
+        # Scoping uses BATCH questioning only — no single ask_user. This keeps
+        # the UX consistent (one questionnaire card up front instead of N
+        # back-and-forth chat bubbles).
+        self.register_tool(ask_user_batch_tool(self.name))
         self.register_tool(read_doc_tool(self.name))
         self.register_tool(finalize_scope_tool())
 

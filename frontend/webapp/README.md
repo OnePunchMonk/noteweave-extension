@@ -4,7 +4,9 @@ Next.js dashboard for account management, token generation, and usage analytics.
 
 ## Architecture
 
-![Frontend Architecture](../../docs/frontend-architecture.png)
+![Webapp Architecture](../../docs/webapp-architecture.png)
+
+> See also [`docs/frontend-architecture.png`](../../docs/frontend-architecture.png) for the side-by-side view of how the webapp and extension share state via the `nw_ext_*` token handoff.
 
 ## Overview
 

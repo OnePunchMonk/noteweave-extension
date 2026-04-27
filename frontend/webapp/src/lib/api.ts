@@ -103,7 +103,13 @@ export async function getPlanOptions(token: string) {
 // ── Extension Tokens ─────────────────────────────────────────────────────
 
 export async function generateToken(token: string, name: string) {
-  return api<{ token: string; name: string; expires_at: string; message: string }>(
+  return api<{
+    token: string;
+    name: string;
+    expires_at: string;
+    message: string;
+    rotated_count: number;
+  }>(
     "/users/me/tokens", { method: "POST", body: { name }, token },
   );
 }

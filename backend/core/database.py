@@ -196,17 +196,45 @@ EXT_TOKEN_TTL_DAYS = 90
 
 
 async def create_ext_token(user_id: str, name: str = "default") -> dict:
-    """Generate a new extension token. Returns plaintext token + expires_at (shown once)."""
+    """Generate a new extension token. Returns plaintext token + expires_at (shown once).
+
+    Same-name rotation: if any active (non-revoked, non-expired) tokens exist
+    for this user with the same `name`, they are revoked atomically before
+    the new one is created. This stops the dashboard from filling up with N
+    tokens all called "default" — only the most recent one with each name
+    stays usable. Telling apart active sessions on multiple machines should
+    be done via different names ("laptop", "desktop", etc.).
+    """
     token = f"nw_ext_{secrets.token_urlsafe(32)}"
     pool = await get_pool()
     async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """INSERT INTO ext_tokens (user_id, token_hash, name, expires_at)
-               VALUES ($1, $2, $3, NOW() + ($4 || ' days')::interval)
-               RETURNING expires_at""",
-            uuid.UUID(user_id), _hash_token(token), name, str(EXT_TOKEN_TTL_DAYS),
-        )
-    return {"token": token, "expires_at": row["expires_at"].isoformat()}
+        async with conn.transaction():
+            rotated = await conn.execute(
+                """UPDATE ext_tokens
+                      SET revoked = true
+                    WHERE user_id = $1
+                      AND name = $2
+                      AND revoked = false
+                      AND (expires_at IS NULL OR expires_at > NOW())""",
+                uuid.UUID(user_id), name,
+            )
+            row = await conn.fetchrow(
+                """INSERT INTO ext_tokens (user_id, token_hash, name, expires_at)
+                   VALUES ($1, $2, $3, NOW() + ($4 || ' days')::interval)
+                   RETURNING expires_at""",
+                uuid.UUID(user_id), _hash_token(token), name, str(EXT_TOKEN_TTL_DAYS),
+            )
+    # Result like "UPDATE <n>" — best-effort parse; surfaced so the route can
+    # tell the user "we rotated 3 prior tokens named 'default'."
+    try:
+        rotated_count = int(rotated.split()[-1])
+    except (ValueError, IndexError):
+        rotated_count = 0
+    return {
+        "token": token,
+        "expires_at": row["expires_at"].isoformat(),
+        "rotated_count": rotated_count,
+    }
 
 
 async def verify_ext_token(token: str) -> dict | None:

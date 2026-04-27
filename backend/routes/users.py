@@ -199,12 +199,18 @@ class TokenRequest(BaseModel):
 
 @router.post("/me/tokens")
 async def generate_ext_token(req: TokenRequest, user: dict = Depends(require_auth)):
-    """Generate a new extension token. The plaintext token is returned ONCE."""
+    """Generate a new extension token. The plaintext token is returned ONCE.
+
+    Any prior active tokens with the same name are auto-revoked (rotation).
+    The webapp surfaces `rotated_count` so the user knows older same-named
+    tokens were just invalidated.
+    """
     result = await create_ext_token(user["user_id"], req.name)
     return {
         "token": result["token"],
         "name": req.name,
         "expires_at": result["expires_at"],
+        "rotated_count": result.get("rotated_count", 0),
         "message": "Save this token — it won't be shown again.",
     }
 

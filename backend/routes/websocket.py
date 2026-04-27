@@ -240,12 +240,26 @@ async def websocket_endpoint(
                 text = msg.get("text", "")
                 logger.info("[ws:%s] New message: %.80s", resolved_id, text)
 
+                # If the client explicitly flagged this as an interjection,
+                # route to the answer queue so the running agent's
+                # interjection listener can pick it up.
+                # Non-interjection messages (e.g. explore mode starting a fresh
+                # query while a pipeline is technically still marked active) fall
+                # through to the normal pipeline-start path, which cancels any
+                # running job first.
+                assert bridge.store is not None
+                is_interject = bool(msg.get("interject"))
+                if is_interject:
+                    logger.info("[ws:%s] Routing mid-run message as interjection", resolved_id)
+                    await bridge.record_user_message(text, source="interjection")
+                    await bridge.store.push_answer(text)
+                    continue
+
                 # Per-agent model overrides from the extension's settings panel.
                 # Optional — agents fall back to the module defaults when missing.
                 # Persisted to pipeline_state so RQ workers pick them up on init.
                 model_overrides = msg.get("model_overrides")
                 if isinstance(model_overrides, dict):
-                    assert bridge.store is not None
                     try:
                         await bridge.store.set_model_overrides(model_overrides)
                     except Exception as e:
@@ -257,7 +271,6 @@ async def websocket_endpoint(
                 has_quota = await check_quota(user.get("user_id", ""))
                 if not has_quota:
                     logger.warning("[ws:%s] Quota exceeded — rejecting message", resolved_id)
-                    assert bridge.store is not None
                     await bridge.store.append_event(
                         {"type": "quota_exceeded",
                          "message": "You've used all your tokens. Upgrade your plan or contact support."},
@@ -267,7 +280,6 @@ async def websocket_endpoint(
                 await bridge.record_user_message(text, source="message")
 
                 # Clear any previous cancellation flag
-                assert bridge.store is not None
                 await bridge.store.clear_cancelled()
 
                 q = _get_rq_queue()

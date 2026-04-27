@@ -224,10 +224,18 @@ if __name__ == "__main__":
             port=port,
             workers=None if use_reload else UVICORN_WORKERS,
             reload=use_reload,
-            # Exclude log files from the reload watcher — otherwise every
-            # structured-log write triggers a reload ("1 change detected"),
-            # which itself emits a log line, triggering another reload loop.
-            reload_excludes=["logs/*", "logs/**/*", "*.jsonl", "*.log"] if use_reload else None,
+            # Keep the reloader away from files the server itself writes —
+            # structlog's events.jsonl + RQ worker logs would otherwise form
+            # a watchfiles feedback loop and drown stdout in "change detected".
+            reload_dirs=["."] if use_reload else None,
+            reload_excludes=[
+                "logs/*",
+                "logs/**/*",
+                "graphify-out/*",
+                "*.log",
+                "*.jsonl",
+                "__pycache__/*",
+            ] if use_reload else None,
             timeout_keep_alive=0,  # Never kill long-lived WS connections
             ws_ping_interval=25,   # Match our heartbeat interval
             ws_ping_timeout=60,    # 60s before considering WS dead

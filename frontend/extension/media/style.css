@@ -1622,7 +1622,8 @@ body {
 .agent-group-content .msg.agent  { padding: 2px 16px; }
 .agent-group-content .msg.system { padding: 4px 16px; }
 .agent-group-content .msg.nw-response { padding: 10px 16px; }
-.agent-group-content .msg.nw-plan-block {
+.agent-group-content .msg.nw-plan-block,
+.agent-group-content .msg.nw-questionnaire-block {
     width: auto;
     max-width: 100%;
     min-width: 0;
@@ -1742,6 +1743,20 @@ button.nw-file-pill:hover {
 
 .nw-file-pill svg {
     display: none;
+}
+
+/* Tool call returned an error (file not found, etc.) — dim the row and
+   strike through the path so the user instantly sees "this didn't work"
+   instead of clicking a pill into a non-existent file. */
+.tool-block.failed .nw-file-pill,
+.nw-tool.failed .nw-file-pill {
+    opacity: 0.55;
+    border-style: dashed;
+}
+.tool-block.failed .nw-file-pill .nw-file-pill-path,
+.nw-tool.failed .nw-file-pill .nw-file-pill-path {
+    text-decoration: line-through;
+    text-decoration-thickness: 1px;
 }
 
 .nw-file-pill-path {
@@ -2325,6 +2340,17 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     margin: 10px 24px;
     font-family: var(--font);
 }
+/* Pulse the border when the agent revises the plan in-place. Without this,
+   the only signal the user has that the card changed is the new contents,
+   which they may have been mid-reading. */
+@keyframes nwPlanRevisedPulse {
+    0%   { box-shadow: 0 0 0 1px rgba(106, 159, 212, 0.10); }
+    35%  { box-shadow: 0 0 0 3px rgba(106, 159, 212, 0.45); }
+    100% { box-shadow: 0 0 0 1px rgba(106, 159, 212, 0.10); }
+}
+.nw-plan-block.nw-plan-revised {
+    animation: nwPlanRevisedPulse 900ms ease-out;
+}
 .nw-plan-header {
     display: flex;
     align-items: center;
@@ -2465,13 +2491,11 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     padding: 10px 12px;
     margin-bottom: 12px;
 }
-/* Permission: query sits directly under heading — no inner panel chrome */
+/* Permission mode: the title (e.g. "Allow paper search?") is the entire ask.
+   The body box used to carry "Agent wants to call X" — redundant copy of the
+   verb already in the title. Hide the box so the modal is one line. */
 #tool-approval-panel.tool-approval-permission .tool-approval-body-box {
-    background: transparent;
-    border: none;
-    border-radius: 0;
-    padding: 0;
-    margin: 8px 0 12px;
+    display: none;
 }
 .tool-approval-body-box .tool-approval-name {
     display: block;
@@ -2624,12 +2648,32 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
 .file-picker-header {
     padding: 8px 12px;
     flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
 }
 
 #file-search-input {
+    flex: 1;
     width: 100%;
     box-sizing: border-box;
 }
+
+.file-picker-close {
+    flex-shrink: 0;
+    background: none;
+    border: 0;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 4px;
+    border-radius: var(--radius-sm);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: color 0.15s, background 0.15s;
+}
+.file-picker-close:hover { color: var(--text); background: var(--btn-hover-bg); }
+.file-picker-close:active { background: var(--btn-active-bg); }
 
 #file-picker-list { overflow-y: auto; flex: 1; }
 
@@ -2668,6 +2712,7 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
 /* Loading bars per paper while deep_analysis_batch runs. Click a done bar
    to open its analysis.md. Tray collapses via its toggle button.        */
 #paper-tray {
+    position: relative;
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
@@ -2684,10 +2729,28 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     background: transparent;
     border: 0;
     color: var(--text-2);
-    padding: 2px 0 4px;
+    padding: 2px 24px 4px 0;
     cursor: pointer;
     text-align: left;
 }
+.paper-tray-close {
+    position: absolute;
+    top: 4px;
+    right: 6px;
+    background: none;
+    border: 0;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 3px;
+    border-radius: var(--radius-sm);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: color 0.15s, background 0.15s;
+    z-index: 1;
+}
+.paper-tray-close:hover { color: var(--text); background: var(--btn-hover-bg); }
+.paper-tray-close:active { background: var(--btn-active-bg); }
 .paper-tray-toggle:hover { color: var(--text-1); }
 .paper-tray-chevron {
     transition: transform 120ms ease;
@@ -2858,12 +2921,15 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     z-index: 12;
     cursor: default;
 }
-.ctx-meter:hover .ctx-meter-tooltip,
-.ctx-meter:focus-within .ctx-meter-tooltip {
+/* Click-to-toggle: .open is added/removed by the JS click handler. Hover is
+   a no-op now — the ring is too small to reliably keep hover state, and we
+   want a deliberate click to show usage / trigger compaction. */
+.ctx-meter.open .ctx-meter-tooltip {
     opacity: 1;
     transform: translateY(0);
     pointer-events: auto;
 }
+.ctx-meter { cursor: pointer; }
 .ctx-meter-tooltip-bar {
     height: 4px;
     background: var(--border-soft, rgba(255,255,255,0.08));
@@ -2907,16 +2973,28 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
 }
 .ctx-meter.warn .ctx-meter-tooltip-status { color: #f0a020; }
 .ctx-meter.crit .ctx-meter-tooltip-status { color: var(--danger, #f85149); }
-.ctx-meter-tooltip-hint {
-    color: var(--muted);
-    font-size: 10.5px;
-    line-height: 1.4;
+.ctx-meter-compact-btn {
+    margin-top: 8px;
+    width: 100%;
+    padding: 6px 10px;
+    font-family: var(--font);
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text);
+    background: var(--btn-hover-bg, rgba(255,255,255,0.06));
+    border: 1px solid var(--border-soft, rgba(255,255,255,0.16));
+    border-radius: var(--radius-sm, 6px);
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s;
 }
-/* Idle and compacting both disable the click — hide "Click to compact" hint
-   so it doesn't lie about being interactive. */
-.ctx-meter.idle .ctx-meter-tooltip-hint,
-.ctx-meter.compacting .ctx-meter-tooltip-hint {
-    display: none;
+.ctx-meter-compact-btn:hover:not(:disabled) {
+    background: var(--btn-active-bg, rgba(255,255,255,0.10));
+    border-color: var(--primary);
+    color: var(--primary);
+}
+.ctx-meter-compact-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
 }
 
 /* ── Selected file chips ─────────────────────────────────────────────────────── */
@@ -3412,6 +3490,17 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     transition: background 0.15s, color 0.15s;
 }
 
+.session-choice-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.session-choice-actions .restart-resume-btn,
+.session-choice-actions .history-banner-new {
+    align-self: auto;
+}
+
 /* ── Dataset picker ─────────────────────────────────────────────────────────── */
 .dataset-picker {
     white-space: normal;
@@ -3699,6 +3788,22 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     color: var(--muted);
 }
 
+.slash-coming-soon {
+    margin-left: auto;
+    flex-shrink: 0;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-family: var(--font);
+    font-size: 10px;
+    font-weight: 500;
+    color: var(--muted);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border-soft, rgba(255, 255, 255, 0.10));
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
 .slash-check {
     display: flex;
     align-items: center;
@@ -3727,7 +3832,7 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: flex-start;
+    justify-content: center;
     flex: 1;
     min-height: 200px;
     padding: 6px 24px 40px;
@@ -3742,70 +3847,6 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     opacity: 0.7;
     margin-bottom: 0;
     flex-shrink: 0;
-}
-
-/* Fills space below the logo; vertically centers heading + starter buttons */
-.welcome-prompts-wrap {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    width: 100%;
-    min-height: 0;
-}
-
-.welcome-try-heading {
-    font-family: var(--font);
-    font-size: 15px;
-    font-weight: 700;
-    color: var(--primary);
-    letter-spacing: 0.04em;
-    margin: 0 0 12px 0;
-    width: 100%;
-    max-width: 340px;
-    text-align: center;
-    align-self: center;
-    line-height: 1.3;
-}
-
-.welcome-starters {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    width: 100%;
-    max-width: 340px;
-    margin-top: 0;
-}
-
-/* Same tokens as #btn-mode.auto (mode chip), sized for multi-line labels */
-.welcome-starter-btn.mode-btn.auto {
-    height: auto;
-    min-height: 28px;
-    width: 100%;
-    max-width: 340px;
-    padding: 10px 16px;
-    align-self: center;
-    justify-content: space-between;
-    align-items: center;
-    text-align: left;
-    white-space: normal;
-    line-height: 1.35;
-    gap: 12px;
-}
-
-.welcome-starter-btn .welcome-starter-icon {
-    display: inline-flex;
-    align-items: center;
-    flex-shrink: 0;
-}
-
-.welcome-starter-btn .welcome-starter-label {
-    flex: 1;
-    min-width: 0;
-    text-align: left;
 }
 
 .welcome-title {
@@ -3839,6 +3880,7 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     border-bottom: 1px solid var(--border);
     padding: 6px 8px 12px;
     gap: 8px;
+}
 
 /* ── File picker dir path ──────────────────────────────────────────────────── */
 .fp-dir {
@@ -3906,6 +3948,171 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
 #chat-pill-badge.visible { display: inline-block; }
 
 /* ── Scope brief card (scoping agent's finalize_scope output) ────────────── */
+/* ── Questionnaire (ask_user_batch) ───────────────────────────────────────
+   Single card with N grouped questions. Looks like the scope-brief card
+   but interactive: chips toggle, Skip clears, "Other…" reveals input,
+   Continue submits everything. After submit, the card locks in place.
+
+   Specificity intentionally matches .msg.nw-plan-block so neither set of
+   rules wins on accident — both target a `.msg`-scoped variant the agent
+   group container injects. */
+.msg.nw-questionnaire-block {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    margin: 10px 24px;
+    font-family: var(--font);
+    font-size: 13px;
+    display: block;
+}
+.nw-questionnaire-header {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px dashed var(--border-soft, rgba(255,255,255,0.10));
+}
+.nw-questionnaire-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+}
+.nw-questionnaire-hint {
+    font-size: 11px;
+    color: var(--muted);
+}
+.nw-questionnaire-body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.nw-q-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.nw-q-section.skipped .nw-q-label,
+.nw-q-section.skipped .nw-q-help {
+    opacity: 0.55;
+}
+.nw-q-label {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+}
+.nw-q-help {
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.4;
+}
+.nw-q-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 2px;
+}
+.nw-q-chip {
+    padding: 5px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2, rgba(255,255,255,0.04));
+    color: var(--text-2);
+    font-family: var(--font);
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.nw-q-chip:hover { color: var(--text); border-color: var(--primary); }
+.nw-q-chip.selected {
+    background: rgba(183, 93, 87, 0.14);
+    border-color: var(--primary);
+    color: var(--primary);
+    font-weight: 500;
+}
+.nw-q-chip-skip {
+    margin-left: auto;
+    color: var(--muted);
+    font-style: italic;
+}
+.nw-q-chip-skip.selected {
+    background: rgba(255,255,255,0.06);
+    border-color: var(--border-soft, rgba(255,255,255,0.16));
+    color: var(--muted);
+    font-style: italic;
+}
+.nw-q-other-input,
+.nw-q-text {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm, 6px);
+    border: 1px solid var(--border);
+    background: var(--surface-2, rgba(255,255,255,0.04));
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 12.5px;
+}
+.nw-q-textarea {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm, 6px);
+    border: 1px solid var(--border);
+    background: var(--surface-2, rgba(255,255,255,0.04));
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 12.5px;
+    resize: vertical;
+    min-height: 56px;
+}
+.nw-q-other-input.hidden { display: none; }
+.nw-q-actions {
+    display: flex;
+    justify-content: flex-end;
+}
+.nw-q-skip-btn {
+    background: transparent;
+    border: 0;
+    color: var(--muted);
+    cursor: pointer;
+    font-family: var(--font);
+    font-size: 11px;
+    font-style: italic;
+    padding: 2px 4px;
+}
+.nw-q-skip-btn:hover { color: var(--text-2); }
+.nw-questionnaire-footer {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 14px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--border-soft, rgba(255,255,255,0.10));
+}
+.nw-questionnaire-submit {
+    padding: 6px 16px;
+    border-radius: var(--radius-sm, 6px);
+    border: 1px solid var(--primary);
+    background: var(--primary);
+    color: #fff;
+    font-family: var(--font);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.12s, opacity 0.12s;
+}
+.nw-questionnaire-submit:hover:not(:disabled) {
+    background: var(--primary-dk, var(--primary));
+}
+.nw-questionnaire-submit:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
+}
+.nw-questionnaire-block.submitted {
+    opacity: 0.85;
+}
+
 .nw-scope-block {
     border: 1px solid var(--border);
     border-radius: 8px;
@@ -3931,6 +4138,17 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     color: var(--primary);
     flex: 0 0 auto;
 }
+.scope-pill {
+    margin-left: auto;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--primary);
+    background: rgba(183, 93, 87, 0.10);
+    border: 1px solid rgba(183, 93, 87, 0.22);
+    text-transform: capitalize;
+}
 .scope-question {
     font-style: italic;
     color: var(--fg);
@@ -3940,24 +4158,41 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     background: rgba(183, 93, 87, 0.06);
     border-radius: 0 4px 4px 0;
 }
-.scope-row {
+.scope-fields {
     display: flex;
-    gap: 8px;
-    align-items: baseline;
-    margin: 3px 0;
+    flex-direction: column;
+    gap: 10px;
+    margin: 6px 0;
 }
-.scope-label {
-    flex: 0 0 72px;
+.scope-field-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 16px;
+}
+.scope-field {
+    min-width: 0;
+}
+.scope-field-label {
     color: var(--fg-muted, #888);
     font-family: var(--font-mono, monospace);
-    font-size: 11px;
+    font-size: 10px;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.06em;
+    margin-bottom: 2px;
 }
-.scope-val { flex: 1 1 auto; }
+.scope-field-value {
+    color: var(--fg);
+    font-size: 12px;
+    line-height: 1.45;
+    word-break: break-word;
+}
+.scope-field-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
 .scope-chip {
     display: inline-block;
-    margin: 0 4px 2px 0;
     padding: 1px 6px;
     border-radius: 3px;
     font-size: 11px;

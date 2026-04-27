@@ -36,6 +36,11 @@ Thumbs.db
 # Graphify
 graphify-out/cache/
 
+# OpenClaude vendored clones — agent uses the CLI via `npx @gitlawb/openclaude`
+# or a globally installed `openclaude` on PATH, so the source tree is local-only.
+backend/openclaude/
+backend/services/openclaude/
+
 # Local agent / IDE scratch (repo root only; extension ships .noteweave under frontend/)
 /.noteweave/
 
@@ -48,7 +53,6 @@ docs/backend-architecture.excalidraw
 docs/frontend-architecture.excalidraw
 docs/full-architecture.excalidraw
 .claude/skills/excalidraw-diagram
-.claude/skills/excalidraw-diagram
-backend/logs/events.jsonl
-backend/logs/events.errors.jsonl
-backend/logs/events.jsonl
+
+# Added by code-review-graph
+.code-review-graph/
