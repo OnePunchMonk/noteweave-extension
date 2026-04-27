@@ -70,8 +70,9 @@
   },
   "packageManager": "pnpm@10.33.0",
   "scripts": {
-    "vscode:prepublish": "pnpm run build:lab && pnpm run build:vendor && tsc -p ./",
-    "compile": "pnpm run build:lab && tsc -p ./",
+    "ensure-deps": "pnpm install",
+    "vscode:prepublish": "pnpm run ensure-deps && pnpm run build:lab && pnpm run build:vendor && tsc -p ./",
+    "compile": "pnpm run ensure-deps && pnpm run build:lab && tsc -p ./",
     "watch": "tsc -watch -p ./",
     "build:lab": "bash scripts/build-pixel-lab.sh",
     "build:vendor": "bash scripts/build-vendor.sh"

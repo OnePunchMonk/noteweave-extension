@@ -1107,57 +1107,52 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       <span id="chat-pill-badge" title="Current research domain pill"></span>
       <span id="status-badge" class="hidden" title="All services are operational"><span class="status-badge-dot"></span>Operational</span>
       <div class="header-right">
-        <button id="btn-open-lab" class="header-icon-btn" title="Open Lab — watch your agents work"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/></svg></button>
-        <button id="btn-new-chat" class="header-icon-btn" title="New session"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
+        <button id="btn-open-lab" class="header-icon-btn" title="Open Lab — watch your agents work"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/></svg></button>
+        <button id="btn-new-chat" class="header-icon-btn" title="New session"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
         <div class="more-menu-wrap">
-          <button id="btn-more" class="header-icon-btn" title="More options"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
+          <button id="btn-more" class="header-icon-btn" title="More options"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
           <div id="more-menu" class="hidden">
-            <div class="more-menu-item" id="btn-status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg><span>Pipeline Status</span></div>
-            <div class="more-menu-item" id="btn-history"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span>Session History</span></div>
-            <div class="more-menu-item" id="btn-keys"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span>API Keys</span></div>
-            <div class="more-menu-item" id="btn-agent-models"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6"/><path d="M12 16v6"/><path d="M4.93 4.93l4.24 4.24"/><path d="M14.83 14.83l4.24 4.24"/><path d="M2 12h6"/><path d="M16 12h6"/><path d="M4.93 19.07l4.24-4.24"/><path d="M14.83 9.17l4.24-4.24"/></svg><span>Agent Models</span></div>
-            <div class="more-menu-item" id="btn-login"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg><span>Login</span></div>
+            <div class="more-menu-item" id="btn-status"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg><span>Pipeline Status</span></div>
+            <div class="more-menu-item" id="btn-history"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span>Session History</span></div>
+            <div class="more-menu-item" id="btn-keys"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span>API Keys</span></div>
+            <div class="more-menu-item" id="btn-agent-models"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6"/><path d="M12 16v6"/><path d="M4.93 4.93l4.24 4.24"/><path d="M14.83 14.83l4.24 4.24"/><path d="M2 12h6"/><path d="M16 12h6"/><path d="M4.93 19.07l4.24-4.24"/><path d="M14.83 9.17l4.24-4.24"/></svg><span>Agent Models</span></div>
+            <div class="more-menu-item" id="btn-login"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg><span>Login</span></div>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- Keys panel -->
-    <div id="keys-panel" class="hidden panel-overlay">
-      <div class="panel-header">
-        <span class="panel-title">API Keys</span>
-        <div class="panel-header-actions">
-          <button class="panel-close-btn" data-panel="keys-panel" title="Close"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
-        </div>
+    <!-- Keys panel (floating shell matches #slash-menu) -->
+    <div id="keys-panel" class="hidden floating-panel">
+      <div class="floating-panel-head">
+        <span class="floating-panel-title">API Keys</span>
+        <button type="button" class="panel-close-btn file-picker-close" data-panel="keys-panel" title="Close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </div>
-      <div class="panel-body">
-        <div class="keys-mode-row">
-          <label class="keys-radio"><input type="radio" name="keys-mode" value="platform" checked> Use platform keys</label>
-          <label class="keys-radio"><input type="radio" name="keys-mode" value="own"> Bring your own keys</label>
+      <div class="floating-panel-body floating-panel-body--scroll">
+        <div class="keys-mode-toggle" role="group" aria-label="API key source">
+          <button type="button" class="keys-toggle-btn selected" id="keys-toggle-platform" data-keys-mode="platform" aria-pressed="true">Use platform keys</button>
+          <button type="button" class="keys-toggle-btn" id="keys-toggle-own" data-keys-mode="own" aria-pressed="false">Bring your own keys</button>
         </div>
-        <div id="byok-fields" class="hidden">
+        <div id="byok-fields" class="hidden byok-fields">
           <label class="key-label">Anthropic<input id="key-anthropic" type="password" placeholder="sk-ant-…" /></label>
           <label class="key-label">OpenAI<input id="key-openai" type="password" placeholder="sk-…" /></label>
           <label class="key-label">Semantic Scholar<input id="key-s2" type="password" placeholder="API key" /></label>
         </div>
-        <div class="keys-footer">
-          <span id="keys-status"></span>
-          <button id="btn-save-keys">Save</button>
-        </div>
+      </div>
+      <div class="floating-panel-footer">
+        <span id="keys-status"></span>
+        <button type="button" id="btn-save-keys" class="floating-primary-btn">Save</button>
       </div>
     </div>
 
     <!-- Agent Models panel -->
-    <div id="agent-models-panel" class="hidden panel-overlay">
-      <div class="panel-header">
-        <span class="panel-title">Agent Models</span>
-        <div class="panel-header-actions">
-          <button class="panel-close-btn" data-panel="agent-models-panel" title="Close"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
-        </div>
+    <div id="agent-models-panel" class="hidden floating-panel">
+      <div class="floating-panel-head">
+        <span class="floating-panel-title">Agent Models</span>
+        <button type="button" class="panel-close-btn file-picker-close" data-panel="agent-models-panel" title="Close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </div>
-      <div class="panel-body">
-        <div class="agent-models-hint">Pick the model each agent uses. Defaults are tuned for the typical task — tweak if you want faster, smarter, or longer-context.</div>
-        <label class="agent-model-row">
+      <div class="floating-panel-body floating-panel-body--scroll">
+        <label class="overlay-tile agent-model-row">
           <span class="agent-model-name">Scoping</span>
           <select id="model-scoping" class="agent-model-select">
             <option value="gpt-5-nano">Fast (gpt-5-nano)</option>
@@ -1166,7 +1161,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             <option value="claude-sonnet-4-6">Long-context (sonnet-4-6)</option>
           </select>
         </label>
-        <label class="agent-model-row">
+        <label class="overlay-tile agent-model-row">
           <span class="agent-model-name">Exploration</span>
           <select id="model-exploration" class="agent-model-select">
             <option value="gpt-5-nano">Fast (gpt-5-nano)</option>
@@ -1175,27 +1170,27 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             <option value="claude-sonnet-4-6">Long-context (sonnet-4-6)</option>
           </select>
         </label>
-        <div class="agent-model-row disabled">
+        <div class="overlay-tile agent-model-row disabled">
           <span class="agent-model-name">Execution</span>
-          <span class="agent-model-coming-soon">Coming soon</span>
+          <span class="agent-model-coming-soon slash-coming-soon">Coming soon</span>
         </div>
-        <div class="keys-footer">
-          <span id="agent-models-status"></span>
-          <button id="btn-save-agent-models">Save</button>
-        </div>
+      </div>
+      <div class="floating-panel-footer">
+        <span id="agent-models-status"></span>
+        <button type="button" id="btn-save-agent-models" class="floating-primary-btn">Save</button>
       </div>
     </div>
 
     <!-- History panel -->
-    <div id="history-panel" class="hidden panel-overlay">
-      <div class="panel-header">
-        <span class="panel-title">Session History</span>
-        <div class="panel-header-actions">
-          <button id="btn-clear-history" class="history-clear-btn hidden">Clear</button>
-          <button class="panel-close-btn" data-panel="history-panel" title="Close"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <div id="history-panel" class="hidden floating-panel">
+      <div class="floating-panel-head">
+        <span class="floating-panel-title">Session History</span>
+        <div class="floating-panel-head-actions">
+          <button type="button" id="btn-clear-history" class="history-clear-btn hidden">Clear</button>
+          <button type="button" class="panel-close-btn file-picker-close" data-panel="history-panel" title="Close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
         </div>
       </div>
-      <div class="panel-body">
+      <div class="floating-panel-body floating-panel-body--scroll">
         <div id="history-list"></div>
       </div>
     </div>
@@ -1231,11 +1226,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       <button id="btn-cycle"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg> Revise</button>
     </div>
 
-    <!-- @ file picker popup -->
+    <!-- @ file picker popup (layout + tokens match #slash-menu) -->
     <div id="file-picker" class="hidden">
       <div class="file-picker-header">
         <input id="file-search-input" type="text" placeholder="Search files…" />
-        <button id="file-picker-close" class="file-picker-close" type="button" title="Close" aria-label="Close file picker"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        <button id="file-picker-close" class="file-picker-close" type="button" title="Close" aria-label="Close file picker"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </div>
       <div id="file-picker-list"></div>
     </div>
@@ -1277,30 +1272,27 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       </div>
       <div id="file-chips" class="hidden"></div>
       <div class="input-text-row">
-        <textarea id="input" placeholder="What do you want to research?" rows="2"></textarea>
-        <button id="btn-mic" class="input-tool-btn" title="Voice input"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
+        <textarea id="input" placeholder="Scope, Explore, Execute…" rows="2"></textarea>
+        <button id="btn-mic" class="input-tool-btn" title="Voice input"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
       </div>
       <div id="voice-status" class="voice-status hidden" aria-live="polite"></div>
       <div class="input-actions">
         <div class="input-left-actions">
-          <button id="btn-attach" class="input-tool-btn" title="Attach files"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
+          <button id="btn-attach" class="input-tool-btn" title="Attach files"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
           <button id="btn-slash" class="input-tool-btn" title="Commands (/)"><span class="slash-btn-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span><span class="slash-label">Auto</span></button>
           <div id="slash-menu" class="hidden">
-            <div class="slash-menu-title">COMMANDS</div>
+            <div class="slash-menu-title">Commands</div>
             <div class="slash-item selected" data-cmd="/auto" data-desc="Let the assistant decide which agent to route to based on your message and prior context">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span>
               <span class="slash-text"><span class="slash-cmd">Auto</span><span class="slash-desc">Let the assistant pick the right agent</span></span>
-              <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
             </div>
             <div class="slash-item" data-cmd="/scope" data-desc="Scope the research question with a few clarifying questions — hands off to Explore">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></svg></span>
               <span class="slash-text"><span class="slash-cmd">Scope</span><span class="slash-desc">Clarify research question &amp; pick the domain</span></span>
-              <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
             </div>
             <div class="slash-item" data-cmd="/explore" data-desc="Search papers across 12 providers (pill-routed), read PDFs, domain-specific deep analysis">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></span>
               <span class="slash-text"><span class="slash-cmd">Explore</span><span class="slash-desc">Search, read &amp; analyze papers</span></span>
-              <span class="slash-check"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
             </div>
             <div class="slash-item disabled" data-cmd="/execution" data-desc="Code, experiments, and implementation (coming soon)" aria-disabled="true">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
@@ -1310,17 +1302,15 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             <div class="slash-item hidden" data-cmd="/status" data-desc="Show current pipeline state">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg></span>
               <span class="slash-text"><span class="slash-cmd">Status</span><span class="slash-desc">Show pipeline state</span></span>
-              <span class="slash-check"></span>
             </div>
             <div class="slash-item hidden" data-cmd="/clear" data-desc="Clear chat and start fresh">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg></span>
               <span class="slash-text"><span class="slash-cmd">Clear</span><span class="slash-desc">Clear chat, start fresh</span></span>
-              <span class="slash-check"></span>
             </div>
           </div>
-          <span id="file-context" class="file-context hidden" title="Current file context"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13H8"/><path d="M16 17H8"/><path d="M16 13h-2"/></svg><span id="file-context-text"></span></span>
+          <span id="file-context" class="file-context hidden" title="Current file context"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13H8"/><path d="M16 17H8"/><path d="M16 13h-2"/></svg><span id="file-context-text"></span></span>
           <div id="ctx-meter" class="ctx-meter idle" aria-label="Context usage" role="button" tabindex="0">
-            <svg class="ctx-meter-ring" width="14" height="14" viewBox="0 0 16 16">
+            <svg class="ctx-meter-ring" width="16" height="16" viewBox="0 0 16 16">
               <circle class="ctx-meter-track" cx="8" cy="8" r="6" fill="none" stroke-width="2"/>
               <circle class="ctx-meter-fill"  cx="8" cy="8" r="6" fill="none" stroke-width="2"
                 stroke-dasharray="37.7" stroke-dashoffset="37.7" stroke-linecap="round"
@@ -1343,6 +1333,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           <div class="mode-select-wrap">
             <button id="btn-mode" class="input-tool-btn mode-btn" title="Agent mode"><span class="mode-btn-icon"></span><span class="mode-btn-label">Blend</span></button>
             <div id="modes-panel" class="hidden">
+              <div class="modes-header">Modes</div>
               <div class="mode-item selected" data-mode="auto">
                 <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span>
                 <div class="mode-content">

@@ -340,7 +340,7 @@ function errorHtml(title: string, body: string): string {
   body { font-family: var(--vscode-font-family, system-ui); padding: 24px; color: var(--vscode-foreground); background: var(--vscode-editor-background); }
   h1 { font-size: 14px; margin: 0 0 8px; }
   p { font-size: 12px; margin: 0; opacity: 0.8; }
-  code { background: var(--vscode-textCodeBlock-background); padding: 2px 6px; border-radius: 3px; font-size: 11.5px; }
+  code { background: var(--vscode-textCodeBlock-background); padding: 2px 6px; border-radius: 6px; font-size: 11.5px; }
 </style></head>
 <body><h1>${title}</h1><p>${body}</p></body></html>`;
 }

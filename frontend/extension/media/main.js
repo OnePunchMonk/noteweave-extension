@@ -21,6 +21,17 @@
     const fileCtxText  = document.getElementById('file-context-text');
     let _pipelineActive = false;
 
+    /** Title case for UI labels (pills, headings): each word capitalized. */
+    function titleCaseWords(s) {
+        if (!s || typeof s !== 'string') return '';
+        return s
+            .trim()
+            .replace(/_/g, ' ')
+            .split(/\s+/)
+            .map((w) => (w.length ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w))
+            .join(' ');
+    }
+
     messagesEl?.addEventListener('click', (event) => {
         const target = event.target instanceof Element ? event.target.closest('[data-file-link="true"]') : null;
         if (!target) {
@@ -154,7 +165,26 @@
     const keyAnthropic  = document.getElementById('key-anthropic');
     const keyOpenAI     = document.getElementById('key-openai');
     const keyS2         = document.getElementById('key-s2');
-    const modeRadios    = document.querySelectorAll('input[name="keys-mode"]');
+    const keysTogglePlatform = document.getElementById('keys-toggle-platform');
+    const keysToggleOwn = document.getElementById('keys-toggle-own');
+
+    /** Lucide `clock` — matches Session History menu icon. */
+    const HISTORY_CLOCK_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
+
+    function getKeysMode() {
+        return keysToggleOwn?.classList.contains('selected') ? 'own' : 'platform';
+    }
+
+    function setKeysMode(mode) {
+        const platform = mode === 'platform';
+        keysTogglePlatform?.classList.toggle('selected', platform);
+        keysToggleOwn?.classList.toggle('selected', !platform);
+        keysTogglePlatform?.setAttribute('aria-pressed', platform ? 'true' : 'false');
+        keysToggleOwn?.setAttribute('aria-pressed', platform ? 'false' : 'true');
+        if (byokFields) {
+            byokFields.classList.toggle('hidden', platform);
+        }
+    }
 
     // Agent Models panel elements
     const btnAgentModels      = document.getElementById('btn-agent-models');
@@ -216,6 +246,15 @@
         }
         if (slashMenu && !slashMenu.classList.contains('hidden')) {
             positionFloatingPanel(slashMenu, btnSlash, 'left');
+        }
+        if (keysPanel && !keysPanel.classList.contains('hidden')) {
+            positionFloatingPanel(keysPanel, btnMore, 'right');
+        }
+        if (historyPanel && !historyPanel.classList.contains('hidden')) {
+            positionFloatingPanel(historyPanel, btnMore, 'right');
+        }
+        if (agentModelsPanel && !agentModelsPanel.classList.contains('hidden')) {
+            positionFloatingPanel(agentModelsPanel, btnMore, 'right');
         }
     }
 
@@ -346,10 +385,7 @@
             return;
         }
         // Prettify: "artificial_intelligence" → "AI / ML"
-        const label = key
-            .replace(/_/g, ' ')
-            .replace(/\b\w/g, c => c.toUpperCase());
-        chatPillBadge.textContent = label;
+        chatPillBadge.textContent = titleCaseWords(key);
         chatPillBadge.classList.add('visible');
     }
 
@@ -485,8 +521,7 @@
     }
 
     function selectOwnKeysMode() {
-        document.querySelector('input[name="keys-mode"][value="own"]').checked = true;
-        byokFields.classList.remove('hidden');
+        setKeysMode('own');
         showKeysStatus('');
     }
 
@@ -516,10 +551,12 @@
         hideTokenLimitPopup();
         moreMenu?.classList.add('hidden');
         historyPanel.classList.add('hidden');
+        agentModelsPanel?.classList.add('hidden');
         keysPanel.classList.remove('hidden');
         _forceOwnKeysMode = true;
         selectOwnKeysMode();
         vscode.postMessage({ type: 'load_keys' });
+        requestAnimationFrame(() => positionFloatingPanel(keysPanel, btnMore, 'right'));
         keyAnthropic.focus();
     }
 
@@ -759,7 +796,7 @@
                 ? '<span class="history-item-badge" title="Saved to .noteweave/chats">disk</span>'
                 : '';
             item.innerHTML = `
-                <div class="history-item-dot"></div>
+                <span class="history-item-icon" aria-hidden="true">${HISTORY_CLOCK_SVG}</span>
                 <div class="history-item-body">
                     <div class="history-item-date">${dateStr}${badge}</div>
                     <div class="history-item-preview">${escapeHtml(sess.preview)}</div>
@@ -943,6 +980,7 @@
         // Close other panels
         historyPanel.classList.add('hidden');
         keysPanel.classList.add('hidden');
+        agentModelsPanel?.classList.add('hidden');
     });
 
     // Close more menu when clicking outside
@@ -956,13 +994,27 @@
         }
     });
 
+    // Close header floating panels (API Keys, History, Agent Models) when clicking outside
+    document.addEventListener('click', (e) => {
+        const wrap = document.querySelector('.more-menu-wrap');
+        if (!wrap) { return; }
+        [keysPanel, historyPanel, agentModelsPanel].forEach((panel) => {
+            if (!panel || panel.classList.contains('hidden')) { return; }
+            if (!panel.contains(e.target) && !wrap.contains(e.target)) {
+                panel.classList.add('hidden');
+            }
+        });
+    });
+
     // ── History panel ─────────────────────────────────────────────────────────
     btnHistory.addEventListener('click', () => {
         moreMenu?.classList.add('hidden');
         historyPanel.classList.toggle('hidden');
         if (!historyPanel.classList.contains('hidden')) {
             keysPanel.classList.add('hidden');
+            agentModelsPanel?.classList.add('hidden');
             renderHistoryList();
+            requestAnimationFrame(() => positionFloatingPanel(historyPanel, btnMore, 'right'));
         }
     });
 
@@ -993,11 +1045,11 @@
     }
 
     const MODE_LABELS = { ask: 'Permission mode', auto: 'Blend', plan: 'Plan mode' };
-    // Lucide paths — must match SidebarProvider mode-item SVGs (button is 14px, panel 16px).
+    // Lucide paths — must match SidebarProvider mode-item SVGs; toolbar icons are 16px.
     const MODE_ICONS = {
-        auto: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>',
-        ask: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 12.5V10a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1.4"/><path d="M14 11V9a2 2 0 1 0-4 0v2"/><path d="M10 10.5V5a2 2 0 1 0-4 0v9"/><path d="m7 15-1.76-1.76a2 2 0 0 0-2.83 2.82l3.6 3.6C7.5 21.14 9.2 22 12 22h2a8 8 0 0 0 8-8V7a2 2 0 1 0-4 0v5"/></svg>',
-        plan: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect width="6" height="6" x="3" y="4" rx="1"/></svg>',
+        auto: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>',
+        ask: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 12.5V10a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1.4"/><path d="M14 11V9a2 2 0 1 0-4 0v2"/><path d="M10 10.5V5a2 2 0 1 0-4 0v9"/><path d="m7 15-1.76-1.76a2 2 0 0 0-2.83 2.82l3.6 3.6C7.5 21.14 9.2 22 12 22h2a8 8 0 0 0 8-8V7a2 2 0 1 0-4 0v5"/></svg>',
+        plan: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect width="6" height="6" x="3" y="4" rx="1"/></svg>',
     };
 
     function setMode(mode) {
@@ -1032,6 +1084,7 @@
         if (!modesPanel.classList.contains('hidden')) {
             historyPanel.classList.add('hidden');
             keysPanel.classList.add('hidden');
+            agentModelsPanel?.classList.add('hidden');
             positionFloatingPanel(modesPanel, btnMode, 'right');
         }
     });
@@ -1227,6 +1280,7 @@
             agentModelsPanel?.classList.add('hidden');
             showKeysStatus('');
             vscode.postMessage({ type: 'load_keys' });
+            requestAnimationFrame(() => positionFloatingPanel(keysPanel, btnMore, 'right'));
         }
     });
 
@@ -1256,6 +1310,7 @@
                 historyPanel?.classList.add('hidden');
                 if (agentModelsStatus) { agentModelsStatus.textContent = ''; }
                 _loadAgentModelsFromState();
+                requestAnimationFrame(() => positionFloatingPanel(agentModelsPanel, btnMore, 'right'));
             }
         });
     }
@@ -1283,16 +1338,24 @@
         });
     });
 
-    modeRadios.forEach(radio => {
-        radio.addEventListener('change', () => {
-            const own = document.querySelector('input[name="keys-mode"]:checked').value === 'own';
-            byokFields.classList.toggle('hidden', !own);
-            showKeysStatus('');
-        });
+    function _onKeysModeToggleUi() {
+        showKeysStatus('');
+        if (!keysPanel.classList.contains('hidden')) {
+            requestAnimationFrame(() => positionFloatingPanel(keysPanel, btnMore, 'right'));
+        }
+    }
+
+    keysTogglePlatform?.addEventListener('click', () => {
+        setKeysMode('platform');
+        _onKeysModeToggleUi();
+    });
+    keysToggleOwn?.addEventListener('click', () => {
+        setKeysMode('own');
+        _onKeysModeToggleUi();
     });
 
     btnSaveKeys.addEventListener('click', () => {
-        const usePlatform = document.querySelector('input[name="keys-mode"]:checked').value === 'platform';
+        const usePlatform = getKeysMode() === 'platform';
         const anthropic = keyAnthropic.value.trim();
         const openai = keyOpenAI.value.trim();
         const s2 = keyS2.value.trim();
@@ -1347,6 +1410,9 @@
     function openFilePicker() {
         _atActive = true;
         _focusedIdx = -1;
+        keysPanel?.classList.add('hidden');
+        historyPanel?.classList.add('hidden');
+        agentModelsPanel?.classList.add('hidden');
         filePicker.classList.remove('hidden');
         btnAttach?.classList.add('open');
         fileSearchInput.value = '';
@@ -1409,11 +1475,10 @@
             const parts = f.split('/');
             const name  = parts.pop();
             const dir   = parts.join('/');
-            item.innerHTML = `<span class="fp-icon">${_iconForFile(f, 12)}</span>
+            item.innerHTML = `<span class="fp-icon">${_iconForFile(f, 14)}</span>
                 <span class="fp-name" title="${escapeHtml(f)}">
                   ${escapeHtml(name)}<span class="fp-dir"> ${escapeHtml(dir)}</span>
-                </span>
-                ${_selectedFiles.includes(f) ? '<span class="fp-check"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>' : ''}`;
+                </span>`;
             item.addEventListener('click', () => toggleFileSelection(f));
             filePickerList.appendChild(item);
         });
@@ -1618,6 +1683,9 @@
             // Toggle open state on button
             btnSlash.classList.toggle('open', !slashMenu.classList.contains('hidden'));
             if (!slashMenu.classList.contains('hidden')) {
+                keysPanel?.classList.add('hidden');
+                historyPanel?.classList.add('hidden');
+                agentModelsPanel?.classList.add('hidden');
                 positionFloatingPanel(slashMenu, btnSlash, 'left');
             }
         });
@@ -1659,7 +1727,7 @@
                 '/execution':  'Run experiments, code, or refine implementation…',
                 '/coding':     'Describe your ML experiment — will plan, generate code, ask approval, then run…',
             };
-            inputEl.placeholder = placeholders[cmd] || 'What do you want to research?';
+            inputEl.placeholder = placeholders[cmd] || 'Scope, Explore, Execute…';
         }
 
         slashMenu.querySelectorAll('.slash-item').forEach(item => {
@@ -1831,9 +1899,7 @@
 
             case 'keys_loaded':
                 const usePlatformKeys = _forceOwnKeysMode ? false : !!msg.use_platform_keys;
-                document.querySelector('input[name="keys-mode"][value="platform"]').checked = usePlatformKeys;
-                document.querySelector('input[name="keys-mode"][value="own"]').checked = !usePlatformKeys;
-                byokFields.classList.toggle('hidden', usePlatformKeys);
+                setKeysMode(usePlatformKeys ? 'platform' : 'own');
                 keyAnthropic.value = '';
                 keyOpenAI.value = '';
                 keyS2.value = '';
@@ -1964,7 +2030,7 @@
                             const btn = document.createElement('button');
                             btn.className = 'option-chip';
                             btn.textContent = opt;
-                            btn.style.cssText = 'padding:4px 12px;border-radius:12px;border:1px solid var(--vscode-button-border,#555);background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);cursor:pointer;font-size:12px;';
+                            btn.style.cssText = 'padding:4px 12px;border-radius:6px;border:1px solid var(--vscode-button-border,#555);background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);cursor:pointer;font-size:12px;';
                             btn.addEventListener('click', () => {
                                 inputEl.value = opt;
                                 sendMessage();
@@ -3352,7 +3418,7 @@
         hideTypingIndicator();
         finalizeStream();
         const esc = (s) => String(s ?? '').replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
-        const pill       = esc(args.pill || 'general');
+        const pillRaw = String(args.pill || 'general').trim();
         const q          = esc(args.research_question || '');
         const keywords   = Array.isArray(args.keywords) ? args.keywords : [];
         const yearFrom   = args.year_from;
@@ -3368,7 +3434,7 @@
         const years = (yearFrom || yearTo)
             ? `${yearFrom || '…'}–${yearTo || '…'}`
             : 'any';
-        const pillLabel = pill.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+        const pillLabel = titleCaseWords(pillRaw.replace(/_/g, ' '));
 
         const block = document.createElement('div');
         block.className = 'msg nw-scope-block';
