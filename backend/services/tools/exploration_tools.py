@@ -808,9 +808,11 @@ def write_instructions_tool(agent_name: str) -> Tool:
         # Call recommender
         try:
             from services.recommender.engine import RecommenderEngine
-            from core.llm_provider import LLMProvider
+            from services.llm.llm_provider import LLMProvider
+            from services.llm.config import load_config as _load_app_config
 
-            provider = LLMProvider()
+            app_config = _load_app_config()
+            provider = LLMProvider.from_config(app_config, app_config.recommendation.llm)
             engine = RecommenderEngine(provider)
 
             session_id = str(uuid.uuid4())
@@ -881,8 +883,13 @@ def write_instructions_tool(agent_name: str) -> Tool:
 
         preview = instructions_md[:3000]
         if len(instructions_md) > 3000:
-            preview += f"\n\n... (truncated, {len(instructions_md)} chars total)"
-        return f"Experimental plan generated.\n\n{preview}"
+            preview += (
+                f"\n\n... [PREVIEW ONLY — first 3000 of {len(instructions_md)} chars. "
+                f"The COMPLETE plan is already saved to .noteweave/instructions.md "
+                f"and the user can open it directly. Do NOT paste this preview to the user "
+                f"as the final plan; tell them the file is ready.]"
+            )
+        return f"Experimental plan generated and saved to .noteweave/instructions.md ({len(instructions_md)} chars).\n\n{preview}"
 
     return Tool(
         name="write_instructions",

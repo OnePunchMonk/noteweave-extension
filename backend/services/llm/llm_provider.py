@@ -232,6 +232,131 @@ class LLMProvider:
         )
         return text
 
+    def complete_with_continuation(
+        self,
+        system: str,
+        user: str,
+        *,
+        call_label: str = "",
+        on_chunk=None,
+        max_continuations: int = 5,
+        sentinel: str = "[[END]]",
+    ) -> str:
+        """
+        Generate a long response that may exceed `max_tokens` per call.
+
+        Asks the model to end with `sentinel` when finished. If the response
+        comes back without the sentinel, treats it as truncated and continues
+        the generation by re-prompting with the partial text and asking the
+        model to resume exactly where it stopped.
+
+        Streams via `on_chunk` if provided. The `sentinel` is filtered out
+        of the streamed output and the returned text.
+
+        Args:
+            system: System prompt (kept identical across continuations).
+            user:   User prompt. The continuation instruction is appended
+                    on the first call so the model knows to emit `sentinel`.
+            call_label: Logged per call (suffixed with .partN for parts >0).
+            on_chunk: Optional streaming callback; receives sentinel-free deltas.
+            max_continuations: Hard cap on continuation calls (prevents runaway).
+            sentinel: Marker the model emits when complete.
+
+        Returns:
+            Concatenated text with the sentinel stripped.
+        """
+        instr = (
+            f"\n\nIMPORTANT: When you are completely finished with your full response, "
+            f"end your output with the literal token {sentinel} on its own line. "
+            f"Do not emit {sentinel} until the response is fully complete."
+        )
+        full_user = user + instr
+
+        accumulated = ""
+        for part in range(max_continuations + 1):
+            label = f"{call_label}.part{part}" if part > 0 else call_label
+
+            if part == 0:
+                prompt_user = full_user
+            else:
+                prompt_user = (
+                    f"{full_user}\n\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"PARTIAL RESPONSE SO FAR (you were cut off due to length limits):\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"{accumulated}\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"Resume writing exactly from where the partial response above ends. "
+                    f"Do not repeat any content already written. Do not restart sections. "
+                    f"Continue mid-sentence if you stopped mid-sentence. "
+                    f"End with {sentinel} on its own line when fully done."
+                )
+
+            if on_chunk is not None and callable(on_chunk):
+                buffer = {"text": "", "sentinel_seen": False}
+
+                def _filtered_on_chunk(delta: str) -> None:
+                    if buffer["sentinel_seen"]:
+                        return
+                    buffer["text"] += delta
+                    safe_emit_upto = len(buffer["text"]) - len(sentinel)
+                    if safe_emit_upto < 0:
+                        safe_emit_upto = 0
+                    already_emitted = buffer.get("emitted_chars", 0)
+                    if safe_emit_upto > already_emitted:
+                        emit_slice = buffer["text"][already_emitted:safe_emit_upto]
+                        buffer["emitted_chars"] = safe_emit_upto
+                        if emit_slice:
+                            on_chunk(emit_slice)
+
+                chunk_text = self.complete_stream(
+                    system=system, user=prompt_user, on_chunk=_filtered_on_chunk,
+                    call_label=label,
+                )
+                # Flush any tail beyond what we already emitted, minus sentinel.
+                tail = chunk_text
+                stripped = tail.rstrip()
+                if stripped.endswith(sentinel):
+                    finished = True
+                    body = stripped[: -len(sentinel)].rstrip()
+                else:
+                    finished = False
+                    body = chunk_text
+                already_emitted = buffer.get("emitted_chars", 0)
+                if len(body) > already_emitted:
+                    on_chunk(body[already_emitted:])
+            else:
+                chunk_text = self.complete(
+                    system=system, user=prompt_user, call_label=label,
+                )
+                stripped = chunk_text.rstrip()
+                if stripped.endswith(sentinel):
+                    finished = True
+                    body = stripped[: -len(sentinel)].rstrip()
+                else:
+                    finished = False
+                    body = chunk_text
+
+            if accumulated and body:
+                accumulated = accumulated.rstrip() + "\n" + body.lstrip()
+            else:
+                accumulated = body
+
+            logger.info(
+                "[%s/%s] continuation part=%d body_chars=%d total=%d finished=%s",
+                self.provider, self.model, part, len(body), len(accumulated), finished,
+            )
+
+            if finished:
+                return accumulated
+
+        logger.warning(
+            "[%s/%s] continuation hit max_continuations=%d without sentinel; "
+            "returning %d chars",
+            self.provider, self.model, max_continuations, len(accumulated),
+        )
+        return accumulated
+
     def _stream_openai(self, system: str, user: str, on_chunk) -> Tuple[str, Dict[str, Any]]:
         import openai
 

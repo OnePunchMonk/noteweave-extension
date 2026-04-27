@@ -615,7 +615,10 @@ class RecommenderEngine:
         )
 
         try:
-            return self._llm.complete(_PLAN_SYSTEM_PROMPT, user_msg, call_label="recommend.phase2_plan")
+            return self._llm.complete_with_continuation(
+                _PLAN_SYSTEM_PROMPT, user_msg,
+                call_label="recommend.phase2_plan",
+            )
         except Exception as e:
             logger.error("Plan generation failed: %s", e)
             return None

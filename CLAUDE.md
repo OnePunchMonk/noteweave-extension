@@ -46,7 +46,28 @@ tmux new-session -d -s nw-backend-local 'cd backend && source .venv/bin/activate
 tmux new-session -d -s nw-backend-prod 'cd backend && source .venv/bin/activate && python main.py --prod'
 ```
 
-> `main.py` automatically spawns RQ worker subprocesses in prod mode. When the server stops, workers are terminated too.
+### Restart procedure (local OR prod) — strict order
+
+Never just `tmux kill-session` and restart — uvicorn + RQ workers can outlive the parent and keep the port held. Always:
+
+1. **List** every process holding the port (`7432` for local, `7433` for prod). PID `841987` (or whatever the SSH tunnel PID is) is the prod tunnel — leave it alone.
+   ```bash
+   lsof -i:7433 -P -n   # or :7432 for local
+   ss -tlnp | grep 7433
+   pgrep -af "main.py --prod"   # or --local
+   pgrep -af "rq worker"
+   ```
+2. **Kill each PID with SIGKILL (-9), not SIGTERM.** SIGTERM lets uvicorn workers hang on in-flight requests.
+   ```bash
+   kill -9 <pid1> <pid2> ...
+   ```
+   Then re-check the port is free:
+   ```bash
+   lsof -ti:7433 | grep -v <ssh_tunnel_pid> || echo "port clean"
+   ```
+3. **Then** restart in tmux with the command above.
+
+> `main.py` automatically spawns RQ worker subprocesses in prod mode. When the server stops, workers are *supposed* to terminate too — but if SIGTERM was used or the parent was killed uncleanly, RQ workers can become orphans. Always `pgrep -af "rq worker"` after killing and SIGKILL any survivors before restart.
 > - **Local**: 1 uvicorn worker (hot-reload), **0 RQ workers** (local shared the `noteweave` queue with prod and stole jobs with stale env — prod is the only worker pool now).
 > - **Prod**: 4 uvicorn workers (async WS), 8 RQ workers.
 > - Redis config (4GB, allkeys-lru, RDB every 15min) applied automatically on startup via `core/redis_setup.py`.

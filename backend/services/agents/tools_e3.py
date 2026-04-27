@@ -170,7 +170,11 @@ def _format_review(result: dict) -> str:
         lines.append("")
 
     critique = result.get("critique", "")
-    if critique:
-        lines.append(critique if isinstance(critique, str) else json.dumps(critique, indent=2))
+    if isinstance(critique, dict):
+        review_text = critique.get("pass2_review", {}).get("text", "")
+    else:
+        review_text = critique
+    if review_text:
+        lines.append(review_text)
 
     return "\n".join(lines)
