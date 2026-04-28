@@ -19,6 +19,11 @@ if [ -s "$NVM_DIR/nvm.sh" ]; then
   # shellcheck disable=SC1091
   . "$NVM_DIR/nvm.sh"
   nvm use 22 >/dev/null
+  # IDEs (e.g. Cursor) often prepend their own Node to PATH; that shadows nvm and
+  # breaks Vite 8 / rolldown. Force the active nvm Node first.
+  if [ -n "${NVM_BIN:-}" ]; then
+    export PATH="$NVM_BIN:$PATH"
+  fi
 fi
 
 # 1) Install + build the React webview itself.
