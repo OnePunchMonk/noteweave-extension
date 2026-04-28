@@ -545,6 +545,22 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     PixelLabPanel.show(this.context.extensionPath);
                     break;
 
+                case 'open_feedback':
+                    // Opens the Noteweave feedback Google Form in the user's
+                    // browser. Using openExternal honors VS Code's link policy
+                    // (asks the user the first time per remote/web session).
+                    await vscode.env.openExternal(
+                        vscode.Uri.parse('https://forms.gle/j5LcBrBcwVJQZsF96'),
+                    );
+                    break;
+
+                case 'open_folder':
+                    // Triggered by the inline "Open Folder…" button shown when
+                    // Noteweave starts without a workspace. Use the built-in
+                    // command so the user gets the native picker.
+                    await vscode.commands.executeCommand('vscode.openFolder');
+                    break;
+
                 case 'request_compact':
                     // User clicked the context-meter ring → ask the backend
                     // to summarize older turns now (don't wait for the 75%
@@ -836,7 +852,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     private async _initClient(): Promise<void> {
         const workspaceFolders = vscode.workspace.workspaceFolders;
         if (!workspaceFolders?.length) {
-            this._postToWebview({ type: 'error', message: 'Open a workspace folder first.' });
+            this._postToWebview({
+                type: 'error',
+                message: 'No workspace is open. Please open a folder so Noteweave can save your research, analyses, and instructions there.',
+                kind: 'no_workspace',
+            });
             return;
         }
 
@@ -1107,6 +1127,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       <span id="chat-pill-badge" title="Current research domain pill"></span>
       <span id="status-badge" class="hidden" title="All services are operational"><span class="status-badge-dot"></span>Operational</span>
       <div class="header-right">
+        <button id="btn-feedback" class="header-icon-btn" title="Send feedback"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></button>
         <button id="btn-open-lab" class="header-icon-btn" title="Open Lab — watch your agents work"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/></svg></button>
         <button id="btn-new-chat" class="header-icon-btn" title="New session"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
         <div class="more-menu-wrap">

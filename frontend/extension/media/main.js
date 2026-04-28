@@ -335,7 +335,14 @@
     const STREAMING_WAIT_PHRASES = Object.values(WAIT_PHRASES_BY_STAGE).flat();
     const GOOFY_ROTATE_MS = 5200;
     const GOOFY_CROSSFADE_MS = 700;
+    // Minimum time the loading phrase stays on screen after a turn starts.
+    // For fast replies (~ms backend stream), the goofy phrase would otherwise
+    // flash and vanish — buffer streamed chunks until this hold elapses so
+    // the user actually reads "Brewing thoughts…" before the answer appears.
+    const GOOFY_MIN_HOLD_MS = 2200;
     let _goofyPhraseInterval = null;
+    // Per-stream-card hold state: { startedAt, buffered, flushed }
+    let _streamHoldState = null;
     let _scrollBottomRaf = null;
     // True when the user is currently pinned to the bottom of the chat.
     // Updated on every scroll event; gates auto-scroll during streaming so
@@ -949,6 +956,11 @@
     // ── Open Lab button ───────────────────────────────────────────────────────
     document.getElementById('btn-open-lab')?.addEventListener('click', () => {
         vscode.postMessage({ type: 'open_lab' });
+    });
+
+    // ── Feedback button ───────────────────────────────────────────────────────
+    document.getElementById('btn-feedback')?.addEventListener('click', () => {
+        vscode.postMessage({ type: 'open_feedback' });
     });
 
     btnLogin?.addEventListener('click', () => {
@@ -1927,7 +1939,13 @@
                 break;
             }
 
-            case 'agent_switch':
+            case 'agent_switch': {
+                // Track whether the indicator was active before we tear down,
+                // so we can rebuild it inside the new agent group below. If
+                // we don't, an orchestrator → scoping switch leaves a blank
+                // window between the switch and the next visible event (e.g.
+                // a questionnaire that renders ~200ms later).
+                const wasShowingIndicator = !!_typingIndicatorEl;
                 hideTypingIndicator();
                 finalizeStream();
                 setAgent(msg.agent);
@@ -1949,7 +1967,14 @@
                 _currentSwitchRow = null;
 
                 setStatus(msg.agent, 'active');
+                // Re-show the typing indicator inside the new agent group so
+                // the goofy phrase keeps rotating during the brief gap before
+                // the next agent's first event (thought/action/stream).
+                if (wasShowingIndicator) {
+                    showTypingIndicator();
+                }
                 break;
+            }
 
             case 'stream':
                 appendStream(msg.agent, msg.text);
@@ -1983,6 +2008,11 @@
 
                 // Skip rendering entirely for ask_user / ask_user_batch — the
                 // action block (question / questionnaire) is the visual itself.
+                // BUT: don't tear down the typing indicator either. The
+                // questionnaire arrives a few hundred ms after this thought,
+                // and tearing the indicator down here leaves a blank gap. Let
+                // it keep rotating; the questionnaire-render path will hide
+                // it when the form is actually on screen.
                 if (actionText === 'ask_user' || actionText === 'ask_user_batch') { break; }
 
                 if (thoughtText) {
@@ -2008,8 +2038,17 @@
             }
 
             case 'action': {
-                hideTypingIndicator();
-                finalizeStream();
+                // For ask_user / ask_user_batch we defer hiding the typing
+                // indicator until AFTER the question/form is on screen —
+                // otherwise there's a visible blank gap (thought arrives, we
+                // tear down the indicator, then ~200ms later the form
+                // renders). For all other tool calls, hide immediately as
+                // before.
+                const isAskTool = msg.tool === 'ask_user' || msg.tool === 'ask_user_batch';
+                if (!isAskTool) {
+                    hideTypingIndicator();
+                    finalizeStream();
+                }
                 if (msg.tool === 'ask_user') {
                     const question = msg.args?.question || '';
                     // Deduplicate consecutive identical ask_user questions
@@ -2049,6 +2088,10 @@
                     } else {
                         messagesEl.appendChild(qDiv);
                     }
+                    // Tear down the deferred typing indicator now that the
+                    // question is on screen — eliminates the visible gap.
+                    hideTypingIndicator();
+                    finalizeStream();
                     sendBtn.disabled = false;
                     inputEl.focus();
                     setStatus('waiting', 'waiting for answer');
@@ -2063,6 +2106,10 @@
                     }
                     renderQuestionnaireCard(msg.args || {});
                     _pushSessionMsg({ type: 'questionnaire', args: msg.args || {} });
+                    // Tear down the deferred typing indicator now that the
+                    // form is on screen — eliminates the visible gap.
+                    hideTypingIndicator();
+                    finalizeStream();
                     setStatus('waiting', 'waiting for answer');
                     // Don't set _waitingForAnswer — typing in the chat input
                     // would route as a free-form ask_user reply. The card has
@@ -2111,8 +2158,14 @@
                 break;
 
             case 'tool_call':
-                hideTypingIndicator();
-                finalizeStream();
+                // Same deferral as case 'action' — when the upcoming tool is
+                // a question/questionnaire, hold the indicator until the
+                // question UI is on screen (rendered by 'action' handler) so
+                // the user doesn't see a blank gap.
+                if (msg.tool !== 'ask_user' && msg.tool !== 'ask_user_batch') {
+                    hideTypingIndicator();
+                    finalizeStream();
+                }
                 appendToolCall(msg.agent, msg.tool, msg.args);
                 break;
 
@@ -2286,7 +2339,15 @@
                     console.warn('[NW] Suppressing replayed error during restore:', msg.message);
                     break;
                 }
-                appendErrorMessage(msg.message);
+                // Tagged user-facing errors render verbatim instead of being
+                // collapsed into the canonical "contact support" message.
+                // Currently used for `no_workspace` so the user gets an
+                // actionable prompt + Open Folder button.
+                if (msg.kind === 'no_workspace') {
+                    appendNoWorkspaceMessage(msg.message);
+                } else {
+                    appendErrorMessage(msg.message);
+                }
                 setStatus('waiting', 'waiting');
                 setAgent('system');
                 recordSession('Error session');
@@ -2467,6 +2528,7 @@
         _groupAppend(div);
         currentStreamMsg = div;
         _typingIndicatorEl = div;
+        _streamHoldState = { startedAt: Date.now(), buffered: '', flushed: false, timer: null };
         startAnswerStatusUpdates(div);
         scrollBottom();
     }
@@ -2738,6 +2800,7 @@
             currentStreamMsg.dataset.agent = agent;
             currentStreamMsg.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { streaming: true })}</div>`;
             _groupAppend(currentStreamMsg);
+            _streamHoldState = { startedAt: Date.now(), buffered: '', flushed: false, timer: null };
             startAnswerStatusUpdates(currentStreamMsg);
             if (rescuedThoughtBodyHtml) {
                 const newBody = currentStreamMsg.querySelector('.msg-body');
@@ -2756,13 +2819,44 @@
         }
         const contentEl = _streamLiveContentEl(currentStreamMsg) || currentStreamMsg.querySelector('.answer-content');
         if (contentEl) {
+            const hasText = String(text || '').trim().length > 0;
+            // Min-hold gate: for fast replies, buffer content until the goofy
+            // phrase has been on screen long enough to read. Without this, the
+            // loading word flashes for ~50ms and vanishes — the user just sees
+            // a stutter before the answer.
+            const hold = _streamHoldState;
+            const elapsed = hold ? Date.now() - hold.startedAt : Infinity;
+            if (hasText && hold && !hold.flushed && elapsed < GOOFY_MIN_HOLD_MS) {
+                hold.buffered += text;
+                if (!hold.timer) {
+                    hold.timer = setTimeout(() => {
+                        if (!_streamHoldState || _streamHoldState !== hold) { return; }
+                        hold.flushed = true;
+                        const ce = _streamLiveContentEl(currentStreamMsg) || currentStreamMsg?.querySelector('.answer-content');
+                        if (ce && hold.buffered) {
+                            ce.textContent += hold.buffered;
+                            hold.buffered = '';
+                            if (currentStreamMsg) {
+                                currentStreamMsg.classList.remove('nw-streaming-placeholder');
+                            }
+                            stopAnswerStatusUpdates();
+                            const waitEl = currentStreamMsg?.querySelector('.nw-streaming-wait');
+                            if (waitEl) { waitEl.remove(); }
+                            scrollBottom({ instant: true });
+                        }
+                    }, GOOFY_MIN_HOLD_MS - elapsed);
+                }
+                return;
+            }
+
+            // Either past min-hold, no hold state, or empty/whitespace chunk —
+            // fall through to direct append.
             contentEl.textContent += text;
-            if (String(text || '').trim().length > 0) {
+            if (hasText) {
+                if (hold) { hold.flushed = true; }
                 currentStreamMsg.classList.remove('nw-streaming-placeholder');
                 // First real content chunk arrived — kill the goofy/spinner
-                // indicator immediately. Otherwise it keeps blinking
-                // alongside the streamed text (or briefly flashes for fast
-                // replies where streaming starts a few tokens in).
+                // indicator immediately.
                 stopAnswerStatusUpdates();
                 const waitEl = currentStreamMsg.querySelector('.nw-streaming-wait');
                 if (waitEl) { waitEl.remove(); }
@@ -2774,6 +2868,22 @@
     function finalizeStream(options) {
         const opts = options || {};
         const discardEmptyShell = !!opts.discardEmptyShell;
+
+        // Drain any pending min-hold buffer before computing what was streamed —
+        // otherwise a fast reply could finalize while the buffered first chunk
+        // is still queued, and the card would appear empty.
+        if (_streamHoldState && !_streamHoldState.flushed && _streamHoldState.buffered) {
+            const liveEl = _streamLiveContentEl(currentStreamMsg) || currentStreamMsg?.querySelector('.answer-content');
+            if (liveEl) {
+                liveEl.textContent += _streamHoldState.buffered;
+            }
+            _streamHoldState.buffered = '';
+            _streamHoldState.flushed = true;
+        }
+        if (_streamHoldState?.timer) {
+            clearTimeout(_streamHoldState.timer);
+        }
+        _streamHoldState = null;
 
         if (!currentStreamMsg) {
             if (_currentSwitchRow) { _currentSwitchRow.classList.remove('streaming'); }
@@ -3659,6 +3769,24 @@
         });
         messagesEl.appendChild(div);
         _pushSessionMsg({ type: 'system', text: text });
+        scrollBottom();
+    }
+
+    // Specialized error renderer for the "no workspace open" case. We render
+    // the message verbatim (NOT the SAFE_USER_ERROR canned text) and surface
+    // an inline "Open Folder…" action — clicking it asks the host to open
+    // the native folder picker, which is the only fix the user can apply.
+    function appendNoWorkspaceMessage(text) {
+        resetNoteweaveEventDedup();
+        const safeText = escapeHtml(text || 'No workspace is open. Please open a folder so Noteweave can save your research, analyses, and instructions there.');
+        const div = document.createElement('div');
+        div.className = 'msg system no-workspace-msg';
+        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body"><div class="no-workspace-text">${safeText}</div><button class="login-inline-btn" type="button">Open Folder…</button></div>`;
+        div.querySelector('.login-inline-btn')?.addEventListener('click', () => {
+            try { vscode.postMessage({ type: 'open_folder' }); } catch (e) { console.warn('[NW] open_folder post failed', e); }
+        });
+        messagesEl.appendChild(div);
+        _pushSessionMsg({ type: 'system', text: text || 'No workspace open.' });
         scrollBottom();
     }
 
