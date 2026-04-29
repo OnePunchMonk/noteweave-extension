@@ -1405,17 +1405,24 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       </div>
     </div>
 
+    <!-- Paper analysis — same stack + shell + close as #file-picker (above composer) -->
+    <div id="paper-tray" class="hidden" aria-label="Paper analysis progress">
+      <div class="paper-tray-header">
+        <button id="paper-tray-toggle" class="paper-tray-collapse-btn" type="button" aria-expanded="true" aria-label="Expand or collapse paper list">
+          <svg class="paper-tray-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div class="paper-tray-header-main">
+          <span class="paper-tray-cap">Paper analysis</span>
+          <span class="paper-tray-summary-delim" aria-hidden="true">·</span>
+          <span class="paper-tray-summary"></span>
+        </div>
+        <button id="paper-tray-close" class="file-picker-close" type="button" aria-label="Dismiss paper tray"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+      <div id="paper-tray-list" class="paper-tray-list"></div>
+    </div>
+
     <!-- Input area (composer) -->
     <div id="input-area">
-      <!-- Paper analysis tray — loading bars per paper, click to open .md when done -->
-      <div id="paper-tray" class="hidden" aria-label="Paper analysis progress">
-        <button id="paper-tray-toggle" class="paper-tray-toggle" type="button" aria-expanded="true" aria-label="Expand or collapse paper tray">
-          <svg class="paper-tray-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-          <span class="paper-tray-summary"></span>
-        </button>
-        <button id="paper-tray-close" class="paper-tray-close" type="button" aria-label="Dismiss paper tray"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
-        <div id="paper-tray-list" class="paper-tray-list"></div>
-      </div>
       <div id="file-chips" class="hidden"></div>
       <div class="input-text-row">
         <textarea id="input" placeholder="Scope, Explore, Execute…" rows="2"></textarea>
@@ -1455,6 +1462,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             </div>
           </div>
           <span id="file-context" class="file-context hidden" data-nw-tip="Active file context"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13H8"/><path d="M16 17H8"/><path d="M16 13h-2"/></svg><span id="file-context-text"></span></span>
+        </div>
+        <div class="input-right-actions">
           <div id="ctx-meter" class="ctx-meter idle" aria-label="Context usage" role="button" tabindex="0" data-nw-tip="Context usage">
             <svg class="ctx-meter-ring" width="16" height="16" viewBox="0 0 16 16">
               <circle class="ctx-meter-track" cx="8" cy="8" r="6" fill="none" stroke-width="2"/>
@@ -1466,7 +1475,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             <div id="ctx-meter-tooltip" class="ctx-meter-tooltip" role="dialog" aria-hidden="true" aria-labelledby="ctx-meter-tooltip-title">
               <div class="ctx-meter-tooltip-head">
                 <div id="ctx-meter-tooltip-title" class="ctx-meter-tooltip-title">Context usage</div>
-                <button type="button" id="ctx-meter-panel-close" class="panel-close-btn ctx-meter-panel-close" aria-label="Close"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+                <button type="button" id="ctx-meter-panel-close" class="panel-close-btn ctx-meter-panel-close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
               </div>
               <div class="ctx-meter-tooltip-body">
                 <div class="ctx-meter-tooltip-status">Idle — nothing to compact yet.</div>
@@ -1479,8 +1488,6 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
               </div>
             </div>
           </div>
-        </div>
-        <div class="input-right-actions">
           <div class="mode-select-wrap">
             <button id="btn-mode" class="input-tool-btn mode-btn" data-nw-tip="Agent run mode" aria-label="Agent mode"><span class="mode-btn-icon"></span><span class="mode-btn-label">Auto</span></button>
             <div id="modes-panel" class="hidden">
@@ -1508,7 +1515,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
               </div>
             </div>
           </div>
-          <button id="btn-send" data-nw-tip="Send message (Enter)" aria-label="Send message"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
+          <button id="btn-send" data-nw-tip="Send" aria-label="Send"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
         </div>
       </div>
     </div>
