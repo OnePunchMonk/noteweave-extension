@@ -162,14 +162,28 @@ class ReACTAgent:
                 "Batch fewer tool calls per turn and prefer ask_user to clarify before acting."
             )
         elif mode == "plan":
-            runtime_block_parts.append(
-                "- In plan mode, you MUST call `plan(...)` first to record a checklist, steps, rationale, "
-                "and the tools you intend to use. After that, execute the plan. Off-plan tool calls will "
-                "receive a nudge to re-plan."
-            )
+            # Only instruct the agent to call `plan(...)` if the plan tool is
+            # actually registered. Otherwise the LLM emits a function_call to
+            # a non-existent tool and OpenAI rejects with HTTP 400
+            # ("no function named 'plan' was specified in the 'functions'
+            # parameter"). Agents like ExplorationAgent that don't enable
+            # plan get the softer "be deliberate" guidance instead.
+            if self.enable_plan:
+                runtime_block_parts.append(
+                    "- In plan mode, you MUST call `plan(...)` first to record a checklist, steps, rationale, "
+                    "and the tools you intend to use. After that, execute the plan. Off-plan tool calls will "
+                    "receive a nudge to re-plan."
+                )
+            else:
+                runtime_block_parts.append(
+                    "- In plan mode, operate deliberately: before each tool call, briefly state in your "
+                    "Thought what you intend to do and why. This agent does not have a structured plan "
+                    "tool, so just narrate your steps clearly."
+                )
         # Regardless of mode, if a plan with a checklist exists, instruct the
         # agent to keep plan_update in sync so the UI can render live progress.
-        if plan_text and "Checklist:" in plan_text:
+        # Skip if plan tools aren't registered — same crash mode as above.
+        if plan_text and "Checklist:" in plan_text and self.enable_plan:
             runtime_block_parts.append(
                 "- Keep the checklist live: before starting an item, call `plan_update(index, status='in_progress')`; "
                 "when finished, call `plan_update(index, status='done')`. The UI renders this as a live TODO list."

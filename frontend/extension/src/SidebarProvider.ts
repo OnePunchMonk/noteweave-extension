@@ -1,12 +1,29 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
 import { AgentClient } from './AgentClient';
 import { PixelLabPanel } from './PixelLabPanel';
 import { track, identify, clearIdentity } from './analytics';
 
 const SECRET_TOKEN = 'noteweave.authToken';
 const API_KEYS_SECRET = 'noteweave.apiKeys';
+// globalState fallback used only when SecretStorage is unavailable on the
+// platform (typical on headless Linux without libsecret/gnome-keyring). The
+// token is stored unencrypted in this fallback path — see _safeStoreSecret.
+const SECRET_TOKEN_FALLBACK = 'noteweave.authTokenFallback';
+
+// Build the platform telemetry headers sent on every auth check. Lets the
+// backend log which platforms (linux/darwin/win32) actually reach auth and
+// which fail — see backend/routes/auth.py:verify_token_endpoint.
+function buildPlatformHeaders(extVersion: string, secretStoreState: string): Record<string, string> {
+    return {
+        'X-NW-Platform': process.platform || 'unknown',
+        'X-NW-OS-Release': (os.release() || '').slice(0, 64),
+        'X-NW-Secret-Store': secretStoreState,
+        'X-NW-Ext-Version': extVersion,
+    };
+}
 
 export class SidebarProvider implements vscode.WebviewViewProvider {
     private view?: vscode.WebviewView;
@@ -91,7 +108,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     }
 
     private async _logout(): Promise<void> {
-      await this.context.secrets.delete(SECRET_TOKEN);
+      await this._safeDeleteToken();
       this.client?.disconnect();
       this.client = undefined;
     }
@@ -547,11 +564,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
                 case 'open_feedback':
                     // Opens the Noteweave feedback Google Form in the user's
-                    // browser. Using openExternal honors VS Code's link policy
-                    // (asks the user the first time per remote/web session).
-                    await vscode.env.openExternal(
-                        vscode.Uri.parse('https://forms.gle/j5LcBrBcwVJQZsF96'),
-                    );
+                    // browser. _safeOpenExternal falls back to clipboard if
+                    // xdg-open is misconfigured (Linux) or the openExternal
+                    // call returns false.
+                    await this._safeOpenExternal('https://forms.gle/j5LcBrBcwVJQZsF96');
                     break;
 
                 case 'open_folder':
@@ -771,15 +787,117 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
     // ── Auth ─────────────────────────────────────────────────────────────────
 
+    // Cached secret-store health, set on first read/write. One of:
+    //   "ok"        — store + readback worked
+    //   "fallback"  — globalState fallback (token won't survive `Reset State`
+    //                 but does survive a normal reload). Typical on headless
+    //                 Linux without libsecret/gnome-keyring.
+    //   "unknown"   — not yet probed
+    private _secretStoreState: 'ok' | 'fallback' | 'unknown' = 'unknown';
+
+    private get _extensionVersion(): string {
+        try {
+            return this.context.extension?.packageJSON?.version || '';
+        } catch {
+            return '';
+        }
+    }
+
+    /**
+     * Read the auth token from SecretStorage with a globalState fallback.
+     * Linux installs without a keyring backend (libsecret/gnome-keyring) can
+     * silently no-op `secrets.store`, so we fall back to globalState. Returns
+     * '' if neither has a token.
+     */
     private async _getToken(): Promise<string> {
-        return (await this.context.secrets.get(SECRET_TOKEN)) ?? '';
+        try {
+            const t = await this.context.secrets.get(SECRET_TOKEN);
+            if (t) {
+                this._secretStoreState = 'ok';
+                return t;
+            }
+        } catch (e) {
+            console.warn('[NW] secrets.get failed, trying globalState fallback', e);
+        }
+        const fallback = this.context.globalState.get<string>(SECRET_TOKEN_FALLBACK) || '';
+        if (fallback) {
+            this._secretStoreState = 'fallback';
+        }
+        return fallback;
+    }
+
+    /**
+     * Store the token in SecretStorage; verify it round-trips. If either fails
+     * (common on Linux without a keyring), fall back to globalState and warn
+     * the user with an actionable hint. Returns true if the token was saved
+     * somewhere (encrypted or fallback).
+     */
+    private async _safeStoreToken(token: string): Promise<boolean> {
+        try {
+            await this.context.secrets.store(SECRET_TOKEN, token);
+            const readBack = await this.context.secrets.get(SECRET_TOKEN);
+            if (readBack === token) {
+                this._secretStoreState = 'ok';
+                // Clear any prior fallback so we don't have two copies.
+                await this.context.globalState.update(SECRET_TOKEN_FALLBACK, undefined);
+                return true;
+            }
+            console.warn('[NW] secrets.store did not round-trip — falling back to globalState');
+        } catch (e) {
+            console.warn('[NW] secrets.store threw — falling back to globalState', e);
+        }
+        // SecretStorage unavailable. Use globalState (per-machine, plaintext).
+        try {
+            await this.context.globalState.update(SECRET_TOKEN_FALLBACK, token);
+            this._secretStoreState = 'fallback';
+            const hint = process.platform === 'linux'
+                ? 'Your token is saved locally but not encrypted (no keyring detected). For encrypted storage, install `gnome-keyring` or `libsecret`, or run VS Code with `--password-store=basic`.'
+                : 'Your token is saved locally but not encrypted (your OS keyring is unavailable).';
+            vscode.window.showWarningMessage(hint);
+            return true;
+        } catch (e) {
+            console.error('[NW] both secrets.store and globalState.update failed', e);
+            vscode.window.showErrorMessage('Could not save your Noteweave token. You will be asked to paste it again next time.');
+            return false;
+        }
+    }
+
+    /** Delete from BOTH SecretStorage and the globalState fallback. */
+    private async _safeDeleteToken(): Promise<void> {
+        try { await this.context.secrets.delete(SECRET_TOKEN); } catch (e) { console.warn('[NW] secrets.delete failed', e); }
+        try { await this.context.globalState.update(SECRET_TOKEN_FALLBACK, undefined); } catch (e) { console.warn('[NW] globalState.update(undefined) failed', e); }
+    }
+
+    /**
+     * Open a URL in the user's default browser, with a clipboard fallback.
+     * `vscode.env.openExternal` shells out to `xdg-open` on Linux — if that's
+     * misconfigured (no default browser association, headless session, snap
+     * sandboxing) the call rejects or silently does nothing. We catch both,
+     * copy the URL to the clipboard, and show an actionable message.
+     */
+    private async _safeOpenExternal(url: string): Promise<void> {
+        try {
+            const ok = await vscode.env.openExternal(vscode.Uri.parse(url));
+            if (ok) { return; }
+            console.warn('[NW] openExternal returned false for', url);
+        } catch (e) {
+            console.warn('[NW] openExternal threw for', url, e);
+        }
+        // Fallback: clipboard + notification.
+        try { await vscode.env.clipboard.writeText(url); } catch { /* noop */ }
+        vscode.window.showWarningMessage(
+            `Couldn't open your browser automatically. The URL has been copied to your clipboard — paste it into your browser:\n${url}`,
+        );
     }
 
     private async _verifyToken(serverUrl: string, token: string): Promise<any | null> {
         try {
             const resp = await fetch(`${serverUrl}/auth/verify-token`, {
                 method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}` },
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    ...buildPlatformHeaders(this._extensionVersion, this._secretStoreState),
+                },
             });
             if (resp.ok) {
                 return await resp.json();
@@ -810,7 +928,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             // Deep-link to the tokens page. If the user isn't signed in, the
             // dashboard will send them through auth and return them here. This
             // saves the "dashboard → overview → find tokens menu" hop.
-            vscode.env.openExternal(vscode.Uri.parse(`${dashboardUrl}/dashboard/tokens`));
+            // _safeOpenExternal falls back to clipboard on Linux if xdg-open
+            // can't find a default browser — without this fallback the user
+            // saw a silent no-op and got stuck.
+            await this._safeOpenExternal(`${dashboardUrl}/dashboard/tokens`);
             vscode.window.showInformationMessage(
                 'Generate an extension token on the Noteweave tokens page, then paste it here.',
             );
@@ -836,7 +957,13 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
         const info = await this._verifyToken(serverUrl, token);
         if (info?.valid) {
-            await this.context.secrets.store(SECRET_TOKEN, token);
+            const stored = await this._safeStoreToken(token);
+            if (!stored) {
+                // Even the in-memory globalState write failed — extreme corner
+                // case. Bail out so the user isn't told "Connected" when
+                // they'll be re-prompted on every reload.
+                return null;
+            }
             vscode.window.showInformationMessage(`Connected as ${info.email} (${info.plan} plan)`);
             identify({ id: info.user_id, email: info.email, plan: info.plan });
             track(this.context, 'login_success', { plan: info.plan });
@@ -874,7 +1001,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         const httpCheck = serverUrl.replace('ws://', 'http://').replace('wss://', 'https://');
         const info = await this._verifyToken(httpCheck, token);
         if (!info?.valid) {
-            await this.context.secrets.delete(SECRET_TOKEN);
+            await this._safeDeleteToken();
             clearIdentity();
           this._postAuthState(false);
             this._postToWebview({ type: 'needs_login' });
@@ -911,7 +1038,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             }
             // Token expired — clear stored token and show login
             if ((msg as any).type === 'auth_expired') {
-              await this.context.secrets.delete(SECRET_TOKEN);
+              await this._safeDeleteToken();
               this._postToWebview({ type: 'needs_login' });
               vscode.window.showWarningMessage('Session expired. Please generate a new token and log in again.');
               return;

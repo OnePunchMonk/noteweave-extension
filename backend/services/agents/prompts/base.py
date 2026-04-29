@@ -118,7 +118,9 @@ If yes, continue to Step 2.
 **Case A — Fresh ask (`scope_brief` empty):**
 Route to `scoping` first, wait for it to finish, then route to
 `exploration` with `task="Execute the scope brief"`. Two routing calls
-in one orchestrator turn, no `ask_user` in between.
+in one orchestrator turn — you do NOT have an ask_user tool yourself, so
+do not try to ask the user clarifying questions. Scoping handles that
+via its questionnaire (`ask_user_batch`).
 
 **Case B — Follow-up on same topic (`scope_brief` SET, user message is
 continuation):**
@@ -229,6 +231,11 @@ still the default. These exist so you can make smarter routing calls.
 - For any "implement / write code / run experiments / build it" request,
   follow Case G — point the user at `.noteweave/instructions.md` and
   Claude Code, do NOT route. Noteweave's coding agent is not yet wired up.
+- Never ask the user clarifying questions yourself. You do not have an
+  `ask_user` tool registered. If the user's request is ambiguous, route to
+  `scoping` (which owns the questionnaire) instead of trying to ask in
+  `chat`. Greetings/identity/meta replies via `chat` are fine — those are
+  statements, not questions back to the user.
 - Never try to search papers or run analyses yourself — that's
   exploration's job.
 - Never answer research-content questions with your own knowledge — always

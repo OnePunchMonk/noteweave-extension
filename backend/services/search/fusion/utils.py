@@ -6,8 +6,79 @@ Ported from resxiv's fusion_utils.py, adapted to our uniform dict shape.
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import date
 from typing import Any, Awaitable, Callable, Optional
+
+
+# Conference/venue tokens the LLM tends to tack on at the end of queries —
+# noise to fulltext search engines, and on arXiv they trigger slow scans
+# and 429s. Lowercase comparison.
+_VENUE_TOKENS = {
+    "neurips", "nips", "icml", "iclr", "acl", "emnlp", "naacl", "aaai",
+    "ijcai", "kdd", "sigir", "cvpr", "iccv", "eccv", "siggraph", "uist",
+    "chi", "fAccT", "facct", "tmlr", "jmlr", "nature", "science",
+    "arxiv", "preprint",
+}
+
+_BOOLEAN_TOKENS = {"OR", "AND", "NOT"}
+
+
+def sanitize_query_for_fulltext(
+    raw: str,
+    *,
+    max_chars: int = 120,
+) -> str:
+    """Clean an LLM-generated query before sending to fulltext search APIs.
+
+    LLM agents tend to write long, OR-joined "boolean" queries with venue
+    names and year tokens stuffed in. Most fulltext APIs (HF, OpenAlex,
+    arXiv) treat that as one big keyword bag — they don't parse boolean
+    operators — so the noise dilutes the signal and the top result drifts
+    to whatever-was-trending.
+
+    We strip:
+      - boolean operators (OR / AND / NOT)
+      - venue names (NeurIPS, ACL, ...)
+      - year tokens (2024, 2025, 2026)
+      - quotes and parens
+      - duplicated whitespace
+
+    Then take the first OR-clause (LLMs put their best phrase first) up to
+    `max_chars`. If the result is empty, fall back to the original.
+    """
+    if not raw:
+        return raw
+    s = raw.strip()
+
+    # If the query has explicit OR clauses, keep just the first one — that's
+    # the LLM's best guess at the intent.
+    if " OR " in s:
+        s = s.split(" OR ", 1)[0].strip()
+
+    # Strip quotes, parens, and other punctuation that confuses APIs
+    s = re.sub(r'["\'()]+', " ", s)
+    # Collapse whitespace
+    s = re.sub(r"\s+", " ", s).strip()
+
+    # Drop venue names, boolean operators, year tokens
+    out_words: list[str] = []
+    for w in s.split():
+        wl = w.lower().strip(",.;:")
+        if not wl:
+            continue
+        if wl in _VENUE_TOKENS:
+            continue
+        if w in _BOOLEAN_TOKENS:
+            continue
+        if re.fullmatch(r"20\d{2}", wl):
+            continue
+        out_words.append(w)
+
+    cleaned = " ".join(out_words).strip()
+    if not cleaned:
+        return raw.strip()[:max_chars]
+    return cleaned[:max_chars]
 
 
 def page_bounds(page: int, limit: int) -> tuple[int, int]:

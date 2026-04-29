@@ -11,7 +11,7 @@ import json
 from core.logger import get_logger
 from services.agents.base import ReACTAgent, AgentResult
 from services.agents.prompts.base import ORCHESTRATOR_STATIC
-from services.tools.common import ask_user_tool, chat_tool
+from services.tools.common import chat_tool
 from services.tools.routing import route_to_agent_tool, run_continuation_tool
 
 log = get_logger(__name__)
@@ -44,7 +44,10 @@ class OrchestratorAgent(ReACTAgent):
         self.register_tool(rt)
 
         self.register_tool(run_continuation_tool())
-        self.register_tool(ask_user_tool(self.name))
+        # Orchestrator does NOT register ask_user — its job is to route, and
+        # asking clarifying questions belongs to the scoping agent
+        # (ask_user_batch). Keeping ask_user here let the LLM ask questions
+        # directly in auto mode, bypassing scoping's questionnaire flow.
         self.register_tool(chat_tool(self.name))
 
     def set_agents(self, agents: dict) -> None:

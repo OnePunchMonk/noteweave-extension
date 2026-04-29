@@ -274,12 +274,40 @@ async def google_config():
 async def verify_token_endpoint(request: Request):
     """Verify a JWT or extension token. Returns user profile."""
     auth_header = request.headers.get("authorization", "")
+    # Lightweight platform telemetry so prod logs reveal whether auth
+    # failures correlate with a specific OS (e.g. Linux SecretStorage
+    # quirks). Headers are sent by the extension client; absent for
+    # webapp callers (which is fine — we only care about the extension).
+    platform_hdr = request.headers.get("x-nw-platform", "") or "unknown"
+    os_release = request.headers.get("x-nw-os-release", "") or ""
+    secret_store_hdr = request.headers.get("x-nw-secret-store", "") or "unknown"
+    ext_version = request.headers.get("x-nw-ext-version", "") or ""
+
     if not auth_header.startswith("Bearer "):
+        try:
+            from core.logger import get_logger as _gl
+            _gl(__name__).warning(
+                "auth.verify_token.missing_bearer",
+                platform=platform_hdr, os_release=os_release[:40],
+                secret_store=secret_store_hdr, ext_version=ext_version,
+            )
+        except Exception:
+            pass
         raise HTTPException(status_code=401, detail="Missing Bearer token")
     token = auth_header.removeprefix("Bearer ").strip()
     try:
         user = await verify_token(token)
         full = await get_user_by_id(user["user_id"])
+        try:
+            from core.logger import get_logger as _gl
+            _gl(__name__).info(
+                "auth.verify_token.ok",
+                user_id=user["user_id"], platform=platform_hdr,
+                os_release=os_release[:40], secret_store=secret_store_hdr,
+                ext_version=ext_version,
+            )
+        except Exception:
+            pass
         return {
             "valid": True,
             "user_id": user["user_id"],
@@ -294,4 +322,14 @@ async def verify_token_endpoint(request: Request):
             "created_at": full.get("created_at", "") if full else "",
         }
     except AuthError as e:
+        try:
+            from core.logger import get_logger as _gl
+            _gl(__name__).warning(
+                "auth.verify_token.failed",
+                error=str(e)[:200], platform=platform_hdr,
+                os_release=os_release[:40], secret_store=secret_store_hdr,
+                ext_version=ext_version,
+            )
+        except Exception:
+            pass
         raise HTTPException(status_code=401, detail=str(e))

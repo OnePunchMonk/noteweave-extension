@@ -46,7 +46,7 @@ _TIMEOUTS = {
     "biorxiv":        8.0,   # local DB
     "medrxiv":        8.0,
     "s2":            12.0,
-    "arxiv":         15.0,
+    "arxiv":         25.0,
     "openalex":      15.0,
     "pubmed":        15.0,
     "europepmc":     15.0,

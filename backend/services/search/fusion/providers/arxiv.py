@@ -47,9 +47,20 @@ def _build_query(ctx: SearchContext) -> str:
         if cat_clauses:
             parts.append("(" + " OR ".join(cat_clauses) + ")")
 
-    # Free-text: prefer keywords if given (OR'd), else query
+    # Free-text: prefer keywords if given (OR'd), else query.
+    # Sanitize each phrase — the LLM agent tends to send long OR-chained
+    # queries with venue names like "NeurIPS ACL" appended; arXiv's `all:`
+    # field treats that as one literal phrase and either returns nothing or
+    # 429s after a slow scan.
+    from services.search.fusion.utils import sanitize_query_for_fulltext
     phrases = ctx.keywords if ctx.keywords else ([ctx.query] if ctx.query.strip() else [])
-    phrase_clauses = [f'all:"{p.strip()}"' for p in phrases if p and p.strip()]
+    phrase_clauses = []
+    for p in phrases:
+        if not p or not p.strip():
+            continue
+        clean = sanitize_query_for_fulltext(p, max_chars=80)
+        if clean:
+            phrase_clauses.append(f'all:"{clean}"')
     if phrase_clauses:
         parts.append("(" + " OR ".join(phrase_clauses) + ")")
 

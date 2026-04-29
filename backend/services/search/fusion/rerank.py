@@ -128,18 +128,39 @@ async def rerank_papers(
         logger.info("[rerank] LLM returned empty order; keeping fusion order")
         return candidates
 
-    # Validate + reorder; append any indices the LLM skipped, preserving fusion order
+    # Validate + reorder. The prompt tells the LLM to omit irrelevant
+    # indices, so we treat omissions as a real "below relevance bar" signal
+    # — but only if the LLM gave us enough kept results to be meaningful.
+    # Otherwise (lazy/buggy response) fall back to appending omitted ones in
+    # fusion order, so we never blank out a search.
     seen: set[int] = set()
-    out: list[UniformPaper] = []
+    kept: list[UniformPaper] = []
     for i in order_idx:
         if 0 <= i < len(ordered) and i not in seen:
-            out.append(ordered[i])
+            kept.append(ordered[i])
             seen.add(i)
-    for i, p in enumerate(ordered):
-        if i not in seen:
-            out.append(p)
 
-    # Preserve any candidates we clipped off (beyond _MAX_CANDIDATES)
+    # Threshold: if the LLM kept at least min(3, half) results, trust the omit.
+    min_kept_to_trust = min(3, max(1, len(ordered) // 2))
+    trust_omit = len(kept) >= min_kept_to_trust
+
+    if trust_omit:
+        omitted = len(ordered) - len(kept)
+        if omitted:
+            logger.info("[rerank] dropping %d candidates flagged irrelevant by LLM", omitted)
+        out = kept
+    else:
+        logger.info(
+            "[rerank] LLM kept only %d/%d — appending omitted in fusion order",
+            len(kept), len(ordered),
+        )
+        out = list(kept)
+        for i, p in enumerate(ordered):
+            if i not in seen:
+                out.append(p)
+
+    # Preserve any candidates we clipped off (beyond _MAX_CANDIDATES). These
+    # never went to the LLM, so they're not "judged irrelevant" — keep them.
     out.extend(candidates[_MAX_CANDIDATES:])
 
     if top_k:

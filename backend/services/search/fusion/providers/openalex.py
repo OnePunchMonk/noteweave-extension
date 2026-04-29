@@ -122,6 +122,7 @@ async def _fetch(params: dict) -> list[dict]:
 
 
 async def search(ctx: SearchContext) -> list[UniformPaper]:
+    from services.search.fusion.utils import sanitize_query_for_fulltext
     q = (ctx.query or "").strip()
     if not q and not ctx.keywords:
         # With `top_cited` + no query, return top-cited recent papers in pill's concepts.
@@ -129,6 +130,9 @@ async def search(ctx: SearchContext) -> list[UniformPaper]:
         return []
     if not q and ctx.keywords:
         q = " ".join(ctx.keywords)
+    # OpenAlex `search=` does TF-IDF over title+abstract+fulltext — boolean
+    # operators are not parsed, so `OR` and venue tokens hurt the score.
+    q = sanitize_query_for_fulltext(q, max_chars=120)
 
     params: dict[str, Any] = {
         "search": q,

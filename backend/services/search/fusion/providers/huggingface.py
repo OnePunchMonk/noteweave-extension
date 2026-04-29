@@ -1,8 +1,14 @@
 """
 Provider: HuggingFace Papers — https://huggingface.co/papers
 
-HF exposes /api/papers for trending/latest. The search endpoint is
-undocumented but `?q=...` works on their UI — we use that.
+HF has two endpoints:
+  - /api/papers          → trending/latest. The `?q=` param is silently
+                           IGNORED here (it just returns trending no matter
+                           what). Don't use this for query-driven search.
+  - /api/papers/search   → actual fulltext search. Honors `?q=`.
+
+We always use /api/papers/search when there's a query; if the query is empty
+we fall back to /api/papers (trending).
 """
 from __future__ import annotations
 
@@ -65,17 +71,23 @@ def _to_uniform(entry: dict) -> UniformPaper:
 
 
 async def search(ctx: SearchContext) -> list[UniformPaper]:
-    q = ctx.query.strip() or (" ".join(ctx.keywords) if ctx.keywords else "")
+    from services.search.fusion.utils import sanitize_query_for_fulltext
+    raw_q = ctx.query.strip() or (" ".join(ctx.keywords) if ctx.keywords else "")
+    # /api/papers/search honors `?q=`; /api/papers ignores it and returns
+    # trending. Boolean operators / venue names dilute the search relevance,
+    # so sanitize first.
+    q = sanitize_query_for_fulltext(raw_q, max_chars=100) if raw_q else ""
+    # If we have a query, hit the search endpoint; otherwise trending.
+    endpoint = "/papers/search" if q else "/papers"
     params: dict = {}
     if q:
         params["q"] = q
-    # HF's /api/papers default is trending; we can't control sort via API
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            r = await client.get(f"{_BASE}/papers", params=params, headers=_headers())
+            r = await client.get(f"{_BASE}{endpoint}", params=params, headers=_headers())
             r.raise_for_status()
             data = r.json()
-        # Response is a list of paper-wrapper dicts
+        # Response is a list of paper-wrapper dicts (same shape on both endpoints)
         items = data if isinstance(data, list) else (data.get("items") or [])
         papers = [_to_uniform(x) for x in items]
 

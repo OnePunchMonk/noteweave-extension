@@ -47,12 +47,47 @@ class ScopingAgent(ReACTAgent):
         self.register_tool(finalize_scope_tool())
 
     async def run(self, task: str, context: dict | None = None) -> AgentResult:
-        # If a brief already exists (e.g. user continued a chat, or the
-        # orchestrator restarted scoping), don't re-gather — short-circuit.
+        # Short-circuit policy:
+        # - In ORCHESTRATOR mode (auto), if the user's message looks like a
+        #   continuation on the existing brief, the orchestrator already
+        #   chose to call us; trust it and skip re-gathering. The orchestrator
+        #   will then route to exploration with the existing brief.
+        # - In DIRECT mode (user explicitly typed [DIRECT:scoping] ...), they
+        #   are *asking* scoping to do something. Short-circuiting here meant
+        #   silently returning with no chat output — the UI showed nothing
+        #   and the user thought their message was eaten. Always re-run
+        #   scoping in direct mode if the task looks substantive.
         existing = self.session.state.get("scope_brief")
-        if isinstance(existing, dict) and existing.get("pill"):
-            logger.info("scoping.short_circuit existing_pill=%s", existing.get("pill"))
+        is_direct = bool((context or {}).get("direct"))
+        task_stripped = (task or "").strip()
+        # Trivial filler messages — fine to short-circuit (re-running scoping
+        # for "ok"/"yes" would just redisplay the questionnaire).
+        trivial = task_stripped.lower() in {
+            "", "ok", "okay", "yes", "yeah", "go", "continue", "k", "sure",
+        }
+        if isinstance(existing, dict) and existing.get("pill") and (not is_direct or trivial):
+            logger.info(
+                "scoping.short_circuit existing_pill=%s direct=%s trivial=%s",
+                existing.get("pill"), is_direct, trivial,
+            )
+            # Even when short-circuiting, send the user a chat reply so the
+            # UI doesn't look like it ate the message.
+            try:
+                await self.session.send_stream(
+                    self.name,
+                    f"Using your existing scope (pill `{existing.get('pill')}`). "
+                    f"Reply if you want to refine it, or send a message in "
+                    f"DIRECT:exploration mode to run the search.",
+                )
+            except Exception:
+                pass
             return AgentResult(output={"scope_brief": existing})
+
+        if is_direct and isinstance(existing, dict) and existing.get("pill"):
+            logger.info(
+                "scoping.rescope_direct existing_pill=%s new_task_chars=%d",
+                existing.get("pill"), len(task_stripped),
+            )
 
         result = await super().run(task, context)
         # Bubble the brief out so orchestrator can pass it to exploration.

@@ -39,6 +39,10 @@ class ExplorationAgent(ReACTAgent):
     enable_bash = False
     enable_read_file = True
     enable_write_file = True
+    enable_plan = True  # exploration is multi-step (search → analyze → plan); the
+                        # plan tool both gives users a live checklist and prevents
+                        # the prior crash where plan-mode prompts a `plan(...)`
+                        # function call that wasn't registered.
     llm_provider = "openai"
 
     def __init__(self, session) -> None:
@@ -179,8 +183,16 @@ class ExplorationAgent(ReACTAgent):
 
         if papers or found:
             paper_list = papers or found
-            lines.append(f"## Papers ({len(paper_list)} selected)")
-            for i, p in enumerate(paper_list[:10], 1):
+            display_cap = 30
+            shown = paper_list[:display_cap]
+            total = len(paper_list)
+            heading = (
+                f"## Papers ({total} found, showing top {len(shown)})"
+                if total > len(shown)
+                else f"## Papers ({total})"
+            )
+            lines.append(heading)
+            for i, p in enumerate(shown, 1):
                 title = p.get("title", "Untitled")
                 year = p.get("year", "?")
                 lines.append(f"{i}. **{title}** ({year})")
