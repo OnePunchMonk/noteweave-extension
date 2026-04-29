@@ -32,6 +32,15 @@
             .join(' ');
     }
 
+    /** Scope card grid values: leading cap + rest lower (relevance / RELEVANCE → Relevance). */
+    function sentenceCaseDisplay(s) {
+        const t = String(s ?? '').trim().replace(/_/g, ' ');
+        if (!t) {
+            return '';
+        }
+        return t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
+    }
+
     messagesEl?.addEventListener('click', (event) => {
         const target = event.target instanceof Element ? event.target.closest('[data-file-link="true"]') : null;
         if (!target) {
@@ -378,32 +387,9 @@
 
     // ── Chat title (top header, left of actions) ─────────────────────────────
     const chatTitleText = document.getElementById('chat-title-text');
-    const chatPillBadge = document.getElementById('chat-pill-badge');
 
-    // Set by (a) fusion's search_papers output ("Pill: <key>") parsed from
-    // any streamed/agent message, or (b) scope_brief events from the
-    // scoping agent. Sticky per session; cleared on startNewSession.
-    function setChatPill(pill) {
-        if (!chatPillBadge) { return; }
-        const key = (pill || '').toString().trim();
-        if (!key) {
-            chatPillBadge.textContent = '';
-            chatPillBadge.classList.remove('visible');
-            return;
-        }
-        // Prettify: "artificial_intelligence" → "AI / ML"
-        chatPillBadge.textContent = titleCaseWords(key);
-        chatPillBadge.classList.add('visible');
-    }
-
-    // Opportunistic parse: any agent narrative that contains "Pill: <key>"
-    // sets the header badge. We guard with a whitelist to avoid collisions.
-    const _PILL_LINE_RE = /(?:^|\n)\s*Pill:\s*([a-z_]+)\b/i;
-    function _maybeSetPillFromText(text) {
-        if (!text || typeof text !== 'string') { return; }
-        const m = text.match(_PILL_LINE_RE);
-        if (m && m[1]) { setChatPill(m[1]); }
-    }
+    /** Header topic pill removed — keep as no-op so callers stay stable. */
+    function setChatPill(_pill) {}
 
     function setChatTitle(title, { persist = true } = {}) {
         const t = (title || '').toString().trim();
@@ -507,6 +493,7 @@
         if (label) {
             label.textContent = _isAuthenticated ? 'Logout' : 'Login';
         }
+        btnLogin.dataset.nwTip = _isAuthenticated ? 'Log out' : 'Log in';
     }
 
     function showKeysStatus(message, tone = 'success') {
@@ -808,6 +795,8 @@
                     <div class="history-item-date">${dateStr}${badge}</div>
                     <div class="history-item-preview">${escapeHtml(sess.preview)}</div>
                 </div>`;
+            item.dataset.nwTip = 'Open this session';
+            item.dataset.nwTipPos = 'top';
             item.addEventListener('click', () => restoreSession(sess, item));
             historyList.appendChild(item);
         });
@@ -953,8 +942,10 @@
         startNewSession();
     });
 
-    // ── Open Lab button ───────────────────────────────────────────────────────
+    // ── Open Lab (More menu) ──────────────────────────────────────────────────
     document.getElementById('btn-open-lab')?.addEventListener('click', () => {
+        document.getElementById('more-menu')?.classList.add('hidden');
+        document.getElementById('btn-more')?.classList.remove('open');
         vscode.postMessage({ type: 'open_lab' });
     });
 
@@ -969,16 +960,6 @@
         } else {
             requestLogin();
         }
-    });
-
-    // ── Status button ─────────────────────────────────────────────────────────
-    document.getElementById('btn-status')?.addEventListener('click', () => {
-        // Show status by filling input and focusing
-        inputEl.value = 'Show me the current pipeline status and what has been completed so far';
-        inputEl.focus();
-        updateSendBtn();
-        // Close more menu
-        document.getElementById('more-menu')?.classList.add('hidden');
     });
 
     // ── More menu toggle ──────────────────────────────────────────────────────
@@ -1493,9 +1474,11 @@
             const name  = parts.pop();
             const dir   = parts.join('/');
             item.innerHTML = `<span class="fp-icon">${_iconForFile(f, 14)}</span>
-                <span class="fp-name" title="${escapeHtml(f)}">
+                <span class="fp-name">
                   ${escapeHtml(name)}<span class="fp-dir"> ${escapeHtml(dir)}</span>
                 </span>`;
+            item.dataset.nwTip = f;
+            item.setAttribute('data-nw-tip-wrap', '');
             item.addEventListener('click', () => toggleFileSelection(f));
             filePickerList.appendChild(item);
         });
@@ -1525,8 +1508,8 @@
             chip.className = 'file-chip';
             const name = path.split('/').pop();
             chip.innerHTML = `<span class="fp-icon">${_iconForFile(path, 10)}</span>
-                <span class="file-chip-name" title="${escapeHtml(path)}">${escapeHtml(name)}</span>
-                <button class="file-chip-remove" title="Remove"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>`;
+                <span class="file-chip-name">${escapeHtml(name)}</span>
+                <button type="button" class="file-chip-remove" aria-label="Remove attachment"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>`;
             chip.querySelector('.file-chip-remove').addEventListener('click', () => {
                 _selectedFiles = _selectedFiles.filter(p => p !== path);
                 renderFileChips();
@@ -1805,12 +1788,14 @@
         // Toggle send button icon between ↑ (send) and ■ (stop)
         if (active) {
             sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>';
-            sendBtn.title = 'Click to stop';
+            sendBtn.dataset.nwTip = 'Stop generation';
+            sendBtn.setAttribute('aria-label', 'Stop generation');
             sendBtn.classList.add('stop-active');
             sendBtn.disabled = false;
         } else {
             sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>';
-            sendBtn.title = 'Send (Enter)';
+            sendBtn.dataset.nwTip = 'Send message (Enter)';
+            sendBtn.setAttribute('aria-label', 'Send message');
             sendBtn.classList.remove('stop-active');
             updateSendBtn();
         }
@@ -2025,7 +2010,7 @@
                         finalizeStream();
                         const div = document.createElement('div');
                         div.className = 'msg nw-response';
-                        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(thoughtText)}</div>`;
+                        div.innerHTML = `<div class="msg-body formatted-answer">${renderAssistantAnswer(thoughtText)}</div>`;
                         renderPendingKatex(div);
                         _groupAppend(div);
                         _lastThoughtDiv = div;
@@ -2062,7 +2047,7 @@
                     // Show question prominently + enable input
                     const qDiv = document.createElement('div');
                     qDiv.className = 'msg nw-response';
-                    qDiv.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer"><div class="answer-content">${renderFormattedMessage(question)}</div></div>`;
+                    qDiv.innerHTML = `<div class="msg-body formatted-answer"><div class="answer-content">${renderFormattedMessage(question)}</div></div>`;
                     renderPendingKatex(qDiv);
                     // Render option chips if provided (e.g. approve/edit/cancel for plan gate)
                     const options = msg.args?.options;
@@ -2524,7 +2509,7 @@
         const div = document.createElement('div');
         div.className = 'msg nw-response nw-streaming nw-streaming-placeholder';
         div.dataset.agent = 'orchestrator';
-        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { streaming: true })}</div>`;
+        div.innerHTML = `<div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { streaming: true })}</div>`;
         _groupAppend(div);
         currentStreamMsg = div;
         _typingIndicatorEl = div;
@@ -2673,13 +2658,7 @@
             chipsHtml = `<div class="user-file-chips">${chips}</div>`;
         }
         div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}${chipsHtml}</div>`;
-        // Add separator before user message if there's prior content
         const container = _currentGroupContent || messagesEl;
-        if (container.children.length > 0) {
-            const sep = document.createElement('hr');
-            sep.className = 'msg-separator';
-            container.appendChild(sep);
-        }
         if (_currentGroupContent) {
             _currentGroupContent.appendChild(div);
         } else {
@@ -2777,10 +2756,6 @@
         if (isHiddenSystemAgent(agent)) {
             return;
         }
-        // Opportunistically pick up "Pill: X" declarations streamed by the
-        // search_papers fusion output to update the header badge live.
-        _maybeSetPillFromText(text);
-
         // If showTypingIndicator set up a placeholder streaming card, adopt it
         // (just re-tag with the real agent). This avoids a visible swap.
         if (currentStreamMsg && _typingIndicatorEl === currentStreamMsg) {
@@ -2798,7 +2773,7 @@
             currentStreamMsg = document.createElement('div');
             currentStreamMsg.className = 'msg nw-response nw-streaming nw-streaming-placeholder';
             currentStreamMsg.dataset.agent = agent;
-            currentStreamMsg.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { streaming: true })}</div>`;
+            currentStreamMsg.innerHTML = `<div class="msg-body formatted-answer streaming-answer">${renderAssistantAnswer('', { streaming: true })}</div>`;
             _groupAppend(currentStreamMsg);
             _streamHoldState = { startedAt: Date.now(), buffered: '', flushed: false, timer: null };
             startAnswerStatusUpdates(currentStreamMsg);
@@ -2898,7 +2873,12 @@
 
         const liveContent = _streamLiveContentEl(currentStreamMsg);
         const streamRaw = liveContent?.textContent || '';
-        const streamTrim = streamRaw.trim();
+        const readStatsExtract = _consumeLeadingPaperReadStats(streamRaw);
+        if (readStatsExtract.stats) {
+            _injectReadStatsIntoLastBinaryToolRow(readStatsExtract.stats);
+        }
+        const streamBody = readStatsExtract.text;
+        const streamTrim = streamBody.trim();
         const thoughtSlot = currentStreamMsg.querySelector('.nw-stream-thought');
         const thoughtTrim = thoughtSlot?.textContent.trim() || '';
 
@@ -2949,9 +2929,9 @@
         body.classList.remove('streaming', 'streaming-answer');
         currentStreamMsg.classList.remove('nw-streaming', 'nw-streaming-placeholder');
 
-        if (shouldSuppressNoteweaveStatusText(streamRaw)) {
+        if (shouldSuppressNoteweaveStatusText(streamBody)) {
             currentStreamMsg.remove();
-        } else if (_isSearchStatus(streamRaw)) {
+        } else if (_isSearchStatus(streamBody)) {
             currentStreamMsg.remove();
         } else {
             // Renumber any 1./1./1. / 1./2./1. sequences before rendering.
@@ -2959,7 +2939,7 @@
             // the markdown-it renderer otherwise emits multiple <ol start="1">
             // blocks side-by-side. _normalizeStoredMarkdown rewrites and
             // collapses extra blank lines so the rendered output is clean.
-            const cleanStream = _normalizeStoredMarkdown(streamRaw);
+            const cleanStream = _normalizeStoredMarkdown(streamBody);
             let sessionText = cleanStream;
             let inner = renderAssistantAnswer(cleanStream);
             if (thoughtTrim) {
@@ -2986,6 +2966,40 @@
         return _SEARCH_STATUS_RE.test(String(text || ''));
     }
 
+    /** download_and_read streams this first; we attach it to the write_file_binary tool row. */
+    const _PAPER_READ_STATS_RE = /^\s*Read (\d+) pages, ([\d,]+) chars extracted\.\s*(?:\n+)?/i;
+
+    function _consumeLeadingPaperReadStats(raw) {
+        const s = String(raw || '');
+        const m = s.match(_PAPER_READ_STATS_RE);
+        if (!m) {
+            return { text: s, stats: null };
+        }
+        const stats = m[0].replace(/^\s+/, '').replace(/\s+$/g, '').replace(/\n+$/g, '').trim();
+        const rest = s.slice(m[0].length);
+        return { text: rest, stats };
+    }
+
+    function _injectReadStatsIntoLastBinaryToolRow(statsText) {
+        if (!statsText || !messagesEl) {
+            return;
+        }
+        const rows = messagesEl.querySelectorAll(
+            '.tool-block.nw-tool.done[data-tool="write_file_binary"] .nw-tool-row'
+        );
+        if (!rows.length) {
+            return;
+        }
+        const row = rows[rows.length - 1];
+        if (row.querySelector('.nw-tool-meta')) {
+            return;
+        }
+        const span = document.createElement('span');
+        span.className = 'nw-tool-meta';
+        span.textContent = statsText;
+        row.appendChild(span);
+    }
+
     function appendAgentMessage(agent, text) {
         if (isHiddenSystemAgent(agent)) {
             return;
@@ -2997,9 +3011,12 @@
             // Silently suppress search status messages
             return;
         }
-        _maybeSetPillFromText(text);
         _appendAgentMsgEl(agent, text);
-        _pushSessionMsg({ type: 'agent', agent, text });
+        _pushSessionMsg({
+            type: 'agent',
+            agent,
+            text: _consumeLeadingPaperReadStats(text).text,
+        });
         scrollBottom();
     }
 
@@ -3008,9 +3025,14 @@
             return;
         }
         resetNoteweaveEventDedup();
+        const extracted = _consumeLeadingPaperReadStats(text);
+        if (extracted.stats) {
+            _injectReadStatsIntoLastBinaryToolRow(extracted.stats);
+        }
+        const bodyText = extracted.text;
         const div = document.createElement('div');
         div.className = 'msg nw-response';
-        div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(text)}</div>`;
+        div.innerHTML = `<div class="msg-body formatted-answer">${renderAssistantAnswer(bodyText)}</div>`;
         renderPendingKatex(div);
         _groupAppend(div);
     }
@@ -3274,6 +3296,21 @@
         scrollBottom();
     }
 
+    /** Drop redundant "Custom range" chip when Other… covers custom input. */
+    function _filterQuestionnaireSelectOptions(options, allowOther) {
+        const arr = Array.isArray(options) ? options.slice() : [];
+        if (!allowOther || !arr.length) { return arr; }
+        return arr.filter((o) => !/^custom\s*range$/i.test(String(o).trim()));
+    }
+
+    /** Strip trailing boilerplate sometimes appended to the finalized question. */
+    function _stripScopeQuestionBoilerplate(s) {
+        return String(s || '')
+            .trim()
+            .replace(/\s+in\s+a\s+custom\s+time\s+range\.?$/i, '')
+            .trim();
+    }
+
     // ── Questionnaire (ask_user_batch) ───────────────────────────────────────
     // Scoping agent emits ONE batch of questions in a single tool call.
     // Render them as a form (single-select chips, multi-select chips, text,
@@ -3324,7 +3361,7 @@
 
         let bodyHtml = '';
         if (q.type === 'single_select' || q.type === 'multi_select') {
-            const options = Array.isArray(q.options) ? q.options : [];
+            const options = _filterQuestionnaireSelectOptions(q.options, allowOther);
             const chips = options.map((opt, i) => {
                 const optEsc = escapeHtml(String(opt));
                 return `<button type="button" class="nw-q-chip" data-q="${safeId}" data-opt-idx="${i}" data-opt-value="${escapeAttribute(String(opt))}">${optEsc}</button>`;
@@ -3498,12 +3535,12 @@
         finalizeStream();
         const esc = (s) => String(s ?? '').replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
         const pillRaw = String(args.pill || 'general').trim();
-        const q          = esc(args.research_question || '');
+        const q          = esc(_stripScopeQuestionBoilerplate(args.research_question || ''));
         const keywords   = Array.isArray(args.keywords) ? args.keywords : [];
         const yearFrom   = args.year_from;
         const yearTo     = args.year_to;
-        const sort       = esc(args.sort || 'relevance');
-        const depth      = esc(args.depth || 'thorough');
+        const sort       = esc(sentenceCaseDisplay(args.sort || 'relevance'));
+        const depth      = esc(sentenceCaseDisplay(args.depth || 'thorough'));
         const openAccess = !!args.open_access_only;
         const notes      = esc(args.notes || '');
 
@@ -3512,14 +3549,13 @@
             : '<span class="scope-muted">(none)</span>';
         const years = (yearFrom || yearTo)
             ? `${yearFrom || '…'}–${yearTo || '…'}`
-            : 'any';
+            : sentenceCaseDisplay('any');
         const pillLabel = titleCaseWords(pillRaw.replace(/_/g, ' '));
 
         const block = document.createElement('div');
         block.className = 'msg nw-scope-block';
         block.innerHTML = `
             <div class="nw-scope-header">
-                <span class="scope-dot"></span>
                 <span class="scope-title">Research scope</span>
                 <span class="scope-pill">${esc(pillLabel)}</span>
             </div>
@@ -3540,16 +3576,15 @@
                     </div>
                     <div class="scope-field">
                         <div class="scope-field-label">Depth</div>
-                        <div class="scope-field-value">${depth.replace(/_/g, ' ')}</div>
+                        <div class="scope-field-value">${depth}</div>
                     </div>
                     <div class="scope-field">
                         <div class="scope-field-label">Access</div>
-                        <div class="scope-field-value">${openAccess ? 'open-access only' : 'any'}</div>
+                        <div class="scope-field-value">${openAccess ? esc(sentenceCaseDisplay('open-access only')) : esc(sentenceCaseDisplay('any'))}</div>
                     </div>
                 </div>
             </div>
             ${notes ? `<div class="scope-notes"><div class="scope-field-label">Notes</div>${notes}</div>` : ''}
-            <div class="scope-hint">Exploration will now search this scope. Type below to adjust.</div>
         `;
         _groupAppend(block);
         scrollBottom();
@@ -3611,34 +3646,6 @@
         }
 
         block.innerHTML = `<div class="nw-tool-row">${_renderToolActionRow(tool, argsJson, 'active')}</div>`;
-
-        // Expandable preview for write_file into .noteweave/ — we already have
-        // the content in argsJson, so offer a click-to-expand right under the
-        // saved chip instead of making the user open the file separately.
-        if (tool === 'write_file') {
-            try {
-                const parsed = JSON.parse(argsJson || '{}');
-                const p = String(parsed.path || '');
-                const content = String(parsed.content || '');
-                const isNoteweave = p.startsWith('.noteweave/');
-                if (isNoteweave && content.length > 200) {
-                    const fname = p.split('/').pop() || p;
-                    const previewChars = content.length;
-                    const safe = escapeHtml(content).replace(/\n/g, '<br>');
-                    const details = document.createElement('details');
-                    details.className = 'nw-saved-preview';
-                    details.innerHTML = `
-                        <summary class="nw-saved-preview-summary">
-                            <span class="nw-saved-preview-caret">▸</span>
-                            <span class="nw-saved-preview-label">Show saved content</span>
-                            <span class="nw-saved-preview-meta">${escapeHtml(fname)} · ${previewChars} chars</span>
-                        </summary>
-                        <div class="nw-saved-preview-body">${safe}</div>
-                    `;
-                    block.appendChild(details);
-                }
-            } catch { /* malformed JSON — skip preview */ }
-        }
 
         _groupAppend(block);
         _lastToolBlock = block;
@@ -3747,7 +3754,7 @@
         const shouldFormat = shouldFormatRichText(text);
         if (shouldFormat) {
             div.className = 'msg nw-response';
-            div.innerHTML = `<div class="nw-response-logo"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body formatted-answer">${renderAssistantAnswer(text)}</div>`;
+            div.innerHTML = `<div class="msg-body formatted-answer">${renderAssistantAnswer(text)}</div>`;
         } else {
             div.className = 'msg system';
             div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body">${escapeHtml(text)}</div>`;
@@ -4013,7 +4020,7 @@
                 ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
             const status = isError ? 'failed' : isDone ? 'Open' : `${pct}%`;
             rows.push(
-                `<div class="${cls.join(' ')}" data-slug="${slug}" data-md="${v.mdPath || ''}" data-done="${isDone ? '1' : '0'}" role="${isDone ? 'button' : 'status'}" tabindex="${isDone ? '0' : '-1'}" title="${isDone ? 'Open analysis' : titleSafe}">`
+                `<div class="${cls.join(' ')}" data-slug="${slug}" data-md="${v.mdPath || ''}" data-done="${isDone ? '1' : '0'}" role="${isDone ? 'button' : 'status'}" tabindex="${isDone ? '0' : '-1'}">`
                 + `<div class="paper-tray-row-title">${titleSafe}</div>`
                 + `<div class="paper-tray-bar"><div class="paper-tray-bar-fill" style="width: ${pct}%"></div></div>`
                 + `<div class="paper-tray-row-status">${status}</div>`
@@ -4026,6 +4033,8 @@
         list.querySelectorAll('.paper-tray-row').forEach(rowEl => {
             const md = rowEl.getAttribute('data-md');
             const isDone = rowEl.getAttribute('data-done') === '1';
+            rowEl.dataset.nwTipPos = 'top';
+            rowEl.dataset.nwTip = isDone ? 'Open analysis' : 'Analysis in progress';
             if (!isDone || !md) { return; }
             rowEl.addEventListener('click', () => {
                 vscode.postMessage({ type: 'open_file', path: md });
@@ -4087,7 +4096,6 @@
         const tipUsed = root.querySelector('.ctx-meter-tooltip-used');
         const tipLimit = root.querySelector('.ctx-meter-tooltip-limit');
         const tipStatus = root.querySelector('.ctx-meter-tooltip-status');
-        const compactBtn = root.querySelector('#ctx-meter-compact-btn');
         if (tipBar) { tipBar.style.width = `${pct}%`; }
         if (tipUsed) { tipUsed.textContent = _formatTokens(used); }
         if (tipLimit) {
@@ -4103,14 +4111,6 @@
                 tipStatus.textContent =
                     `${remaining}% remaining until auto-compact.`;
             }
-        }
-        if (compactBtn) {
-            // Compaction is meaningful only when there's usage to compress AND
-            // we're not already compacting. Keep the button visible always so
-            // the panel layout doesn't jump — just disable when not actionable.
-            const canCompact = !isIdle && !compacting && pct > 0;
-            compactBtn.disabled = !canCompact;
-            compactBtn.textContent = compacting ? 'Compacting…' : 'Click to compact';
         }
     }
     function handleContextUsage(msg) {
@@ -4135,8 +4135,8 @@
     }
     function clearCtxMeter() {
         // After a "+ New chat" / restore, drop back to the idle 0% state —
-        // the meter stays visible so the user can still hover or click to
-        // compact (no-op in idle), but it's clearly empty.
+        // the meter stays visible so the user can still open usage details,
+        // but it's clearly empty.
         const root = document.getElementById('ctx-meter');
         if (!root) { return; }
         root.classList.remove('hidden', 'warn', 'crit', 'compacting');
@@ -4151,17 +4151,10 @@
     // LLM call still shows useful copy instead of the empty static HTML.
     _updateCtxTooltip(0, 0, 0, false, true);
 
-    // ── Ctx meter: click-toggle the panel + dedicated compact button ──────────
-    //
-    // The meter is itself a click target — clicking the ring/% toggles the
-    // .open class which CSS uses to show the panel. The "Click to compact"
-    // CTA inside the panel is a real <button> that fires `request_compact`
-    // when usage > 0. This replaces the old hover-only tooltip which never
-    // worked on the small target and never gave the user a way to read
-    // current usage at 0%.
+    // ── Ctx meter: click-toggle the panel; overlay-style panel has an X close.
     const _ctxMeterRoot = document.getElementById('ctx-meter');
     const _ctxMeterTooltip = document.getElementById('ctx-meter-tooltip');
-    const _ctxMeterCompactBtn = document.getElementById('ctx-meter-compact-btn');
+    const _ctxMeterPanelClose = document.getElementById('ctx-meter-panel-close');
 
     function _closeCtxMeterPanel() {
         if (!_ctxMeterRoot) { return; }
@@ -4177,9 +4170,8 @@
 
     if (_ctxMeterRoot) {
         _ctxMeterRoot.addEventListener('click', (e) => {
-            // Clicks on the compact button (or any inner panel element) bubble
-            // up — we don't want those to toggle the panel itself. Close-on-
-            // outside-click is wired separately below.
+            // Clicks inside the panel (e.g. close X) should not toggle the meter.
+            // Outside-click close is wired separately below.
             if (_ctxMeterTooltip && _ctxMeterTooltip.contains(e.target)) { return; }
             _toggleCtxMeterPanel();
         });
@@ -4192,18 +4184,10 @@
             }
         });
     }
-    if (_ctxMeterCompactBtn) {
-        _ctxMeterCompactBtn.addEventListener('click', (e) => {
+    if (_ctxMeterPanelClose) {
+        _ctxMeterPanelClose.addEventListener('click', (e) => {
             e.stopPropagation();
-            if (_ctxMeterCompactBtn.disabled) { return; }
-            vscode.postMessage({ type: 'request_compact' });
-            // Optimistic UI: flip to compacting immediately. Backend confirms
-            // via the next context_usage event.
-            if (_ctxMeterRoot) { _ctxMeterRoot.classList.add('compacting'); }
-            _ctxMeterCompactBtn.disabled = true;
-            _ctxMeterCompactBtn.textContent = 'Compacting…';
-            const tipStatus = _ctxMeterTooltip?.querySelector('.ctx-meter-tooltip-status');
-            if (tipStatus) { tipStatus.textContent = 'Summarizing older turns…'; }
+            _closeCtxMeterPanel();
         });
     }
     // Close the panel on any click outside the meter.

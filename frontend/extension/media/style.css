@@ -113,13 +113,14 @@
     --btn-selected-bg:  rgba(255, 255, 255, 0.1);
     --btn-disabled-opacity: 0.35;
 
-    --nw-caps-size: 11px;
+    --nw-caps-size: 14px;
     --nw-caps-weight: 700;
     --nw-caps-color: var(--dim);
     --nw-caps-spacing: 0.02em;
 
     --nw-field-border: 1px solid var(--border);
     --nw-field-placeholder: var(--dim);
+
 }
 
 /* ── Light mode — header lightest, body slightly darker, overlays charcoal ─── */
@@ -195,6 +196,142 @@ body {
     flex-direction: column;
     height: 100vh;
     overflow: hidden;
+}
+
+/* ── Chrome hover labels (compact chip + arrow; disabled inside #messages) ─── */
+:root {
+    --nw-hover-tip-bg: #000000;
+    --nw-hover-tip-fg: #f2f2f3;
+    --nw-hover-tip-radius: 4px;
+    --nw-hover-tip-font-size: 11px;
+    --nw-hover-tip-arrow: 4px;
+}
+
+[data-nw-tip] {
+    position: relative;
+}
+
+[data-nw-tip]::after {
+    content: attr(data-nw-tip);
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 12000;
+    padding: 3px 7px;
+    border-radius: var(--nw-hover-tip-radius);
+    background: var(--nw-hover-tip-bg);
+    color: var(--nw-hover-tip-fg);
+    border: none;
+    font-family: var(--font);
+    font-size: var(--nw-hover-tip-font-size);
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    max-width: min(260px, 86vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: center;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+    box-sizing: border-box;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+
+[data-nw-tip-wrap]::after {
+    white-space: normal;
+    word-break: break-word;
+    text-align: center;
+}
+
+[data-nw-tip]::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 0;
+    height: 0;
+    z-index: 12001;
+    border-style: solid;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+
+/* Default: label below control, arrow points up */
+[data-nw-tip]:not([data-nw-tip-pos])::after,
+[data-nw-tip][data-nw-tip-pos="bottom"]::after {
+    top: calc(100% + var(--nw-hover-tip-arrow) + 2px);
+}
+[data-nw-tip]:not([data-nw-tip-pos])::before,
+[data-nw-tip][data-nw-tip-pos="bottom"]::before {
+    top: calc(100% + 1px);
+    border-width: 0 var(--nw-hover-tip-arrow) calc(var(--nw-hover-tip-arrow) + 1px) var(--nw-hover-tip-arrow);
+    border-color: transparent transparent var(--nw-hover-tip-bg) transparent;
+}
+
+/* Open overlays / menus: tip above row so it is not clipped */
+[data-nw-tip][data-nw-tip-pos="top"]::after {
+    bottom: calc(100% + var(--nw-hover-tip-arrow) + 2px);
+    top: auto;
+}
+[data-nw-tip][data-nw-tip-pos="top"]::before {
+    bottom: calc(100% + 1px);
+    top: auto;
+    border-width: calc(var(--nw-hover-tip-arrow) + 1px) var(--nw-hover-tip-arrow) 0 var(--nw-hover-tip-arrow);
+    border-color: var(--nw-hover-tip-bg) transparent transparent transparent;
+}
+
+[data-nw-tip]:not(:disabled):not(.disabled):hover::after,
+[data-nw-tip]:not(:disabled):not(.disabled):focus-visible::after,
+[data-nw-tip]:not(:disabled):not(.disabled):hover::before,
+[data-nw-tip]:not(:disabled):not(.disabled):focus-visible::before {
+    opacity: 1;
+}
+
+[data-nw-tip][aria-disabled="true"]::after,
+[data-nw-tip][aria-disabled="true"]::before,
+[data-nw-tip]:disabled::after,
+[data-nw-tip]:disabled::before,
+[data-nw-tip].disabled::after,
+[data-nw-tip].disabled::before {
+    opacity: 0 !important;
+}
+
+.ctx-meter.open[data-nw-tip]::after,
+.ctx-meter.open[data-nw-tip]::before {
+    opacity: 0 !important;
+}
+
+#messages [data-nw-tip]::after,
+#messages [data-nw-tip]::before {
+    display: none !important;
+}
+
+/* No hover chips on in-menu rows (labels are redundant with row copy) */
+#more-menu [data-nw-tip]::after,
+#more-menu [data-nw-tip]::before,
+#slash-menu [data-nw-tip]::after,
+#slash-menu [data-nw-tip]::before,
+#modes-panel [data-nw-tip]::after,
+#modes-panel [data-nw-tip]::before {
+    display: none !important;
+}
+
+/* Composer sits at the bottom of #app (overflow:hidden) — default tips below
+   the control are clipped. Anchor chips above toolbar targets instead. */
+#input-area [data-nw-tip]:not([data-nw-tip-pos])::after,
+#input-area [data-nw-tip][data-nw-tip-pos="bottom"]::after {
+    top: auto;
+    bottom: calc(100% + var(--nw-hover-tip-arrow) + 2px);
+}
+#input-area [data-nw-tip]:not([data-nw-tip-pos])::before,
+#input-area [data-nw-tip][data-nw-tip-pos="bottom"]::before {
+    top: auto;
+    bottom: calc(100% + 1px);
+    border-width: calc(var(--nw-hover-tip-arrow) + 1px) var(--nw-hover-tip-arrow) 0 var(--nw-hover-tip-arrow);
+    border-color: var(--nw-hover-tip-bg) transparent transparent transparent;
 }
 
 /* ── Header ─────────────────────────────────────────────────────────────────── */
@@ -343,6 +480,19 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
     width: 16px;
     height: 16px;
     flex-shrink: 0;
+}
+
+.header-icon-btn.header-feedback-btn {
+    gap: 6px;
+    line-height: 1.2;
+    padding: 4px 8px 4px 4px;
+}
+.header-feedback-label {
+    font-family: var(--font);
+    font-size: 12px;
+    font-weight: 600;
+    color: inherit;
+    white-space: nowrap;
 }
 
 /* ── More menu dropdown ─────────────────────────────────────────────────────── */
@@ -968,7 +1118,7 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
     min-height: 0;
     min-width: 0;
     overflow-y: auto;
-    padding: 12px 0;
+    padding: 12px 8px;
     display: flex;
     flex-direction: column;
     gap: 0;
@@ -982,14 +1132,13 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
 ::-webkit-scrollbar-thumb { background: var(--surface-2); border-radius: 6px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--dim); }
 
-/* conversation separator before user messages */
-.msg-separator {
-    margin: 12px 54px 12px 54px;
-    border: none;
-    border-top: 1px solid rgba(255,255,255,0.06);
+/* user bubble — extra top margin when not the first child replaces the old
+   hr separator for a cleaner break between Noteweave/agent turns and user. */
+#messages > .msg.user:not(:first-child),
+.agent-group-content > .msg.user:not(:first-child) {
+    margin-top: 32px;
 }
 
-/* user bubble */
 .msg.user {
     padding: 8px 16px;
     display: flex;
@@ -1020,16 +1169,16 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
 .user-file-chip {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 3px 10px;
-    background: rgba(255,255,255,0.15);
-    border: 1px solid rgba(255,255,255,0.25);
+    gap: 4px;
+    padding: 2px 8px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 6px;
     font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
+    font-size: 14px;
+    font-weight: 700;
     color: var(--primary-lt);
-    line-height: 1.4;
+    line-height: 1.35;
 }
 
 .user-file-chip svg {
@@ -1042,6 +1191,8 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
     text-overflow: ellipsis;
     white-space: nowrap;
     max-width: 180px;
+    font-weight: 700;
+    color: var(--palette-accent-cool-ink);
 }
 
 /* agent message — now uses nw-response for Noteweave responses */
@@ -1052,62 +1203,11 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
     gap: 2px;
 }
 
-/* Noteweave response — natural chat bubble with logo */
+/* Noteweave response — body only (no avatar column) */
 .msg.nw-response {
     padding: 10px 16px;
-    display: flex;
-    flex-direction: row;
-    align-items: flex-start;
-    gap: 10px;
+    display: block;
     position: relative;
-}
-
-/* Placeholder class toggled when the first token arrives — keep layout identical
-   to a normal NW row so removing it does not reflow (no logo jump). */
-.msg.nw-response.nw-streaming-placeholder {
-    align-items: flex-start;
-}
-
-.msg.nw-response.nw-streaming-placeholder .nw-response-logo {
-    padding-top: 2px;
-    align-self: flex-start;
-}
-
-/* Vertical timeline line — runs full height of each NW response */
-.msg.nw-response::before {
-    content: '';
-    position: absolute;
-    left: 30px;
-    top: 38px;
-    bottom: 0;
-    width: 2px;
-    background: var(--surface-2);
-    opacity: 0.15;
-}
-
-/* First NW response in a group — line starts below logo */
-/* Hide line when followed by user msg, separator, or is last */
-.msg.nw-response:last-child::before,
-.msg.nw-response:has(+ .msg-separator)::before,
-.msg.nw-response:has(+ .msg.user)::before {
-    display: none;
-}
-
-.nw-response-logo {
-    display: flex;
-    align-items: center;
-    flex-shrink: 0;
-    width: 28px;
-    padding-top: 2px;
-    position: relative;
-    z-index: 1;
-}
-
-.nw-response-logo .system-logo {
-    width: 28px;
-    height: 28px;
-    border-radius: 6px;
-    background: var(--bg);
 }
 
 .msg-role {
@@ -1120,6 +1220,12 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
 }
 
 .msg.nw-response .msg-role { display: none; }
+
+.msg.nw-response > .msg-body {
+    padding-top: 0;
+    position: relative;
+    min-width: 0;
+}
 
 .msg-body {
     font-family: var(--font);
@@ -1189,7 +1295,7 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
     gap: 0;
 }
 
-/* Streaming wait row: spinner + status text on one line (nudged to align with 28px logo) */
+/* Streaming wait row: spinner + status text on one line */
 .answer-status-stack {
     display: flex;
     flex-direction: row;
@@ -1201,8 +1307,8 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
 .msg.nw-response.nw-streaming .msg-body.formatted-answer.streaming-answer > .answer-status-stack:first-child {
     margin-top: 6px;
 }
-.msg.nw-response.nw-streaming .nw-response-logo {
-    padding-top: 0;
+.msg.nw-response.nw-streaming > .msg-body {
+    padding-top: 2px;
 }
 
 .answer-status-stack.nw-streaming-wait {
@@ -1502,24 +1608,28 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
 
 .msg-body.formatted-answer a.nw-file-pill {
     text-decoration: none;
-    color: var(--muted);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--palette-accent-cool-ink);
 }
 
 .msg-body.formatted-answer a.nw-file-pill:hover {
-    color: var(--text);
+    color: color-mix(in srgb, var(--palette-accent-cool-ink) 82%, white);
 }
 
 .msg-body.formatted-answer .file-path-link {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     font-family: var(--font-mono);
-    font-size: 12px;
-    padding: 2px 8px;
+    font-size: 14px;
+    font-weight: 700;
+    padding: 1px 6px;
     border-radius: 6px;
-    background: var(--surface-2);
-    border: 1px solid var(--border-soft);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.1);
     text-decoration: none;
+    color: var(--palette-accent-cool-ink);
 }
 
 .msg-body.formatted-answer .file-path-link::before {
@@ -1529,8 +1639,20 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
 }
 
 .msg-body.formatted-answer .file-path-link:hover {
-    background: var(--surface-3);
-    border-color: var(--border);
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.14);
+    color: color-mix(in srgb, var(--palette-accent-cool-ink) 82%, white);
+}
+
+body.vscode-light .msg-body.formatted-answer .file-path-link,
+body[data-vscode-theme-kind="vscode-light"] .msg-body.formatted-answer .file-path-link {
+    background: rgba(37, 37, 38, 0.05);
+    border-color: rgba(37, 37, 38, 0.1);
+}
+body.vscode-light .msg-body.formatted-answer .file-path-link:hover,
+body[data-vscode-theme-kind="vscode-light"] .msg-body.formatted-answer .file-path-link:hover {
+    background: rgba(37, 37, 38, 0.08);
+    border-color: rgba(37, 37, 38, 0.14);
 }
 
 .msg-body.formatted-answer hr {
@@ -1853,52 +1975,12 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
     box-sizing: border-box;
 }
 .agent-group-content .msg-role   { display: none; }
-.agent-group-content .tool-block { margin-left: 54px; }
-.agent-group-content .step-block { margin-left: 54px; }
 
 /* ── Tool call blocks ──────────────────────────────────────────────────────── */
 .tool-block {
-    margin: 14px 16px 4px 54px;
+    margin: 14px 16px 4px 16px;
     font-size: 13px;
     position: relative;
-}
-
-/* Timeline line through tool blocks — positioned absolutely from #messages left */
-.tool-block::before {
-    content: '';
-    position: absolute;
-    left: -24px;
-    top: -18px;
-    bottom: 50%;
-    width: 2px;
-    background: var(--surface-2);
-}
-
-/* Timeline dot on tool blocks */
-.tool-block::after {
-    content: '';
-    position: absolute;
-    left: -27px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 8px;
-    height: 8px;
-    background: var(--dim);
-    border-radius: 50%;
-    z-index: 2;
-}
-
-/* When tool is followed by another NW response, extend line below dot too */
-.tool-block:has(+ .msg.nw-response)::before,
-.tool-block:has(+ .tool-block)::before {
-    bottom: 0;
-}
-
-/* Terminal dot styling for last tool block */
-.tool-block:last-child::after,
-.tool-block:has(+ .msg-separator)::after,
-.tool-block:has(+ .msg.user)::after {
-    background: var(--dim);
 }
 
 .nw-tool-row {
@@ -1907,6 +1989,18 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
     flex-wrap: wrap;
     gap: 8px;
     line-height: 1.5;
+}
+
+/* Extraction summary (e.g. download_and_read) — same row as verb + pill */
+.nw-tool-meta {
+    font-family: var(--font);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--dim);
+    line-height: 1.45;
+    margin: 0;
+    white-space: normal;
+    max-width: 100%;
 }
 
 .nw-action-verb {
@@ -1922,7 +2016,7 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
     display: none;
 }
 
-/* File / command pill */
+/* File / command pill (paths only — not .nw-cmd-pill) use cool accent + medium mono */
 .nw-file-pill {
     display: inline-flex;
     align-items: center;
@@ -1942,6 +2036,21 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
     min-width: 0;
 }
 
+.nw-file-pill:not(.nw-cmd-pill) {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--palette-accent-cool-ink);
+    padding: 2px 8px;
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.1);
+}
+
+body.vscode-light .nw-file-pill:not(.nw-cmd-pill),
+body[data-vscode-theme-kind="vscode-light"] .nw-file-pill:not(.nw-cmd-pill) {
+    background: rgba(37, 37, 38, 0.05);
+    border-color: rgba(37, 37, 38, 0.1);
+}
+
 button.nw-file-pill {
     cursor: pointer;
     font-family: var(--font-mono);
@@ -1954,14 +2063,34 @@ a.nw-file-pill {
     vertical-align: baseline;
 }
 
+a.nw-file-pill:not(.nw-cmd-pill) {
+    color: var(--palette-accent-cool-ink);
+}
+
 a.nw-file-pill:hover {
     color: inherit;
+}
+
+a.nw-file-pill:not(.nw-cmd-pill):hover {
+    color: color-mix(in srgb, var(--palette-accent-cool-ink) 82%, white);
 }
 
 button.nw-file-pill:hover {
     background: rgba(255,255,255,0.16);
     border-color: rgba(255,255,255,0.30);
     color: var(--primary-pale);
+}
+
+button.nw-file-pill:not(.nw-cmd-pill):hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.14);
+    color: color-mix(in srgb, var(--palette-accent-cool-ink) 82%, white);
+}
+
+body.vscode-light button.nw-file-pill:not(.nw-cmd-pill):hover,
+body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill):hover {
+    background: rgba(37, 37, 38, 0.08);
+    border-color: rgba(37, 37, 38, 0.14);
 }
 
 .nw-file-pill svg {
@@ -2038,58 +2167,6 @@ button.nw-file-pill:hover {
     border-color: var(--border);
 }
 
-/* ── Saved-content expander (attached to write_file tool card) ──────────── */
-/* Context files (e.g. .noteweave/context_exploration.md) can contain the
-   main search output the agent produced. Show it inline via <details> so
-   the user can review without opening the file. Default: collapsed. */
-.nw-saved-preview {
-    margin-top: 6px;
-    padding: 6px 10px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: rgba(255,255,255,0.02);
-    font-size: 12px;
-}
-.nw-saved-preview-summary {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    cursor: pointer;
-    list-style: none;          /* hide the default marker */
-    user-select: none;
-    color: var(--fg-muted, var(--nw-3));
-}
-.nw-saved-preview-summary::-webkit-details-marker { display: none; }
-.nw-saved-preview-caret {
-    display: inline-block;
-    transition: transform 0.15s ease;
-    font-size: 10px;
-    color: var(--primary);
-}
-details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
-    transform: rotate(90deg);
-}
-.nw-saved-preview-label { font-weight: 500; color: var(--fg); }
-.nw-saved-preview-meta {
-    margin-left: auto;
-    font-family: var(--font-mono, monospace);
-    font-size: 10px;
-    color: var(--fg-muted, var(--nw-3));
-}
-.nw-saved-preview-body {
-    margin-top: 8px;
-    padding: 10px;
-    max-height: 420px;
-    overflow: auto;
-    font-family: var(--font-mono, monospace);
-    font-size: 12px;
-    line-height: 1.55;
-    white-space: pre-wrap;
-    word-break: break-word;
-    background: rgba(0,0,0,0.18);
-    border-radius: 6px;
-    color: var(--fg);
-}
 .nw-link-pill svg {
     flex-shrink: 0;
     opacity: 0.7;
@@ -2566,55 +2643,68 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     font-weight: 600;
 }
 
-/* ── Plan checklist block (live TODO list) ────────────────────────────────── */
-.nw-plan-block {
-    background: var(--surface);
-    border: 1px solid var(--border);
+/* ── Plan checklist block — shell + type ramp match .msg.nw-scope-block ───── */
+.msg.nw-plan-block {
+    background: var(--overlay-bg);
+    border: 1px solid var(--overlay-border);
     border-radius: var(--radius-md);
-    padding: 16px 20px;
+    padding: 8px;
     margin: 10px 24px;
     font-family: var(--font);
+    font-size: 13px;
+    color: var(--overlay-fg);
+    --text: var(--overlay-fg);
+    --muted: var(--overlay-muted);
+    --nw-caps-color: var(--overlay-faint);
+    box-sizing: border-box;
+    display: block;
 }
-/* Pulse the border when the agent revises the plan in-place. Without this,
-   the only signal the user has that the card changed is the new contents,
-   which they may have been mid-reading. */
+/* Pulse the border when the agent revises the plan in-place. */
 @keyframes nwPlanRevisedPulse {
-    0%, 100% { border-color: var(--border); }
+    0%, 100% { border-color: var(--overlay-border); }
     35%      { border-color: var(--nw-4); }
 }
-.nw-plan-block.nw-plan-revised {
+.msg.nw-plan-block.nw-plan-revised {
     animation: nwPlanRevisedPulse 900ms ease-out;
 }
 .nw-plan-header {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-bottom: 16px;
+    margin-bottom: 10px;
+    padding: 0 4px;
 }
 .plan-title {
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--text);
-    letter-spacing: 0.02em;
+    font-size: var(--nw-caps-size);
+    font-weight: var(--nw-caps-weight);
+    letter-spacing: var(--nw-caps-spacing);
+    color: var(--nw-caps-color);
+    text-transform: none;
 }
 .plan-rationale {
-    font-size: 12px;
-    color: var(--muted);
-    margin: 0 0 16px 0;
+    font-size: var(--nw-caps-size);
+    font-weight: 500;
+    color: var(--overlay-fg);
+    margin: 0 4px 10px;
+    padding: 10px 12px;
     line-height: 1.45;
+    background: var(--composer-surface);
+    border-radius: var(--radius-sm);
+    border: none;
 }
 .plan-section-label {
+    font-family: var(--font);
     font-size: var(--nw-caps-size);
     font-weight: var(--nw-caps-weight);
     text-transform: none;
     letter-spacing: var(--nw-caps-spacing);
     color: var(--nw-caps-color);
-    margin: 0 0 12px 0;
+    margin: 0 4px 8px;
 }
 .plan-checklist {
     list-style: none;
     padding: 0;
-    margin: 0;
+    margin: 0 4px;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -2623,50 +2713,56 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 13px;
+    font-size: var(--nw-caps-size);
     line-height: 1.45;
-    color: var(--text);
-    padding: 4px 4px;
+    font-weight: 500;
+    color: var(--overlay-fg);
+    padding: 6px 8px;
     border-radius: var(--radius-sm);
     transition: background 0.12s, color 0.12s;
 }
 .plan-item .plan-check {
     flex-shrink: 0;
-    color: var(--muted);
+    color: var(--overlay-muted);
 }
 .plan-item-text {
     min-width: 0;
     word-break: break-word;
 }
 .plan-item.plan-in_progress .plan-item-text {
-    color: var(--primary);
+    color: var(--overlay-fg);
 }
 .plan-item.plan-in_progress {
-    background: rgba(255, 255, 255, 0.12);
+    background: var(--composer-surface);
 }
 .plan-item.plan-in_progress .plan-check {
-    color: var(--text);
+    color: var(--overlay-fg);
 }
-.plan-item.plan-done { color: var(--muted); }
-.plan-item.plan-done .plan-check { color: var(--dim); }
+.plan-item.plan-done {
+    color: var(--overlay-muted);
+}
+.plan-item.plan-done .plan-check {
+    color: var(--overlay-muted);
+}
 .plan-item.plan-done .plan-item-text {
-    color: var(--muted);
+    color: var(--overlay-muted);
     text-decoration: line-through;
-    opacity: 0.75;
+    opacity: 0.8;
 }
 
 .plan-steps {
-    margin: 0;
+    margin: 0 4px;
     padding-left: 22px;
-    font-size: 13px;
-    color: var(--muted);
+    font-size: var(--nw-caps-size);
+    font-weight: 500;
+    color: var(--overlay-muted);
     line-height: 1.55;
 }
 .plan-steps li { margin: 4px 0; }
 
 /* Second plan section (e.g. checklist then steps) */
 .plan-checklist + .plan-section-label {
-    margin-top: 18px;
+    margin-top: 14px;
 }
 
 /* ── Tool approval / permission ask — same shell + stack as #file-picker (above #input-area) ─ */
@@ -3288,8 +3384,13 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 #input-area .ctx-meter:hover {
-    background: var(--btn-hover-bg);
     color: var(--overlay-fg);
+    background: rgba(255, 255, 255, 0.08);
+    border-color: transparent;
+}
+#input-area .ctx-meter:active {
+    color: var(--overlay-fg);
+    background: rgba(255, 255, 255, 0.12);
     border-color: transparent;
 }
 #input-area .ctx-meter.open {
@@ -3329,13 +3430,15 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     position: absolute;
     bottom: calc(100% + 8px);
     right: 0;
-    width: 200px;
-    padding: 8px 10px;
-    background: var(--surface-2);
-    color: var(--text);
-    border: 1px solid var(--border-soft);
-    border-radius: 6px;
-    font-size: 11px;
+    width: min(280px, calc(100vw - 24px));
+    min-width: 220px;
+    padding: 6px 8px 10px;
+    box-sizing: border-box;
+    background: var(--overlay-bg);
+    color: var(--overlay-fg);
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--radius-md);
+    font-size: 14px;
     line-height: 1.45;
     opacity: 0;
     pointer-events: none;
@@ -3343,6 +3446,41 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     transition: opacity 120ms ease, transform 120ms ease;
     z-index: 12;
     cursor: default;
+    --text: var(--overlay-fg);
+    --muted: var(--overlay-muted);
+    --primary: var(--overlay-selection-fg);
+    --nw-caps-color: var(--overlay-faint);
+    --btn-hover-bg: rgba(255, 255, 255, 0.08);
+    --btn-active-bg: rgba(255, 255, 255, 0.12);
+    --btn-selected-bg: var(--overlay-selection-bg);
+}
+.ctx-meter-tooltip-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 2px 2px;
+    flex-shrink: 0;
+}
+.ctx-meter-tooltip-title {
+    font-family: var(--font);
+    font-size: var(--nw-caps-size);
+    font-weight: var(--nw-caps-weight);
+    letter-spacing: 0.02em;
+    text-transform: none;
+    color: var(--nw-caps-color);
+    min-width: 0;
+}
+.ctx-meter-tooltip .panel-close-btn {
+    color: var(--overlay-muted);
+    flex-shrink: 0;
+}
+.ctx-meter-tooltip .panel-close-btn:hover {
+    color: var(--overlay-fg);
+    border-color: transparent;
+}
+.ctx-meter-tooltip-body {
+    padding: 0 4px 2px;
 }
 /* Click-to-toggle: .open is added/removed by the JS click handler. Hover is
    a no-op now — the ring is too small to reliably keep hover state, and we
@@ -3354,28 +3492,31 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
 }
 .ctx-meter { cursor: pointer; }
 .ctx-meter-tooltip-bar {
-    height: 4px;
-    background: var(--border-soft, rgba(255,255,255,0.08));
-    border-radius: 6px;
+    height: 6px;
+    background: var(--nw-2);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: var(--radius-sm);
     overflow: hidden;
     margin-top: 6px;
-    margin-bottom: 4px;
+    margin-bottom: 6px;
+    box-sizing: border-box;
 }
 .ctx-meter-tooltip-bar-fill {
     height: 100%;
     width: 0%;
-    background: var(--nw-4);
+    background: var(--palette-primary-500);
     transition: width 280ms ease, background 200ms ease;
 }
-.ctx-meter.warn .ctx-meter-tooltip-bar-fill { background: var(--nw-3); }
-.ctx-meter.crit .ctx-meter-tooltip-bar-fill { background: var(--nw-2); }
+.ctx-meter.warn .ctx-meter-tooltip-bar-fill { background: var(--palette-primary-300); }
+.ctx-meter.crit .ctx-meter-tooltip-bar-fill { background: var(--palette-primary-700); }
 .ctx-meter-tooltip-stats {
     display: flex;
     align-items: baseline;
     gap: 4px;
+    font-size: 14px;
     font-variant-numeric: tabular-nums;
     color: var(--text);
-    margin-bottom: 4px;
+    margin-bottom: 0;
 }
 .ctx-meter-tooltip-sep {
     color: var(--muted);
@@ -3389,38 +3530,13 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
 }
 .ctx-meter-tooltip-status {
     color: var(--text);
-    font-size: 11.5px;
+    font-size: 14px;
     font-weight: 500;
     line-height: 1.4;
-    margin-bottom: 2px;
+    margin-bottom: 0;
 }
 .ctx-meter.warn .ctx-meter-tooltip-status { color: var(--nw-3); }
 .ctx-meter.crit .ctx-meter-tooltip-status { color: var(--nw-2); }
-.ctx-meter-compact-btn {
-    margin-top: 8px;
-    width: 100%;
-    padding: 4px;
-    font-family: var(--font);
-    font-size: 11.5px;
-    font-weight: 500;
-    color: var(--text);
-    background: var(--btn-hover-bg, rgba(255,255,255,0.06));
-    border: 1px solid transparent;
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-    transition: background 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s;
-    box-sizing: border-box;
-}
-.ctx-meter-compact-btn:hover:not(:disabled) {
-    background: var(--btn-active-bg, rgba(255,255,255,0.10));
-    border-color: var(--nw-4);
-    color: var(--text);
-}
-.ctx-meter-compact-btn:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-}
-
 /* ── Selected file chips ─────────────────────────────────────────────────────── */
 #file-chips {
     display: flex;
@@ -3457,11 +3573,11 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
 .file-chip {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    background: var(--surface-2);
-    border: 1px solid var(--primary-dk);
+    gap: 4px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.1);
     border-radius: 6px;
-    padding: 4px 8px 4px 10px;
+    padding: 2px 6px 2px 8px;
     font-family: var(--font);
     font-size: 12px;
     font-weight: 500;
@@ -3469,6 +3585,7 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     max-width: 180px;
     transition: border-color 0.15s, background 0.15s;
 }
+
 .file-chip:hover {
     border-color: var(--primary);
     background: var(--surface-3);
@@ -3477,6 +3594,10 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--palette-accent-cool-ink);
 }
 .file-chip .fp-icon {
     flex-shrink: 0;
@@ -3719,7 +3840,7 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     justify-content: space-between;
     padding: 6px 0 0;
     gap: 8px;
-    overflow: hidden;
+    overflow: visible;
     min-width: 0;
 }
 
@@ -3730,7 +3851,7 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     position: relative;
     flex: 1;
     min-width: 0;
-    overflow: hidden;
+    overflow: visible;
 }
 
 .input-right-actions {
@@ -4159,7 +4280,7 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
 
 /* ── Step blocks ───────────────────────────────────────────────────────────── */
 .step-block {
-    margin: 2px 16px 2px 54px;
+    margin: 2px 16px 2px 16px;
     padding: 4px 10px;
     border-left: 1px solid var(--border-soft);
     font-size: 12px;
@@ -4638,23 +4759,6 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
 }
 /* src-* classes remain on spans for JS hooks; styling is neutral for all. */
 
-/* ── Pill badge in the title bar (set by search_papers' "Pill:" line) ─── */
-#chat-pill-badge {
-    display: none;
-    margin-left: 8px;
-    padding: 1px 7px;
-    border-radius: 6px;
-    font-family: var(--font-mono, monospace);
-    font-size: 10px;
-    letter-spacing: 0.04em;
-    text-transform: none;
-    color: var(--muted);
-    background: rgba(37, 37, 38, 0.06);
-    border: 1px solid var(--border);
-    vertical-align: middle;
-}
-#chat-pill-badge.visible { display: inline-block; }
-
 /* ── Scope brief card (scoping agent's finalize_scope output) ────────────── */
 /* ── Questionnaire (ask_user_batch) ───────────────────────────────────────
    Single card with N grouped questions. Looks like the scope-brief card
@@ -4672,7 +4776,7 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     padding: 8px;
     margin: 10px 24px;
     font-family: var(--font);
-    font-size: 13px;
+    font-size: var(--nw-caps-size);
     display: block;
     color: var(--overlay-fg);
     --text: var(--overlay-fg);
@@ -4718,10 +4822,11 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     min-width: 0;
 }
 .nw-q-label {
-    font-size: 14px;
-    font-weight: 600;
+    font-size: var(--nw-caps-size);
+    font-weight: var(--nw-caps-weight);
+    letter-spacing: var(--nw-caps-spacing);
     color: var(--overlay-fg);
-    line-height: 1.3;
+    line-height: 1.35;
     flex: 0 1 auto;
     min-width: 0;
 }
@@ -4769,7 +4874,7 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     background: var(--composer-surface);
     color: var(--overlay-fg);
     font-family: var(--font);
-    font-size: 13px;
+    font-size: var(--nw-caps-size);
     font-weight: 600;
     line-height: 1.25;
     cursor: pointer;
@@ -4800,7 +4905,7 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     background: var(--composer-surface);
     color: var(--overlay-fg);
     font-family: var(--font);
-    font-size: 13px;
+    font-size: var(--nw-caps-size);
     font-weight: 500;
     outline: none;
     transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
@@ -4814,7 +4919,7 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     background: var(--composer-surface);
     color: var(--overlay-fg);
     font-family: var(--font);
-    font-size: 13px;
+    font-size: var(--nw-caps-size);
     font-weight: 500;
     resize: vertical;
     min-height: 56px;
@@ -4862,13 +4967,6 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     margin-bottom: 10px;
     padding: 0 4px;
 }
-.scope-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--overlay-muted);
-    flex-shrink: 0;
-}
 .scope-title {
     font-size: var(--nw-caps-size);
     font-weight: var(--nw-caps-weight);
@@ -4883,19 +4981,21 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     border-radius: var(--radius-sm);
     font-size: 12px;
     font-weight: 600;
-    color: var(--overlay-fg);
-    background: var(--composer-surface);
-    border: 1px solid var(--border-soft);
+    /* Inverted: former text colour as fill, former fill as ink */
+    color: var(--overlay-bg);
+    background: var(--overlay-fg);
+    border: 1px solid color-mix(in srgb, var(--overlay-fg) 65%, var(--overlay-bg));
     text-transform: capitalize;
 }
 .scope-question {
     font-style: normal;
     font-weight: 500;
+    font-size: var(--nw-caps-size);
     color: var(--overlay-fg);
     margin: 0 4px 10px;
-    padding: 8px 10px;
-    border: 1px solid var(--border-soft);
-    background: var(--composer-surface);
+    padding: 10px 12px;
+    border: none;
+    background: rgba(255, 255, 255, 0.08);
     border-radius: var(--radius-sm);
     line-height: 1.45;
 }
@@ -4924,7 +5024,7 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
 }
 .scope-field-value {
     color: var(--overlay-fg);
-    font-size: 13px;
+    font-size: var(--nw-caps-size);
     font-weight: 500;
     line-height: 1.45;
     word-break: break-word;
@@ -4937,13 +5037,15 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
 .scope-chip {
     display: inline-flex;
     align-items: center;
-    padding: var(--overlay-row-padding) 10px;
-    border-radius: var(--radius-sm);
-    font-size: 12px;
+    justify-content: center;
+    padding: 5px 12px;
+    border-radius: 9999px;
+    font-size: var(--nw-caps-size);
     font-weight: 600;
     color: var(--overlay-fg);
-    background: var(--composer-surface);
-    border: 1px solid var(--border-soft);
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    line-height: 1.2;
 }
 .scope-muted {
     color: var(--overlay-muted);
@@ -4954,21 +5056,11 @@ details[open] > .nw-saved-preview-summary > .nw-saved-preview-caret {
     margin-top: 10px;
     margin-left: 4px;
     margin-right: 4px;
-    padding: 8px 10px;
+    padding: 8px 0;
     font-size: 12px;
     font-weight: 500;
     color: var(--overlay-muted);
     line-height: 1.45;
     border-top: 1px solid var(--border-soft);
 }
-.scope-hint {
-    margin-top: 10px;
-    margin-left: 4px;
-    margin-right: 4px;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--overlay-muted);
-    line-height: 1.4;
-}
-
 
