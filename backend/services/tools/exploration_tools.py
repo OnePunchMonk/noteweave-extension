@@ -87,9 +87,18 @@ def search_papers_tool(agent_name: str) -> Tool:
         pill = (pill or "").strip() or session.state.get("current_pill", "") or "general"
         session.state["current_pill"] = pill
 
+        # Resolve providers filter:
+        #   1. explicit `providers` arg on this call (LLM passed something) → use it
+        #   2. else fall back to scope_brief.providers (set by scoping when the
+        #      user said e.g. "arxiv only") → use that
+        #   3. else None → fusion uses the pill's full default set
         providers_filter = None
         if providers:
             providers_filter = [p.strip() for p in providers.split(",") if p.strip()]
+        else:
+            preferred = session.state.get("preferred_providers") or []
+            if isinstance(preferred, list) and preferred:
+                providers_filter = list(preferred)
 
         await session.send_stream(
             agent_name,

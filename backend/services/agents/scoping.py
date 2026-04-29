@@ -92,8 +92,24 @@ class ScopingAgent(ReACTAgent):
         result = await super().run(task, context)
         # Bubble the brief out so orchestrator can pass it to exploration.
         out = dict(result.output or {})
-        out["scope_brief"] = self.session.state.get("scope_brief", {})
+        scope_brief = self.session.state.get("scope_brief", {})
+        out["scope_brief"] = scope_brief
         result.output = out
+
+        # Direct mode = user invoked scoping from the chat input bar (e.g.
+        # `[DIRECT:scoping] ...`). They drove this manually, so they need a
+        # nudge to switch to exploration next. In orchestrator/auto mode the
+        # orchestrator chains to exploration on its own — no nudge needed.
+        if is_direct and isinstance(scope_brief, dict) and scope_brief.get("pill") and not result.error:
+            try:
+                await self.session.send_stream(
+                    self.name,
+                    "\n\nScope is locked in. Switch to **DIRECT:exploration** "
+                    "(or the Explore agent in the input bar) to start the search.",
+                )
+            except Exception:
+                pass
+
         return result
 
     async def _save_stage_context(self, result: dict) -> None:

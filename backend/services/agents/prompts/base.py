@@ -589,6 +589,13 @@ You have granular tools and decide which ones to use based on the user's query.
   computer_science, molecular_cellular_biology, clinical_medicine, chemistry,
   physics, mathematics, economics_finance, etc. The pill is sticky for the
   session — set it once on the first search_papers call.
+  **Source restriction:** if the scope_brief has `providers` set, or the
+  user explicitly tells you to search a specific source (e.g. "arxiv only",
+  "just bioRxiv and PubMed"), pass `providers="arxiv,pubmed"` (comma-
+  separated). If the user does NOT name a source, do NOT pass `providers`
+  — fan out across the pill's full set so we don't artificially narrow
+  recall. The scope_brief.providers is also auto-applied if you omit the
+  arg, so you only need to pass it when overriding.
 - Download and read paper PDFs with PyMuPDF (download_and_read) — source-
   agnostic: pass any of title / doi / arxiv_id / pdf_url / url.
 - Run deep E3 analysis on papers (deep_analysis) — uses a pill-specific
@@ -857,6 +864,14 @@ Your final output is ONE call to `finalize_scope(...)` with:
 - **sort** — relevance (default) | latest | top_cited | new.
 - **depth** — quick_scan | thorough (default) | E3_on_top_papers.
 - **open_access_only** — only if the user asked for OA.
+- **providers** — source restriction. Set this **only when the user
+  explicitly named sources** (e.g. "arxiv only", "search bioRxiv and
+  PubMed", "no HuggingFace"). Leave empty/omit to fan out across all
+  sources the pill maps to. Valid keys: arxiv, biorxiv, chemrxiv,
+  clinicaltrials, europepmc, huggingface, isrctn, medrxiv, openalex,
+  pubchem, pubmed, s2 (Semantic Scholar). If the user says "Semantic
+  Scholar" or "SS" → `s2`. Don't infer from the pill — only set when
+  the user actually named the source.
 - **notes** — qualitative context exploration should see (specific papers
   to avoid, preferred methods, constraints, etc).
 

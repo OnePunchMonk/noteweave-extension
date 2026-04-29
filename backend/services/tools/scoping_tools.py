@@ -17,6 +17,51 @@ import json
 from services.agents.types import Tool
 from services.search.fusion.pills import pill_keys, resolve_pill
 
+# Canonical provider keys understood by fusion_search. Keep in sync with
+# services.search.fusion.fusion._PROVIDER_MODULES. We accept a couple of
+# common aliases ("semantic_scholar", "ss" → "s2"; "hf" → "huggingface")
+# because the LLM tends to spell them out.
+_VALID_PROVIDERS = {
+    "arxiv", "biorxiv", "chemrxiv", "clinicaltrials", "europepmc",
+    "huggingface", "isrctn", "medrxiv", "openalex", "pubchem", "pubmed", "s2",
+}
+_PROVIDER_ALIASES = {
+    "semantic_scholar": "s2",
+    "semanticscholar": "s2",
+    "ss": "s2",
+    "hf": "huggingface",
+    "hugging_face": "huggingface",
+    "europe_pmc": "europepmc",
+    "clinical_trials": "clinicaltrials",
+    "bio_rxiv": "biorxiv",
+    "med_rxiv": "medrxiv",
+    "chem_rxiv": "chemrxiv",
+    "pub_med": "pubmed",
+    "pub_chem": "pubchem",
+}
+
+
+def _normalize_providers(raw: list | None) -> list[str]:
+    """Normalize a list of provider names: lowercase, alias-resolve, dedupe.
+
+    Returns [] for empty/None — fusion treats this as "use the pill default
+    set" (i.e. all providers the pill maps to). Drops any unknown names
+    silently rather than failing the whole brief.
+    """
+    if not raw:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        key = item.strip().lower().replace("-", "_").replace(" ", "_")
+        key = _PROVIDER_ALIASES.get(key, key)
+        if key in _VALID_PROVIDERS and key not in seen:
+            out.append(key)
+            seen.add(key)
+    return out
+
 
 def finalize_scope_tool() -> Tool:
     """Record the research brief that downstream exploration will consume."""
@@ -34,6 +79,7 @@ def finalize_scope_tool() -> Tool:
         open_access_only: bool = False,
         notes: str = "",
         referenced_docs: list | None = None,
+        providers: list | None = None,
     ) -> str:
         # Validate pill — fall back to general if the LLM invents a key.
         if pill and not resolve_pill(pill):
@@ -42,6 +88,8 @@ def finalize_scope_tool() -> Tool:
                 f"Error: unknown pill {pill!r}. Pick from the known list "
                 f"(samples: {', '.join(valid)}...) or use 'general'."
             )
+
+        normalized_providers = _normalize_providers(providers)
 
         brief = {
             "research_question": research_question.strip(),
@@ -55,6 +103,9 @@ def finalize_scope_tool() -> Tool:
             "open_access_only": bool(open_access_only),
             "notes": notes.strip(),
             "referenced_docs": [str(d) for d in (referenced_docs or []) if d],
+            # [] means "no restriction — let the pill's default provider set
+            # decide". A non-empty list restricts fusion to exactly these.
+            "providers": normalized_providers,
         }
 
         # Session state → exploration reads this on its next turn
@@ -62,6 +113,10 @@ def finalize_scope_tool() -> Tool:
         # Also mirror the pill separately so search_papers picks it up even
         # if the agent forgets to pass it explicitly.
         session.state["current_pill"] = brief["pill"]
+        # Mirror provider restriction the same way — exploration's
+        # search_papers picks this up as the default if the LLM doesn't
+        # pass `providers` explicitly.
+        session.state["preferred_providers"] = normalized_providers
 
         # The ReACT dispatcher already emitted the generic `action` event for
         # this tool call with the full args. The webview can key off
@@ -73,6 +128,8 @@ def finalize_scope_tool() -> Tool:
             f"years={brief['year_from'] or '?'}..{brief['year_to'] or '?'}",
             f"depth={brief['depth']}",
         ]
+        if normalized_providers:
+            summary_parts.append(f"providers={normalized_providers}")
         return " | ".join(summary_parts)
 
     return Tool(
@@ -132,6 +189,17 @@ def finalize_scope_tool() -> Tool:
                 "referenced_docs": {
                     "type": "array", "items": {"type": "string"},
                     "description": "Workspace paths the user pointed us at while we were scoping.",
+                },
+                "providers": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": (
+                        "Provider restriction. Set ONLY if the user explicitly named "
+                        "sources (e.g. 'arxiv only', 'just bioRxiv and PubMed'). Leave "
+                        "empty/omit to fan out across all providers the pill maps to. "
+                        "Valid keys: arxiv, biorxiv, chemrxiv, clinicaltrials, "
+                        "europepmc, huggingface, isrctn, medrxiv, openalex, pubchem, "
+                        "pubmed, s2 (Semantic Scholar)."
+                    ),
                 },
             },
             "required": ["research_question", "pill"],
