@@ -42,6 +42,23 @@
     }
 
     messagesEl?.addEventListener('click', (event) => {
+        const toggle = event.target instanceof Element ? event.target.closest('.nw-tool-stream-bundle-toggle') : null;
+        if (toggle && messagesEl.contains(toggle)) {
+            event.preventDefault();
+            const bundle = toggle.closest('.nw-tool-stream-bundle');
+            if (!bundle) {
+                return;
+            }
+            const open = bundle.classList.toggle('nw-tool-stream-bundle--open');
+            toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+            const rid = toggle.getAttribute('aria-controls');
+            const rows = (rid && document.getElementById(rid)) || bundle.querySelector('.nw-tool-stream-bundle-rows');
+            if (rows) {
+                rows.setAttribute('aria-hidden', open ? 'false' : 'true');
+            }
+            return;
+        }
+
         const target = event.target instanceof Element ? event.target.closest('[data-file-link="true"]') : null;
         if (!target) {
             return;
@@ -845,6 +862,7 @@
         const continuable = sess._source === 'disk';
         viewingHistory = !continuable;
         messagesEl.innerHTML = '';
+        _resetToolStreamBundleRef();
 
         // Banner
         const banner = document.createElement('div');
@@ -918,6 +936,7 @@
         _pendingContinuationContext = null;
         // Show welcome UI immediately — do not wait on host session switch.
         messagesEl.innerHTML = welcomeScreenMarkup();
+        _resetToolStreamBundleRef();
         currentSessionMsgs = [];
         resetNoteweaveEventDedup();
         setChatTitle('');
@@ -1740,6 +1759,7 @@
                     messagesEl.innerHTML = '';
                     // Re-add welcome screen
                     messagesEl.innerHTML = welcomeScreenMarkup();
+                    _resetToolStreamBundleRef();
                     currentSessionMsgs = [];
                     clearPaperTray();
                     clearCtxMeter();
@@ -1788,14 +1808,14 @@
         // Toggle send button icon between ↑ (send) and ■ (stop)
         if (active) {
             sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>';
-            sendBtn.dataset.nwTip = 'Stop generation';
-            sendBtn.setAttribute('aria-label', 'Stop generation');
+            sendBtn.dataset.nwTip = 'Stop';
+            sendBtn.setAttribute('aria-label', 'Stop');
             sendBtn.classList.add('stop-active');
             sendBtn.disabled = false;
         } else {
             sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>';
-            sendBtn.dataset.nwTip = 'Send message (Enter)';
-            sendBtn.setAttribute('aria-label', 'Send message');
+            sendBtn.dataset.nwTip = 'Send';
+            sendBtn.setAttribute('aria-label', 'Send');
             sendBtn.classList.remove('stop-active');
             updateSendBtn();
         }
@@ -1840,6 +1860,7 @@
                 _isRestoring = true;
                 // Clear any existing content before restoration
                 messagesEl.innerHTML = '';
+                _resetToolStreamBundleRef();
                 _currentGroup = null;
                 _currentGroupContent = null;
                 currentStreamMsg = null;
@@ -2641,6 +2662,7 @@
         hideWelcome();
         hideTypingIndicator();
         finalizeStream();
+        _sealToolStreamBundle();
         resetNoteweaveEventDedup();
         // Strip file content injected by backend, extract filenames
         const stripped = _stripAttachedFiles(text);
@@ -2677,6 +2699,7 @@
         const stripped = _stripAttachedFiles(text);
         const displayText = stripDirectPrefix(stripped.text);
         const files = stripped.files;
+        _sealToolStreamBundle();
         resetNoteweaveEventDedup();
         const div = document.createElement('div');
         div.className = 'msg user';
@@ -2705,6 +2728,7 @@
     function appendAgentSwitch(agent, description) {
         hideTypingIndicator();
         finalizeStream();
+        _sealToolStreamBundle();
         resetNoteweaveEventDedup();
 
         // Mark previous group as done
@@ -2770,6 +2794,7 @@
                 }
             }
             finalizeStream({ discardEmptyShell: true });
+            _sealToolStreamBundle();
             currentStreamMsg = document.createElement('div');
             currentStreamMsg.className = 'msg nw-response nw-streaming nw-streaming-placeholder';
             currentStreamMsg.dataset.agent = agent;
@@ -3024,6 +3049,7 @@
         if (isHiddenSystemAgent(agent)) {
             return;
         }
+        _sealToolStreamBundle();
         resetNoteweaveEventDedup();
         const extracted = _consumeLeadingPaperReadStats(text);
         if (extracted.stats) {
@@ -3040,6 +3066,68 @@
     // ── Tool call blocks (Claude Code style) ─────────────────────────────────
 
     let _lastToolBlock = null;  // reuse when appending result to same tool call
+    /** Open bundle that accepts consecutive workspace file tools (read/list/write). */
+    let _openToolStreamBundle = null;
+
+    function _resetToolStreamBundleRef() {
+        _openToolStreamBundle = null;
+    }
+
+    function _isWorkspaceFileStreamTool(tool) {
+        return ['read_file', 'list_files', 'write_file', 'write_file_binary', 'grep_file'].includes(tool);
+    }
+
+    function _sealToolStreamBundle() {
+        if (_openToolStreamBundle && _openToolStreamBundle.isConnected) {
+            _openToolStreamBundle.classList.remove('nw-tool-stream-bundle--open');
+            _openToolStreamBundle.classList.add('nw-tool-stream-bundle--sealed');
+            const t = _openToolStreamBundle.querySelector('.nw-tool-stream-bundle-toggle');
+            if (t) {
+                t.setAttribute('aria-expanded', 'false');
+                const rid = t.getAttribute('aria-controls');
+                const rows = (rid && document.getElementById(rid)) || _openToolStreamBundle.querySelector('.nw-tool-stream-bundle-rows');
+                if (rows) {
+                    rows.setAttribute('aria-hidden', 'true');
+                }
+            }
+        }
+        _openToolStreamBundle = null;
+    }
+
+    function _updateToolStreamBundleCount(bundle) {
+        if (!bundle || !bundle.isConnected) {
+            return;
+        }
+        const rows = bundle.querySelector('.nw-tool-stream-bundle-rows');
+        const meta = bundle.querySelector('.nw-tool-stream-bundle-meta');
+        if (!rows || !meta) {
+            return;
+        }
+        const total = rows.querySelectorAll(':scope > .tool-block').length;
+        const done = rows.querySelectorAll(':scope > .tool-block.nw-tool.done').length;
+        if (!total) {
+            meta.textContent = '';
+        } else if (done < total) {
+            meta.textContent = `${done} of ${total} done`;
+        } else {
+            meta.textContent = `${total} ${total === 1 ? 'action' : 'actions'}`;
+        }
+    }
+
+    function _createToolStreamBundleShell() {
+        const bid = `nw-tsb-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const bundle = document.createElement('div');
+        bundle.className = 'nw-tool-stream-bundle';
+        bundle.innerHTML = `
+            <button type="button" class="nw-tool-stream-bundle-toggle" aria-expanded="false" aria-controls="${bid}">
+                <span class="nw-tool-stream-bundle-label">Workspace files</span>
+                <span class="nw-tool-stream-bundle-meta"></span>
+                <svg class="nw-tool-stream-bundle-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div id="${bid}" class="nw-tool-stream-bundle-rows" aria-hidden="true"></div>`;
+        return bundle;
+    }
+
 
     const TOOL_LABELS = {
         read_file:       { label: 'Read',     desc: 'Reading file' },
@@ -3251,6 +3339,7 @@
     function renderPlanChecklist(args) {
         hideTypingIndicator();
         finalizeStream();
+        _sealToolStreamBundle();
         const checklist = _normalizeChecklist(args.checklist);
         const steps = Array.isArray(args.steps) ? args.steps : [];
         const rationale = String(args.rationale || '');
@@ -3324,6 +3413,7 @@
     function renderQuestionnaireCard(args) {
         hideTypingIndicator();
         finalizeStream();
+        _sealToolStreamBundle();
         const questions = Array.isArray(args.questions) ? args.questions : [];
         if (!questions.length) { return; }
 
@@ -3533,6 +3623,7 @@
     function renderScopeBrief(args) {
         hideTypingIndicator();
         finalizeStream();
+        _sealToolStreamBundle();
         const esc = (s) => String(s ?? '').replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
         const pillRaw = String(args.pill || 'general').trim();
         const q          = esc(_stripScopeQuestionBoilerplate(args.research_question || ''));
@@ -3631,6 +3722,10 @@
             return;
         }
 
+        if (!_isWorkspaceFileStreamTool(tool)) {
+            _sealToolStreamBundle();
+        }
+
         const block = document.createElement('div');
         block.className = 'tool-block nw-tool';
         block.setAttribute('data-tool', tool);
@@ -3641,13 +3736,34 @@
         if (_lastToolBlock && _lastToolBlock.getAttribute('data-tool') === tool && newPath) {
             const prevPath = _toolPathFromArgs(tool, _lastToolBlock.dataset.argsJson || '');
             if (prevPath === newPath) {
+                const prevBundle = _lastToolBlock.closest('.nw-tool-stream-bundle');
                 _lastToolBlock.remove();
+                if (prevBundle) {
+                    _updateToolStreamBundleCount(prevBundle);
+                }
             }
         }
 
         block.innerHTML = `<div class="nw-tool-row">${_renderToolActionRow(tool, argsJson, 'active')}</div>`;
 
-        _groupAppend(block);
+        if (_isWorkspaceFileStreamTool(tool)) {
+            let rowsHost = null;
+            if (_openToolStreamBundle && _openToolStreamBundle.isConnected) {
+                rowsHost = _openToolStreamBundle.querySelector('.nw-tool-stream-bundle-rows');
+            }
+            if (!rowsHost) {
+                _sealToolStreamBundle();
+                const bundle = _createToolStreamBundleShell();
+                _groupAppend(bundle);
+                _openToolStreamBundle = bundle;
+                rowsHost = bundle.querySelector('.nw-tool-stream-bundle-rows');
+            }
+            rowsHost.appendChild(block);
+            _updateToolStreamBundleCount(_openToolStreamBundle);
+        } else {
+            _groupAppend(block);
+        }
+
         _lastToolBlock = block;
         scrollBottom();
     }
@@ -3667,7 +3783,11 @@
             row.innerHTML = _renderToolActionRow(tool, argsJson, 'done', result);
             _lastToolBlock.classList.add('done', _toolResultIsError(result) ? 'failed' : 'ok');
         }
+        const bundleForMeta = _lastToolBlock && _lastToolBlock.closest('.nw-tool-stream-bundle');
         _lastToolBlock = null;
+        if (bundleForMeta) {
+            _updateToolStreamBundleCount(bundleForMeta);
+        }
         scrollBottom();
     }
 
@@ -3768,31 +3888,52 @@
 
     function appendLoginPromptMessage(text) {
         resetNoteweaveEventDedup();
-        const div = document.createElement('div');
-        div.className = 'msg system login-prompt-msg';
-        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body"><div class="login-prompt-text">${escapeHtml(text)}</div><button class="login-inline-btn" type="button">Login</button></div>`;
-        div.querySelector('.login-inline-btn')?.addEventListener('click', () => {
+        document.getElementById('login-prompt-banner')?.remove();
+        const banner = document.createElement('div');
+        banner.id = 'login-prompt-banner';
+        banner.className = 'restart-banner';
+        banner.innerHTML = `
+            <div class="restart-title">Login</div>
+            <div class="restart-sub">Access your account to continue.</div>
+            <div class="session-choice-actions">
+                <button type="button" class="restart-action-primary" id="btn-login-prompt-login">Login</button>
+                <button type="button" class="restart-action-primary" id="btn-login-prompt-new">Start new session</button>
+            </div>`;
+        messagesEl.appendChild(banner);
+        document.getElementById('btn-login-prompt-login')?.addEventListener('click', () => {
             requestLogin();
         });
-        messagesEl.appendChild(div);
+        document.getElementById('btn-login-prompt-new')?.addEventListener('click', () => {
+            banner.remove();
+            startNewSession();
+        });
         _pushSessionMsg({ type: 'system', text: text });
         scrollBottom();
     }
 
-    // Specialized error renderer for the "no workspace open" case. We render
-    // the message verbatim (NOT the SAFE_USER_ERROR canned text) and surface
-    // an inline "Open Folder…" action — clicking it asks the host to open
-    // the native folder picker, which is the only fix the user can apply.
+    // "No workspace open" — same card chrome as welcome back; Open folder
+    // posts to the host for the native folder picker.
     function appendNoWorkspaceMessage(text) {
         resetNoteweaveEventDedup();
-        const safeText = escapeHtml(text || 'No workspace is open. Please open a folder so Noteweave can save your research, analyses, and instructions there.');
-        const div = document.createElement('div');
-        div.className = 'msg system no-workspace-msg';
-        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body"><div class="no-workspace-text">${safeText}</div><button class="login-inline-btn" type="button">Open Folder…</button></div>`;
-        div.querySelector('.login-inline-btn')?.addEventListener('click', () => {
+        document.getElementById('no-workspace-banner')?.remove();
+        const banner = document.createElement('div');
+        banner.id = 'no-workspace-banner';
+        banner.className = 'restart-banner';
+        banner.innerHTML = `
+            <div class="restart-title">Open Workspace</div>
+            <div class="restart-sub">Select a folder to begin coding.</div>
+            <div class="session-choice-actions">
+                <button type="button" class="restart-action-primary" id="btn-workspace-open">Open folder</button>
+                <button type="button" class="restart-action-primary" id="btn-workspace-new">Start new session</button>
+            </div>`;
+        messagesEl.appendChild(banner);
+        document.getElementById('btn-workspace-open')?.addEventListener('click', () => {
             try { vscode.postMessage({ type: 'open_folder' }); } catch (e) { console.warn('[NW] open_folder post failed', e); }
         });
-        messagesEl.appendChild(div);
+        document.getElementById('btn-workspace-new')?.addEventListener('click', () => {
+            banner.remove();
+            startNewSession();
+        });
         _pushSessionMsg({ type: 'system', text: text || 'No workspace open.' });
         scrollBottom();
     }
@@ -3852,8 +3993,8 @@
             <div class="restart-sub">Pick up where you left off, or start fresh?</div>
             ${lastHtml}
             <div class="session-choice-actions">
-                <button class="restart-resume-btn" id="btn-session-resume">Resume previous session</button>
-                <button class="history-banner-new" id="btn-session-new">Start new session</button>
+                <button type="button" class="restart-action-secondary" id="btn-session-resume">Resume previous session</button>
+                <button type="button" class="restart-action-primary" id="btn-session-new">Start new session</button>
             </div>`;
         messagesEl.appendChild(banner);
 
@@ -3988,7 +4129,11 @@
         if (!tray || !list || !summaryEl) { return; }
         if (_paperTrayState.size === 0) {
             tray.classList.add('hidden');
+            tray.classList.remove('collapsed');
             list.innerHTML = '';
+            list.classList.remove('collapsed');
+            const tgl = document.getElementById('paper-tray-toggle');
+            if (tgl) { tgl.setAttribute('aria-expanded', 'true'); }
             return;
         }
         tray.classList.remove('hidden');
@@ -4002,12 +4147,12 @@
         summaryEl.textContent = (done + errored === total)
             ? `${done} of ${total} paper${total === 1 ? '' : 's'} analyzed${errored ? ` (${errored} failed)` : ''}`
             : `Analyzing ${total} paper${total === 1 ? '' : 's'}… (${done}/${total} done)`;
-        // Body — one row per paper
+        // Body — one compact row per paper (same list rhythm as file picker)
         const rows = [];
         for (const [slug, v] of _paperTrayState.entries()) {
             const isDone = v.phase === 'done';
             const isError = v.phase === 'error';
-            const cls = ['paper-tray-row'];
+            const cls = ['paper-tray-item'];
             if (isDone) { cls.push('done'); }
             if (isError) { cls.push('error'); }
             // Cap in-progress % at 95 — backend can emit 100% during the final
@@ -4018,32 +4163,43 @@
             const pct = isError ? 100 : isDone ? 100 : Math.min(95, rawPct);
             const titleSafe = (v.title || '').replace(/[<>&"]/g, c =>
                 ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
-            const status = isError ? 'failed' : isDone ? 'Open' : `${pct}%`;
+            const mdPath = v.mdPath || '';
+            const mdAttr = mdPath.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+            const slugAttr = String(slug).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+            const tipAttrs = (!isDone && !isError)
+                ? ' data-nw-tip-pos="top" data-nw-tip="Analysis in progress"'
+                : '';
+            let rightCol;
+            if (isError) {
+                rightCol = '<span class="paper-tray-pct paper-tray-pct--error">failed</span>';
+            } else if (isDone && mdPath) {
+                /* Lucide "arrow-up-right" — icon after text; no hover tip (visible copy is enough). */
+                const lucideArrowUpRight = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>';
+                const openArrow = '<span class="slash-label">open</span><span class="slash-btn-icon paper-tray-open-icon">' + lucideArrowUpRight + '</span>';
+                rightCol = `<button type="button" class="input-tool-btn paper-tray-open-btn" data-md="${mdAttr}">${openArrow}</button>`;
+            } else if (isDone) {
+                rightCol = '<span class="paper-tray-pct paper-tray-pct--error">—</span>';
+            } else {
+                rightCol = `<span class="paper-tray-pct">${pct}%</span>`;
+            }
             rows.push(
-                `<div class="${cls.join(' ')}" data-slug="${slug}" data-md="${v.mdPath || ''}" data-done="${isDone ? '1' : '0'}" role="${isDone ? 'button' : 'status'}" tabindex="${isDone ? '0' : '-1'}">`
-                + `<div class="paper-tray-row-title">${titleSafe}</div>`
+                `<div class="${cls.join(' ')}" data-slug="${slugAttr}" role="listitem"${tipAttrs}>`
+                + `<div class="paper-tray-item-top">`
+                + `<div class="paper-tray-item-title">${titleSafe}</div>`
+                + `<div class="paper-tray-item-meta">${rightCol}</div>`
+                + `</div>`
                 + `<div class="paper-tray-bar"><div class="paper-tray-bar-fill" style="width: ${pct}%"></div></div>`
-                + `<div class="paper-tray-row-status">${status}</div>`
                 + `</div>`
             );
         }
         list.innerHTML = rows.join('');
         list.classList.toggle('collapsed', _paperTrayCollapsed);
-        // Wire click handlers (re-bound on every render — cheap, N<=10)
-        list.querySelectorAll('.paper-tray-row').forEach(rowEl => {
-            const md = rowEl.getAttribute('data-md');
-            const isDone = rowEl.getAttribute('data-done') === '1';
-            rowEl.dataset.nwTipPos = 'top';
-            rowEl.dataset.nwTip = isDone ? 'Open analysis' : 'Analysis in progress';
-            if (!isDone || !md) { return; }
-            rowEl.addEventListener('click', () => {
-                vscode.postMessage({ type: 'open_file', path: md });
-            });
-            rowEl.addEventListener('keydown', e => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    vscode.postMessage({ type: 'open_file', path: md });
-                }
+        list.querySelectorAll('.paper-tray-open-btn').forEach(btn => {
+            btn.addEventListener('click', e => {
+                e.preventDefault();
+                e.stopPropagation();
+                const md = btn.getAttribute('data-md');
+                if (md) { vscode.postMessage({ type: 'open_file', path: md }); }
             });
         });
     }
@@ -4056,7 +4212,9 @@
                 _paperTrayCollapsed = !_paperTrayCollapsed;
                 toggle.setAttribute('aria-expanded', String(!_paperTrayCollapsed));
                 const tray = document.getElementById('paper-tray');
+                const listEl = document.getElementById('paper-tray-list');
                 if (tray) { tray.classList.toggle('collapsed', _paperTrayCollapsed); }
+                if (listEl) { listEl.classList.toggle('collapsed', _paperTrayCollapsed); }
             });
         }
         const closeBtn = document.getElementById('paper-tray-close');
