@@ -591,6 +591,34 @@
     // Keyed by session_id when available, else synthetic id for legacy entries.
     let _diskChats = [];
 
+    // Promise infrastructure for `load_chat_request` → `chat_loaded` round-trip.
+    // The list now ships only metadata, so when the user clicks a session we
+    // ask the host for the full transcript, await it, then replay. This map
+    // keys pending requests by session_id so multiple in-flight loads don't
+    // collide.
+    const _pendingChatLoads = new Map();
+    function _requestChatLoad(sessionId) {
+        return new Promise((resolve) => {
+            _pendingChatLoads.set(sessionId, resolve);
+            vscode.postMessage({ type: 'load_chat_request', session_id: sessionId });
+            // Safety timeout — resolve empty so the UI doesn't hang forever.
+            setTimeout(() => {
+                if (_pendingChatLoads.has(sessionId)) {
+                    _pendingChatLoads.delete(sessionId);
+                    resolve({ messages: [], truncated: false });
+                }
+            }, 15000);
+        });
+    }
+    function _resolvePendingChatLoad(payload) {
+        const sid = String(payload?.session_id || '');
+        const resolver = _pendingChatLoads.get(sid);
+        if (resolver) {
+            _pendingChatLoads.delete(sid);
+            resolver(payload || { messages: [], truncated: false });
+        }
+    }
+
     function renderHistoryList() {
         historyList.innerHTML = '<div class="history-empty">Loading…</div>';
         btnClearHist.classList.add('hidden');
@@ -771,9 +799,14 @@
             _source: 'disk',
             _sessionId: c.session_id,
             _ts: _sessionTimestamp(c),
-            preview: c.title || _firstUserText(c.messages) || '(untitled)',
-            // Pass through the full event trail — restoreSession renders
-            // tool/system entries in addition to user/assistant.
+            // The host now ships only metadata (title + first-user preview) in
+            // the chats_list payload. Use the index's preview field directly;
+            // _firstUserText is the fallback for active in-memory sessions
+            // that DO carry messages.
+            preview: c.title || c.preview || _firstUserText(c.messages) || '(untitled)',
+            // messages stays empty for disk-backed entries; restoreSession
+            // fetches the full transcript via load_chat_request when the user
+            // actually clicks the row.
             messages: (c.messages || []).map(m => _diskEntryToRenderable(m)).filter(Boolean),
         }));
 
@@ -849,7 +882,98 @@
         return lines.join('\n\n');
     }
 
-    function restoreSession(sess, itemEl) {
+    /**
+     * Dispatch a stored event to the right append helper. Used by both the
+     * pre-first-user passthrough and the per-turn replay loop in
+     * restoreSession. Mirrors the live WS handler's switch-on-type but
+     * without the side effects (status updates, scroll, sendBtn toggling).
+     */
+    function _replayEvent(m) {
+        if (!m || !m.type) { return; }
+
+        // The new persisted schema collapses card-style events into tool_call
+        // entries. On replay, route them BACK to the card renderers using
+        // `tool` as the discriminator. (Old files may still carry the legacy
+        // {type:'questionnaire'} / {type:'plan'} / etc. — those are handled
+        // by the dedicated cases below.)
+        if (m.type === 'tool_call') {
+            const tool = String(m.tool || '');
+            const args = (typeof m.args === 'string')
+                ? (() => { try { return JSON.parse(m.args); } catch { return {}; } })()
+                : (m.args || {});
+            if (tool === 'ask_user_batch') {
+                renderQuestionnaireCard(args);
+                return;
+            }
+            if (tool === 'finalize_scope') {
+                renderScopeBrief(args);
+                if (args.pill) { setChatPill(args.pill); }
+                return;
+            }
+            if (tool === 'plan') {
+                renderPlanChecklist(args);
+                return;
+            }
+            if (tool === 'plan_update') {
+                applyPlanUpdate(args);
+                return;
+            }
+            // Generic tool — render the standard tool-call card. Use the
+            // serialized args string when present so the card has the same
+            // look the live path produces.
+            if (typeof appendToolCall === 'function') {
+                const argsStr = (typeof m.args === 'string') ? m.args : JSON.stringify(m.args || {});
+                appendToolCall(m.agent || '', tool, argsStr);
+                // If the entry carries a result_preview from the old session,
+                // attach it as the tool's OUT slot so the user sees what came
+                // back without us re-running the call.
+                if (m.result_preview && typeof appendToolResult === 'function') {
+                    appendToolResult(tool, String(m.result_preview));
+                }
+            }
+            return;
+        }
+
+        switch (m.type) {
+            case 'user':
+                _appendUserMsgEl(m.text);
+                break;
+            case 'agent':
+                _appendAgentMsgEl(m.agent, _normalizeStoredMarkdown(m.text));
+                break;
+            case 'switch':
+                _appendAgentSwitchEl(m.agent, m.desc);
+                break;
+            case 'system':
+                _appendSystemMsgEl(m.text);
+                break;
+            case 'tool_result':
+                if (typeof appendToolResult === 'function') {
+                    appendToolResult(m.tool, m.result);
+                }
+                break;
+            case 'plan':
+                renderPlanChecklist(m.args || {});
+                break;
+            case 'plan_update':
+                applyPlanUpdate(m.args || {});
+                break;
+            case 'questionnaire':
+                renderQuestionnaireCard(m.args || {});
+                break;
+            case 'scope_brief':
+                renderScopeBrief(m.args || {});
+                if (m.args?.pill) { setChatPill(m.args.pill); }
+                break;
+            case 'thought':
+                if (m.text) {
+                    _appendAgentMsgEl(m.agent || 'agent', _normalizeStoredMarkdown(m.text));
+                }
+                break;
+        }
+    }
+
+    async function restoreSession(sess, itemEl) {
         // Mark active
         historyList.querySelectorAll('.history-item').forEach(i => i.classList.remove('active'));
         itemEl.classList.add('active');
@@ -882,35 +1006,49 @@
         }
         messagesEl.appendChild(banner);
 
+        // Lazy-load the actual transcript. The history list now ships only
+        // metadata (title + first-user preview) so the panel can render in
+        // <50ms even with hundreds of chats. The full messages array comes
+        // back via `chat_loaded`. Legacy localStorage entries already carry
+        // their messages inline; skip the round-trip there.
+        let allMsgs = sess.messages || [];
+        let truncated = false;
+        if (continuable && (!allMsgs || allMsgs.length === 0) && sess._sessionId) {
+            // Show a brief loading hint while the host reads + parses the file.
+            const loading = document.createElement('div');
+            loading.className = 'history-loading';
+            loading.textContent = 'Loading transcript…';
+            messagesEl.appendChild(loading);
+
+            const payload = await _requestChatLoad(sess._sessionId);
+            loading.remove();
+
+            const rawLoaded = Array.isArray(payload?.messages) ? payload.messages : [];
+            allMsgs = rawLoaded.map(m => _diskEntryToRenderable(m)).filter(Boolean);
+            truncated = !!payload?.truncated;
+
+            // Mutate the session object so _buildContinuationContext below
+            // sees the messages it needs to summarize.
+            sess.messages = allMsgs;
+
+            if (truncated) {
+                const truncBanner = document.createElement('div');
+                truncBanner.className = 'history-banner history-banner-truncated';
+                truncBanner.textContent = 'Showing recent activity; older entries truncated for display.';
+                messagesEl.appendChild(truncBanner);
+            }
+        }
+
         // Replay stored messages. Disk-backed chats carry the full event
         // trail (user / agent / switch / tool_call / tool_result / system);
         // legacy localStorage chats only have user/agent/switch/system.
-        (sess.messages || []).forEach(m => {
-            if (m.type === 'user') {
-                _appendUserMsgEl(m.text);
-            } else if (m.type === 'agent') {
-                _appendAgentMsgEl(m.agent, _normalizeStoredMarkdown(m.text));
-            } else if (m.type === 'switch') {
-                _appendAgentSwitchEl(m.agent, m.desc);
-            } else if (m.type === 'system') {
-                _appendSystemMsgEl(m.text);
-            } else if (m.type === 'tool_call' && typeof appendToolCall === 'function') {
-                appendToolCall(m.agent, m.tool, m.args);
-            } else if (m.type === 'tool_result' && typeof appendToolResult === 'function') {
-                appendToolResult(m.tool, m.result);
-            } else if (m.type === 'plan') {
-                renderPlanChecklist(m.args || {});
-            } else if (m.type === 'plan_update') {
-                applyPlanUpdate(m.args || {});
-            } else if (m.type === 'scope_brief') {
-                renderScopeBrief(m.args || {});
-                if (m.args?.pill) { setChatPill(m.args.pill); }
-            } else if (m.type === 'thought' && m.text) {
-                // Replay a saved thought by reusing the agent renderer — thoughts
-                // live in the same nw-response card style as final answers.
-                _appendAgentMsgEl(m.agent || 'agent', _normalizeStoredMarkdown(m.text));
-            }
-        });
+        //
+        // Flat replay — each event renders through _replayEvent which
+        // dispatches to the right append helper. No turn-wrapping; events
+        // land in the chat in the order they were saved.
+        for (const m of allMsgs) {
+            _replayEvent(m);
+        }
 
         document.getElementById('btn-new-session')?.addEventListener('click', startNewSession);
         scrollBottom();
@@ -2123,6 +2261,12 @@
                 } else if (msg.tool === 'plan') {
                     renderPlanChecklist(msg.args || {});
                     _pushSessionMsg({ type: 'plan', args: msg.args || {} });
+                    // Agent recorded a plan → flip the mode indicator so the
+                    // user sees "Plan mode is on" in the chat bar. The agent
+                    // is now operating against a checklist; mode lives until
+                    // every item is `done` (see applyPlanUpdate) or the user
+                    // toggles off.
+                    if (currentMode !== 'plan') { setMode('plan'); }
                 } else if (msg.tool === 'plan_update') {
                     applyPlanUpdate(msg.args || {});
                     _pushSessionMsg({ type: 'plan_update', args: msg.args || {} });
@@ -2194,6 +2338,12 @@
             case 'chats_list':
                 _diskChats = Array.isArray(msg.chats) ? msg.chats : [];
                 _renderMergedHistory();
+                break;
+
+            case 'chat_loaded':
+                // Host responded with the full transcript for a session the
+                // user clicked in History. Hand off to whoever's waiting.
+                _resolvePendingChatLoad(msg);
                 break;
 
             case 'files_list':
@@ -2680,7 +2830,6 @@
             chipsHtml = `<div class="user-file-chips">${chips}</div>`;
         }
         div.innerHTML = `<div class="msg-body">${escapeHtml(displayText)}${chipsHtml}</div>`;
-        const container = _currentGroupContent || messagesEl;
         if (_currentGroupContent) {
             _currentGroupContent.appendChild(div);
         } else {
@@ -2974,7 +3123,11 @@
             body.innerHTML = inner;
             renderPendingKatex(body);
             body.classList.add('formatted-answer');
-            currentSessionMsgs.push({
+            // Persist via _pushSessionMsg (NOT bare currentSessionMsgs.push) so
+            // the host receives a chat_event and writes to disk. Without this,
+            // every streamed agent reply was being skipped from .noteweave/chats
+            // — saved files only had user + tool_call, no assistant text.
+            _pushSessionMsg({
                 type: 'agent',
                 agent: currentStreamMsg.dataset.agent || 'agent',
                 text: sessionText,
@@ -3203,14 +3356,27 @@
 
     // Action verbs per tool (active vs done)
     const _TOOL_ACTIONS = {
-        read_file:   { active: 'Reading',  done: 'Read' },
-        list_files:  { active: 'Listing',  done: 'Listed' },
-        write_file:  { active: 'Saving',   done: 'Saved' },
+        // ── Research-flow tools (user-oriented labels, not internal names) ──
+        search_papers:        { active: 'Searching papers', done: 'Searched papers' },
+        download_and_read:    { active: 'Downloading paper', done: 'Downloaded paper' },
+        deep_analysis:        { active: 'Analyzing paper', done: 'Analyzed paper' },
+        deep_analysis_batch:  { active: 'Analyzing papers', done: 'Analyzed papers' },
+        write_instructions:   { active: 'Writing experimental plan', done: 'Wrote experimental plan' },
+        finalize_scope:       { active: 'Locking in scope', done: 'Locked in scope' },
+        ask_user_batch:       { active: 'Asking you a question', done: 'Asked you a question' },
+        read_doc:             { active: 'Reading doc', done: 'Read doc' },
+        read_url:             { active: 'Reading URL', done: 'Read URL' },
+        search_datasets:      { active: 'Searching datasets', done: 'Searched datasets' },
+
+        // ── System tools ──
+        read_file:   { active: 'Reading file',  done: 'Read file' },
+        list_files:  { active: 'Listing files', done: 'Listed files' },
+        write_file:  { active: 'Writing file',  done: 'Wrote file' },
         // write_file_binary is the bridge action download_and_read uses to
         // persist a paper PDF on the client. Show it as a paper download
         // since that's what the user actually cares about.
         write_file_binary: { active: 'Downloading paper', done: 'Downloaded paper' },
-        grep_file:   { active: 'Searching in', done: 'Searched' },
+        grep_file:   { active: 'Searching file', done: 'Searched file' },
         grep:        { active: 'Searching', done: 'Searched' },
         bash:        { active: 'Running',  done: 'Ran' },
         run_code:    { active: 'Running',  done: 'Ran' },
@@ -3221,6 +3387,11 @@
         bfts_status: { active: 'Checking',   done: 'Checked' },
         prepare_bfts:{ active: 'Preparing',  done: 'Prepared' },
     };
+
+    // Tools whose `args` are MEANT to be the UI (questionnaire, scope brief).
+    // For everything else, hide the args chip — user only sees "Searching
+    // papers" + spinner + ✓/✗.
+    const _TOOLS_SHOW_ARGS = new Set(['ask_user_batch', 'finalize_scope']);
 
     // File icon (lucide "file-text" outline)
     const _FILE_ICON_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
@@ -3282,6 +3453,20 @@
         // state: 'active' | 'done'
         const verbs = _TOOL_ACTIONS[tool] || { active: tool, done: tool };
         const verb = verbs[state] || verbs.active;
+        const checkIcon = state === 'done' ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px"><polyline points="20 6 9 17 4 12"></polyline></svg>' : '';
+
+        // Hide args chip for high-level research tools — the user just sees
+        // "Searching papers" + spinner + ✓. File tools and bash still show
+        // their path/command chip because that's the primary affordance.
+        // ask_user_batch and finalize_scope render their own custom cards
+        // upstream (renderQuestionnaire / renderScopeBrief) and bypass this
+        // function, so they're not in the showcase here.
+        const fileBackedTool = ['read_file', 'write_file', 'list_files', 'grep_file'].includes(tool);
+        const commandBackedTool = ['bash', 'run_code'].includes(tool);
+        if (!fileBackedTool && !commandBackedTool && !_TOOLS_SHOW_ARGS.has(tool)) {
+            return `<span class="nw-action-verb">${checkIcon}${escapeHtml(verb)}</span>`;
+        }
+
         const filePath = _toolPathFromArgs(tool, argsJson);
         const command  = _toolCommandFromArgs(tool, argsJson);
         let chip = '';
@@ -3291,16 +3476,14 @@
             // that case render a disabled span so the user can't click into a
             // non-existent file. While the call is still 'active' we
             // optimistically allow the click.
-            const toolAllowsOpen = ['read_file', 'write_file', 'list_files', 'grep_file'].includes(tool);
             const failed = state === 'done' && _toolResultIsError(result);
-            const openable = toolAllowsOpen && !failed;
+            const openable = fileBackedTool && !failed;
             chip = _filePillHtml(filePath, openable);
         } else if (command) {
             chip = _commandPillHtml(command);
         } else {
             chip = `<span class="nw-file-pill nw-cmd-pill">${_TERMINAL_ICON_SVG}<span class="nw-file-pill-path">${escapeHtml(tool)}</span></span>`;
         }
-        const checkIcon = state === 'done' ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px"><polyline points="20 6 9 17 4 12"></polyline></svg>' : '';
         return `<span class="nw-action-verb">${checkIcon}${escapeHtml(verb)}</span>${chip}`;
     }
 

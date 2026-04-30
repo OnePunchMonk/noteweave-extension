@@ -5371,3 +5371,22 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
     border-top: 1px solid var(--border-soft);
 }
 
+/* History panel: brief loading hint shown while we lazy-fetch a transcript
+   from disk after the user clicks a row. */
+.history-loading {
+    padding: 12px 16px;
+    color: var(--overlay-muted);
+    font-size: 12px;
+    font-style: italic;
+}
+/* Truncation banner shown when a session's transcript was tail-trimmed
+   for display (huge chat files capped to last 100 messages). */
+.history-banner-truncated {
+    background: var(--overlay-bg, rgba(255,255,255,0.04));
+    border-left: 2px solid var(--nw-4);
+    color: var(--overlay-muted);
+    font-size: 12px;
+    padding: 6px 12px;
+    margin: 6px 8px;
+    border-radius: 4px;
+}

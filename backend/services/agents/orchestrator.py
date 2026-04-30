@@ -12,19 +12,23 @@ from core.logger import get_logger
 from services.agents.base import ReACTAgent, AgentResult
 from services.agents.prompts.base import ORCHESTRATOR_STATIC
 from services.tools.common import chat_tool
-from services.tools.routing import route_to_agent_tool, run_continuation_tool
+from services.tools.routing import route_to_agent_tool
 
 log = get_logger(__name__)
 
 
 class OrchestratorAgent(ReACTAgent):
     name = "orchestrator"
-    max_iterations = 25
+    max_iterations = 8  # router never needs many iterations; tight cap = fast fallback if it loops
     static_prompt = ORCHESTRATOR_STATIC
+    # Pure router: no file I/O, no plan, no shell. The base class still
+    # auto-registers read_url + memory + finish via __init__; we strip
+    # those manually below to keep the orchestrator's tool surface as
+    # narrow as possible (route + chat + finish).
     enable_bash = False
-    enable_read_file = True   # list/read/grep workspace so orchestrator can inspect prior stage artifacts
+    enable_read_file = False
     enable_write_file = False
-    enable_plan = True  # orchestrator may still want a live checklist for multi-step routing
+    enable_plan = False
 
     def __init__(self, session) -> None:
         super().__init__(session)
@@ -38,17 +42,31 @@ class OrchestratorAgent(ReACTAgent):
             self.llm_provider = "openai"
         self._agent_registry: dict = {}
 
+        # Strip everything ReACTAgent.__init__ auto-registered (read_url,
+        # read_memory, write_memory, finish). The orchestrator is a pure
+        # router — giving it side-effecting tools tempted the LLM to "just
+        # do a quick read" mid-route, which both wasted iterations and
+        # produced confusing UX (tool calls firing before the routed agent
+        # even started). We re-register only `finish` from the universal
+        # set, plus the routing + chat tools. Keep `_tools` instance-local
+        # so we don't clobber other agents.
+        self._tools = {}
+
         # route_to_agent needs custom execute (accesses agent registry)
         rt = route_to_agent_tool()
         rt.execute = self._route_to_agent
         self.register_tool(rt)
 
-        self.register_tool(run_continuation_tool())
-        # Orchestrator does NOT register ask_user — its job is to route, and
-        # asking clarifying questions belongs to the scoping agent
-        # (ask_user_batch). Keeping ask_user here let the LLM ask questions
-        # directly in auto mode, bypassing scoping's questionnaire flow.
+        # `chat` stays — for greetings, identity questions, and the
+        # "instructions.md is ready, hand it to Claude Code" coding-handoff
+        # reply. These don't justify a full route to exploration.
         self.register_tool(chat_tool(self.name))
+
+        # `finish` ends the ReACT loop after routing/chatting completes.
+        # Re-import here rather than rely on super().__init__ since we
+        # just blew away its registrations.
+        from services.tools.filesystem import finish_tool
+        self.register_tool(finish_tool())
 
     def set_agents(self, agents: dict) -> None:
         self._agent_registry = agents

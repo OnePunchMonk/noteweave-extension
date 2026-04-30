@@ -25,6 +25,7 @@ from core.session_store import (
     CLIENT_SIDE_TOOLS,
     SyncSessionStore,
     answer_queue_key,
+    buffer_key,
     obs_queue_key,
     permission_queue_key,
 )
@@ -672,6 +673,193 @@ class WebSocketBridge:
                 mode = "auto"
             logger.info("[relay:%s] Mode change: %s", self.session_id, mode)
             await self.store.set_mode(mode)
+
+        elif t == "rehydrate":
+            # Frontend hands us the filtered .noteweave/chats/<sid>.json
+            # so we can repopulate msg_buffer for `load_chat_history`. Without
+            # this, resuming a session whose Redis state was evicted leaves
+            # the agent with no memory of prior turns.
+            #
+            # Schema: {messages: [{type: "user"|"agent"|"tool_call", ...}, ...]}
+            messages = msg.get("messages")
+            if isinstance(messages, list):
+                logger.info("[relay:%s] Rehydrating %d messages", self.session_id, len(messages))
+                await self._rehydrate_msg_buffer(messages)
+
+    async def _rehydrate_msg_buffer(self, messages: list) -> None:
+        """Replay a chat-history transcript into the session's msg_buffer.
+
+        Called when the frontend resumes a session whose Redis state has
+        been evicted (TTL expired or worker restarted). Without rehydration,
+        `pipeline._build_task_with_history` reads an empty buffer and the
+        agent acts amnesiac.
+
+        We intentionally check whether the buffer is already populated —
+        if a session is being actively used and the user reopens it, the
+        Redis state is authoritative; we should NOT clobber it with stale
+        disk events.
+
+        Schema we accept (from .noteweave/chats/<sid>.json after the
+        host-side migration):
+          - {type: "user", text}                              → user_message event
+          - {type: "agent", agent, text}                      → stream event
+          - {type: "tool_call", tool, agent, args, result_preview?} → action + brief stream event
+
+        Args fields are stringified (the LLM only needs to know "what tool
+        ran with what intent", not perfect args replay). result_preview is
+        appended inline to the next agent stream so the LLM has a hint of
+        what came back.
+        """
+        try:
+            existing_len = await self.store.redis.llen(buffer_key(self.session_id))
+        except Exception:
+            existing_len = 0
+        if existing_len and int(existing_len) > 0:
+            logger.info(
+                "[relay:%s] msg_buffer already has %d events; skipping rehydrate",
+                self.session_id, existing_len,
+            )
+            return
+
+        if not messages:
+            return
+
+        # Pending tool_call result_preview folds into the NEXT agent stream
+        # message, so the LLM sees: assistant: [ran search_papers — found 27]
+        # followed by the agent's actual reply.
+        pending_call_traces: list[str] = []
+
+        for m in messages:
+            if not isinstance(m, dict):
+                continue
+            t = m.get("type")
+            if t == "user":
+                text = str(m.get("text", "")).strip()
+                if text:
+                    await self.store.append_event(
+                        {"type": "user_message", "text": text, "source": "rehydrate"},
+                        publish_live=False,
+                    )
+            elif t == "agent":
+                text = str(m.get("text", "")).strip()
+                if not text and not pending_call_traces:
+                    continue
+                # Prepend any tool-call traces accumulated since the last
+                # agent message so the LLM can reconstruct what happened
+                # between user turns.
+                prefix = ""
+                if pending_call_traces:
+                    prefix = "\n".join(pending_call_traces) + "\n"
+                    pending_call_traces = []
+                await self.store.append_event(
+                    {
+                        "type": "stream",
+                        "agent": str(m.get("agent", "")),
+                        "text": prefix + text,
+                    },
+                    publish_live=False,
+                )
+            elif t == "tool_call":
+                tool = str(m.get("tool", "")).strip() or "tool"
+                preview = str(m.get("result_preview", "")).strip()
+                # One-line trace; LLM doesn't need full args.
+                if preview:
+                    pending_call_traces.append(f"[ran {tool}: {preview[:120]}]")
+                else:
+                    pending_call_traces.append(f"[ran {tool}]")
+            # Drop any other types silently — the host already filtered to
+            # the three we care about, but be defensive against schema drift.
+
+        # Flush any trailing tool_call traces (no agent message followed) so
+        # the LLM still sees that something ran on the last turn.
+        if pending_call_traces:
+            await self.store.append_event(
+                {
+                    "type": "stream",
+                    "agent": "exploration",
+                    "text": "\n".join(pending_call_traces),
+                },
+                publish_live=False,
+            )
+        # Mark a turn boundary so load_chat_history collapses cleanly.
+        await self.store.append_event({"type": "done", "message": "rehydrate"}, publish_live=False)
+
+        # If we just rehydrated a long history, generate a one-shot summary
+        # to seed `history_summary`. pipeline._build_task_with_history reads
+        # this and replaces the old-turns block with the summary, keeping
+        # the prompt small after long resumes. Only worth a model call when
+        # there's enough material to summarize.
+        if len([m for m in messages if isinstance(m, dict) and m.get("type") in ("user", "agent")]) >= 5:
+            try:
+                await self._generate_resume_summary(messages)
+            except Exception as e:
+                logger.warning("[relay:%s] resume summary skipped: %s", self.session_id, e)
+
+    async def _generate_resume_summary(self, messages: list) -> None:
+        """One-shot LLM compaction of the resumed transcript → history_summary.
+
+        Cheapest model (gpt-5-nano), reasoning_effort=minimal, ~1-2s typical.
+        Stored on session.state so the next pipeline turn picks it up via
+        the existing `summary` branch in `_build_task_with_history`.
+        """
+        import os
+        import asyncio as _asyncio
+        from openai import AsyncOpenAI
+
+        api_key = os.environ.get("OPENAI_API_KEY", "")
+        if not api_key:
+            return
+
+        # Render the transcript as plain text for the summarizer.
+        lines: list[str] = []
+        for m in messages:
+            if not isinstance(m, dict):
+                continue
+            t = m.get("type")
+            if t == "user":
+                lines.append(f"USER: {str(m.get('text', ''))[:600]}")
+            elif t == "agent":
+                lines.append(f"ASSISTANT: {str(m.get('text', ''))[:600]}")
+            elif t == "tool_call":
+                tool = str(m.get("tool", "tool"))
+                preview = str(m.get("result_preview", ""))[:120]
+                lines.append(f"[ran {tool}]" + (f" → {preview}" if preview else ""))
+        if not lines:
+            return
+        body = "\n".join(lines[-80:])  # cap input tokens
+
+        system = (
+            "Summarize this prior research-agent conversation in 2-3 sentences. "
+            "Capture: what the user is researching, what's already been searched/"
+            "analyzed/decided, and any open questions. Be specific, no fluff."
+        )
+        client = AsyncOpenAI(api_key=api_key)
+        try:
+            resp = await _asyncio.wait_for(
+                client.chat.completions.create(
+                    model=os.environ.get("NW_RESUME_SUMMARY_MODEL", "gpt-5-nano"),
+                    messages=[
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": body},
+                    ],
+                    reasoning_effort="minimal",
+                ),
+                timeout=15.0,
+            )
+            text = (resp.choices[0].message.content or "").strip() if resp.choices else ""
+            if text:
+                # Merge into pipeline_state JSON (the same blob the worker
+                # reads via load_pipeline_state on agent boot). AsyncStore
+                # has no helper for this so we go through redis directly.
+                from core.session_store import pipeline_state_key, SESSION_TTL
+                key = pipeline_state_key(self.session_id)
+                raw = await self._redis.get(key)
+                state = json.loads(raw) if raw else {}
+                state["history_summary"] = text
+                await self._redis.set(key, json.dumps(state), ex=SESSION_TTL)
+                logger.info("[relay:%s] resume summary stored (%d chars)", self.session_id, len(text))
+        except Exception as e:
+            logger.warning("[relay:%s] resume summary call failed: %s", self.session_id, e)
 
     # ── Cleanup on disconnect ──
 

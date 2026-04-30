@@ -266,6 +266,16 @@ export class AgentClient {
         await this.connectWs();
     }
 
+    /** Push a chat-history transcript to the backend so the agent has prior
+     *  context after a resume. The host reads the on-disk JSON and calls
+     *  this; backend folds the messages into msg_buffer (only if empty —
+     *  it won't clobber an actively-running session). */
+    sendRehydrate(messages: object[]): void {
+        if (!Array.isArray(messages) || messages.length === 0) { return; }
+        console.log(`[NW] sendRehydrate: ${messages.length} messages`);
+        this.sendWs({ type: 'rehydrate', messages });
+    }
+
     /** Start a pipeline run, or forward a mid-run interjection. */
     async runPipeline(
         message: string,

@@ -185,6 +185,367 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         return { title: '', createdAt: now, updatedAt: now, messages: [] };
     }
 
+    // ── Chat index ──────────────────────────────────────────────────────────
+    //
+    // `.noteweave/chats/_index.json` holds metadata for every saved chat so
+    // the History panel can render in <50ms regardless of how many sessions
+    // exist or how big they are. Each entry holds title, timestamps, a short
+    // first-user-message preview, and the file size — JUST enough to render a
+    // list row. The full transcript stays in `<sid>.json` and is only read
+    // when the user opens that specific session.
+    //
+    // Schema:
+    //   { "ext_1234567890": { title, created_at, updated_at, preview, size_bytes } }
+    //
+    // Robustness:
+    //   - Missing/corrupt → fall back to a one-shot directory scan (capped).
+    //   - Out-of-sync (chat file exists but no index entry) → opportunistically
+    //     add on next flush.
+    //   - In-memory cache means repeated panel-opens don't re-read disk.
+    private _chatIndexCache: Record<string, {
+        title: string;
+        created_at: string;
+        updated_at: string;
+        preview: string;
+        size_bytes: number;
+    }> | null = null;
+    private _chatIndexLoaded = false;
+    private _chatIndexFlushTimer: NodeJS.Timeout | null = null;
+
+    private _chatIndexUri(): vscode.Uri | null {
+        const wp = vscode.workspace.workspaceFolders?.[0]?.uri;
+        if (!wp) { return null; }
+        return vscode.Uri.joinPath(wp, '.noteweave', 'chats', '_index.json');
+    }
+
+    /**
+     * Load the index from disk. Cached after first call; subsequent calls
+     * return the same in-memory object. If the index file is missing or
+     * unreadable, `_chatIndexCache` stays null and `_rebuildChatIndex()`
+     * is the recovery path.
+     */
+    private async _loadChatIndex(): Promise<Record<string, any> | null> {
+        if (this._chatIndexLoaded) { return this._chatIndexCache; }
+        const uri = this._chatIndexUri();
+        if (!uri) { this._chatIndexLoaded = true; return null; }
+        try {
+            const bytes = await vscode.workspace.fs.readFile(uri);
+            const parsed = JSON.parse(Buffer.from(bytes).toString('utf-8'));
+            if (parsed && typeof parsed === 'object') {
+                this._chatIndexCache = parsed as Record<string, any>;
+            }
+        } catch {
+            // Missing or corrupt — leave cache null; caller will rebuild.
+        }
+        this._chatIndexLoaded = true;
+        return this._chatIndexCache;
+    }
+
+    /**
+     * One-shot scan of `.noteweave/chats/*.json` to rebuild the index.
+     * Used when the index file is missing (first run after upgrade) or
+     * corrupted. Caps reads to the newest 100 files by name (sessions
+     * are `ext_<ms>` so lexicographic ≈ chronological) so users with
+     * 500+ chats don't pay a multi-second open. The rest land in the
+     * index lazily — on next flush — without blocking the panel.
+     */
+    private async _rebuildChatIndex(): Promise<Record<string, any>> {
+        const idx: Record<string, any> = {};
+        const wp = vscode.workspace.workspaceFolders?.[0]?.uri;
+        if (!wp) { this._chatIndexCache = idx; return idx; }
+        const chatsDir = vscode.Uri.joinPath(wp, '.noteweave', 'chats');
+        let entries: [string, vscode.FileType][] = [];
+        try {
+            entries = await vscode.workspace.fs.readDirectory(chatsDir);
+        } catch { /* dir doesn't exist yet */ }
+
+        // Filter + sort newest-first, then cap.
+        const files = entries
+            .filter(([name, kind]) => kind === vscode.FileType.File && name.endsWith('.json') && name !== '_index.json')
+            .map(([name]) => name)
+            .sort()
+            .reverse()
+            .slice(0, 100);
+
+        // Per-file size cap to avoid reading multi-MB blobs during the rebuild.
+        const MAX_SCAN_FILE_BYTES = 1 * 1024 * 1024;  // 1 MB
+
+        for (const name of files) {
+            const fileUri = vscode.Uri.joinPath(chatsDir, name);
+            try {
+                const stat = await vscode.workspace.fs.stat(fileUri);
+                const sid = name.replace(/\.json$/, '');
+                if (stat.size > MAX_SCAN_FILE_BYTES) {
+                    // Big file — record metadata without reading content.
+                    idx[sid] = {
+                        title: '',
+                        created_at: '',
+                        updated_at: '',
+                        preview: '(large session — open to load)',
+                        size_bytes: stat.size,
+                    };
+                    continue;
+                }
+                const bytes = await vscode.workspace.fs.readFile(fileUri);
+                const parsed = JSON.parse(Buffer.from(bytes).toString('utf-8'));
+                const realSid = String(parsed.session_id || sid);
+                const messages: any[] = Array.isArray(parsed.messages) ? parsed.messages : [];
+                let preview = '';
+                for (const m of messages) {
+                    if (m && m.type === 'user' && typeof m.text === 'string' && m.text.trim()) {
+                        preview = m.text.trim().slice(0, 120);
+                        break;
+                    }
+                }
+                idx[realSid] = {
+                    title: String(parsed.title || ''),
+                    created_at: String(parsed.created_at || ''),
+                    updated_at: String(parsed.updated_at || ''),
+                    preview,
+                    size_bytes: stat.size,
+                };
+            } catch { /* skip corrupt file */ }
+        }
+        this._chatIndexCache = idx;
+        this._chatIndexLoaded = true;
+        // Persist the rebuild so subsequent panel-opens don't repeat it.
+        this._scheduleChatIndexFlush(/* eager */ true);
+        return idx;
+    }
+
+    /**
+     * Update a single entry in the in-memory index and schedule a debounced
+     * write. Called from _flushChatLog after each chat-file write so the
+     * index stays in sync. Cheap because we never re-read the chat file —
+     * the caller already has the data we need.
+     */
+    private _updateChatIndexEntry(sessionId: string, fields: {
+        title?: string;
+        created_at?: string;
+        updated_at?: string;
+        preview?: string;
+        size_bytes?: number;
+    }): void {
+        if (!this._chatIndexCache) { this._chatIndexCache = {}; }
+        const existing = this._chatIndexCache[sessionId] || {
+            title: '', created_at: '', updated_at: '', preview: '', size_bytes: 0,
+        };
+        this._chatIndexCache[sessionId] = { ...existing, ...fields };
+        this._chatIndexLoaded = true;
+        this._scheduleChatIndexFlush();
+    }
+
+    private _scheduleChatIndexFlush(eager: boolean = false): void {
+        // Coalesce: 800ms after the last update, or 50ms if eager.
+        if (this._chatIndexFlushTimer) { clearTimeout(this._chatIndexFlushTimer); }
+        const delay = eager ? 50 : 800;
+        this._chatIndexFlushTimer = setTimeout(() => {
+            this._chatIndexFlushTimer = null;
+            this._flushChatIndex().catch(err => console.warn('[NW] chat index flush failed:', err));
+        }, delay);
+    }
+
+    private async _flushChatIndex(): Promise<void> {
+        if (!this._chatIndexCache) { return; }
+        const uri = this._chatIndexUri();
+        if (!uri) { return; }
+        try {
+            // Ensure parent dir exists.
+            await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(uri, '..'));
+        } catch { /* exists */ }
+        const out = Buffer.from(JSON.stringify(this._chatIndexCache, null, 2), 'utf-8');
+        await vscode.workspace.fs.writeFile(uri, out);
+    }
+
+    /**
+     * Shape webview events into the persisted-chat schema.
+     *
+     * Disk format keeps three event types:
+     *   - {type: 'user',      text}
+     *   - {type: 'agent',     agent, text}
+     *   - {type: 'tool_call', tool, agent, args, result_preview?}
+     *
+     * Several webview-only event types map back to `tool_call` because
+     * they ARE tool calls visualized as cards:
+     *   - {type: 'questionnaire', args} → {tool_call, tool: 'ask_user_batch', args}
+     *   - {type: 'scope_brief',   args} → {tool_call, tool: 'finalize_scope', args}
+     *   - {type: 'plan',          args} → {tool_call, tool: 'plan',           args}
+     *   - {type: 'plan_update',   args} → {tool_call, tool: 'plan_update',    args}
+     *
+     * `tool_result` events are merged into the most recent `tool_call` as
+     * a 200-char `result_preview` rather than stored as a separate entry —
+     * the LLM doesn't need the full result on resume.
+     *
+     * `thought`, `switch`, `system` are dropped from disk (the live event
+     * stream still renders them — this filter is disk-only).
+     */
+    private _filterEventForPersistence(
+        event: any,
+        existing: object[],
+    ): object | null {
+        if (!event || typeof event !== 'object') { return null; }
+        const t = String(event.type || '');
+
+        if (t === 'user') {
+            return { type: 'user', text: String(event.text || '') };
+        }
+        if (t === 'agent') {
+            return {
+                type: 'agent',
+                agent: String(event.agent || ''),
+                text: String(event.text || ''),
+            };
+        }
+        if (t === 'tool_call') {
+            return {
+                type: 'tool_call',
+                tool: String(event.tool || ''),
+                agent: String(event.agent || ''),
+                args: event.args ?? '',
+            };
+        }
+        // Webview-synthesized card events that are really tool calls under
+        // the hood. Persist them as tool_call so they survive resume + so
+        // the LLM rehydration path sees them as actions, not opaque blobs.
+        const SYNTHETIC_TOOL_TYPES: Record<string, string> = {
+            'questionnaire': 'ask_user_batch',
+            'scope_brief':   'finalize_scope',
+            'plan':          'plan',
+            'plan_update':   'plan_update',
+        };
+        if (SYNTHETIC_TOOL_TYPES[t]) {
+            return {
+                type: 'tool_call',
+                tool: SYNTHETIC_TOOL_TYPES[t],
+                agent: String(event.agent || ''),
+                args: event.args ?? {},
+            };
+        }
+        if (t === 'tool_result') {
+            // Merge into the most recent tool_call in `existing`. If there
+            // isn't one (rare race), drop the event silently rather than
+            // creating a tool_call without args.
+            const preview = String(event.result || '').slice(0, 200);
+            for (let i = existing.length - 1; i >= 0; i--) {
+                const prev: any = existing[i];
+                if (prev && prev.type === 'tool_call') {
+                    prev.result_preview = preview;
+                    break;
+                }
+                // Don't reach back past another `user` or `agent` boundary —
+                // the result definitively belongs to a recent tool call.
+                if (prev && (prev.type === 'user' || prev.type === 'agent')) { break; }
+            }
+            return null;
+        }
+        // Drop thought / switch / system / unknown.
+        return null;
+    }
+
+    /**
+     * Read the persisted chat transcript for a session from disk.
+     * Returns the (already-migrated, on next list_chats_request anyway)
+     * messages array, or [] if no file or the file is unreadable.
+     *
+     * Used by `resume_session` to feed the backend its prior context
+     * after a Redis eviction.
+     */
+    private async _loadPersistedTranscript(sessionId: string): Promise<object[]> {
+        const wp = vscode.workspace.workspaceFolders?.[0]?.uri;
+        if (!wp) { return []; }
+        const fileUri = vscode.Uri.joinPath(wp, '.noteweave', 'chats', `${sessionId}.json`);
+        try {
+            const bytes = await vscode.workspace.fs.readFile(fileUri);
+            const parsed = JSON.parse(Buffer.from(bytes).toString('utf-8'));
+            const raw = Array.isArray(parsed?.messages) ? parsed.messages : [];
+            // Run the migration filter so the backend always sees the new
+            // schema, even if this file is still in the old format and
+            // hasn't been list_chats_request'd yet this session.
+            const { migrated } = this._migrateMessages(raw);
+            return migrated;
+        } catch {
+            return [];
+        }
+    }
+
+    /**
+     * Migrate an old-schema messages array to the new disk schema.
+     *
+     * Old files may contain `thought` / `tool_result` / `plan` /
+     * `questionnaire` / `scope_brief` / `switch` / `system` entries.
+     * The new schema is just `user` / `agent` / `tool_call` (with optional
+     * inline `result_preview` on tool_calls).
+     *
+     * Returns:
+     *   - migrated: the new messages array
+     *   - dirty:    true iff anything changed (caller writes file iff true)
+     */
+    private _migrateMessages(
+        rawMessages: any[],
+    ): { migrated: object[]; dirty: boolean } {
+        const KEEP = new Set(['user', 'agent', 'tool_call']);
+        // Same mapping as _filterEventForPersistence — synthetic card types
+        // are really tool calls.
+        const SYNTHETIC_TOOL_TYPES: Record<string, string> = {
+            'questionnaire': 'ask_user_batch',
+            'scope_brief':   'finalize_scope',
+            'plan':          'plan',
+            'plan_update':   'plan_update',
+        };
+        let dirty = false;
+        const out: any[] = [];
+        for (const m of rawMessages) {
+            if (!m || typeof m !== 'object') { dirty = true; continue; }
+            const t = String(m.type || '');
+            if (KEEP.has(t)) {
+                if (t === 'tool_call') {
+                    out.push({
+                        type: 'tool_call',
+                        tool: String(m.tool || ''),
+                        agent: String(m.agent || ''),
+                        args: m.args ?? '',
+                        ...(m.result_preview ? { result_preview: String(m.result_preview).slice(0, 200) } : {}),
+                    });
+                } else if (t === 'user') {
+                    out.push({ type: 'user', text: String(m.text || '') });
+                } else if (t === 'agent') {
+                    out.push({
+                        type: 'agent',
+                        agent: String(m.agent || ''),
+                        text: String(m.text || ''),
+                    });
+                }
+                continue;
+            }
+            if (SYNTHETIC_TOOL_TYPES[t]) {
+                out.push({
+                    type: 'tool_call',
+                    tool: SYNTHETIC_TOOL_TYPES[t],
+                    agent: String(m.agent || ''),
+                    args: m.args ?? {},
+                });
+                dirty = true;
+                continue;
+            }
+            if (t === 'tool_result') {
+                const preview = String(m.result || '').slice(0, 200);
+                for (let i = out.length - 1; i >= 0; i--) {
+                    const prev = out[i];
+                    if (prev && prev.type === 'tool_call') {
+                        prev.result_preview = preview;
+                        break;
+                    }
+                    if (prev && (prev.type === 'user' || prev.type === 'agent')) { break; }
+                }
+                dirty = true;
+                continue;
+            }
+            // thought / switch / system / unknown — drop.
+            dirty = true;
+        }
+        return { migrated: out, dirty };
+    }
+
     private _scheduleChatLogFlush(sessionId: string, eager: boolean = false): void {
         this._chatLogDirtySessions.add(sessionId);
         // Coalesce: a burst of events gets one write 300ms later. If eager
@@ -232,6 +593,31 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         };
         const bytes = Buffer.from(JSON.stringify(payload, null, 2), 'utf-8');
         await vscode.workspace.fs.writeFile(outFile, bytes);
+
+        // Mirror the metadata into _index.json so the History panel can
+        // render this session in the next list_chats_request without
+        // touching the (potentially huge) full transcript.
+        let preview = '';
+        for (const m of entry.messages as any[]) {
+            if (m && m.type === 'user' && typeof m.text === 'string' && m.text.trim()) {
+                preview = m.text.trim().slice(0, 120);
+                break;
+            }
+        }
+        // Initialize the cache if we haven't loaded the index yet — better
+        // to start a fresh one than to skip the update and let the index
+        // drift out of sync with the chat files.
+        if (!this._chatIndexLoaded) {
+            this._chatIndexLoaded = true;
+            this._chatIndexCache = this._chatIndexCache || {};
+        }
+        this._updateChatIndexEntry(sessionId, {
+            title: entry.title,
+            created_at: createdAt,
+            updated_at: entry.updatedAt,
+            preview,
+            size_bytes: bytes.length,
+        });
     }
 
     resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -300,6 +686,22 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 case 'resume_session': {
                     if (this.client) {
                         await this.client.restoreSession();
+                        // After reconnecting, push the on-disk chat history
+                        // so the backend can rehydrate msg_buffer if Redis
+                        // has been evicted. Backend skips if buffer is
+                        // already populated, so this is safe to always
+                        // call.
+                        try {
+                            const sid = this._sessionId;
+                            if (sid) {
+                                const transcript = await this._loadPersistedTranscript(sid);
+                                if (transcript.length > 0) {
+                                    this.client.sendRehydrate(transcript);
+                                }
+                            }
+                        } catch (e) {
+                            console.warn('[NW] rehydrate skip:', e);
+                        }
                     }
                     break;
                 }
@@ -360,50 +762,57 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 }
 
                 case 'list_chats_request': {
-                    // History panel: merge (a) the persisted .noteweave/chats/
-                    // *.json files with (b) the in-memory transcript for any
-                    // active session. (b) lets the user see the *current* chat
-                    // in the history list even before the first debounced flush
-                    // has written it to disk.
+                    // Read the lightweight metadata index (`.noteweave/chats/_index.json`)
+                    // instead of scanning every chat file. The index holds title +
+                    // timestamps + first-user preview per session — enough to render
+                    // the History panel — and is updated on each chat flush. The full
+                    // transcript is loaded lazily in `resume_session` only when the
+                    // user actually picks one. Result: panel renders in <50ms even
+                    // with 500+ chats, including multi-MB ones.
                     try {
-                        const wp = vscode.workspace.workspaceFolders?.[0]?.uri;
-                        if (!wp) { this._postToWebview({ type: 'chats_list', chats: [] }); break; }
-                        const chatsDir = vscode.Uri.joinPath(wp, '.noteweave', 'chats');
-                        let entries: [string, vscode.FileType][] = [];
-                        try {
-                            entries = await vscode.workspace.fs.readDirectory(chatsDir);
-                        } catch {
-                            // Directory doesn't exist yet (no chats saved).
-                        }
                         type Chat = {
                             session_id: string;
                             title: string;
                             created_at: string;
                             updated_at: string;
                             messages: Array<{ role?: string; type?: string; [k: string]: any }>;
+                            // First-user preview text. Pre-computed and cached in
+                            // the index so we don't have to crack the chat file
+                            // open just to render the list.
+                            preview?: string;
                         };
-                        const chats: Chat[] = [];
-                        const seen = new Set<string>();
-                        for (const [name, kind] of entries) {
-                            if (kind !== vscode.FileType.File || !name.endsWith('.json')) { continue; }
-                            try {
-                                const bytes = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(chatsDir, name));
-                                const parsed = JSON.parse(Buffer.from(bytes).toString('utf-8'));
-                                const sid = String(parsed.session_id || name.replace(/\.json$/, ''));
-                                chats.push({
-                                    session_id: sid,
-                                    title: String(parsed.title || ''),
-                                    created_at: String(parsed.created_at || ''),
-                                    updated_at: String(parsed.updated_at || ''),
-                                    messages: Array.isArray(parsed.messages) ? parsed.messages : [],
-                                });
-                                seen.add(sid);
-                            } catch { /* skip corrupt file */ }
+
+                        let index = await this._loadChatIndex();
+                        if (!index) {
+                            // First run after upgrade — walk the chats dir once to
+                            // build the index. Capped scan; bigger collections fill
+                            // in lazily on subsequent flushes.
+                            index = await this._rebuildChatIndex();
                         }
+
+                        const chats: Chat[] = Object.entries(index || {}).map(([sid, meta]: [string, any]) => ({
+                            session_id: sid,
+                            title: String(meta?.title || ''),
+                            created_at: String(meta?.created_at || ''),
+                            updated_at: String(meta?.updated_at || ''),
+                            // Empty messages array — the webview shows the row using
+                            // title/preview. Real messages are loaded by resume_session.
+                            messages: [],
+                            preview: String(meta?.preview || ''),
+                        }));
+
                         // Overlay / extend with in-memory state (the just-active
-                        // session that hasn't flushed yet wins over its disk copy).
+                        // session that hasn't been flushed yet wins over its
+                        // index entry).
                         for (const [sid, inMem] of this._chatLog.entries()) {
                             if (!inMem.messages.length) { continue; }
+                            let preview = '';
+                            for (const m of inMem.messages as any[]) {
+                                if (m && m.type === 'user' && typeof m.text === 'string' && m.text.trim()) {
+                                    preview = m.text.trim().slice(0, 120);
+                                    break;
+                                }
+                            }
                             const idx = chats.findIndex(c => c.session_id === sid);
                             const entry: Chat = {
                                 session_id: sid,
@@ -411,9 +820,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                                 created_at: inMem.createdAt,
                                 updated_at: inMem.updatedAt,
                                 messages: inMem.messages as any,
+                                preview,
                             };
                             if (idx >= 0) { chats[idx] = entry; } else { chats.push(entry); }
                         }
+
                         // Sort newest-first using a fallback ladder:
                         // updated_at → created_at → ms embedded in session id (ext_<ms>) → 0.
                         // Falling back to Date.now() would make stale chats float to the top.
@@ -471,13 +882,21 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     break;
 
                 case 'chat_event': {
-                    // Webview reports a newly-rendered event; append it to the
-                    // per-session in-memory transcript and debounce a disk
-                    // write. We don't block the webview on the write.
+                    // Webview reports a newly-rendered event; append a
+                    // *filtered* version to the per-session transcript. The
+                    // disk file only stores user / agent / tool_call entries,
+                    // since tool_results bloat the file and the LLM doesn't
+                    // need them on resume — the args + a 200-char preview is
+                    // enough context. Live in-memory event stream (used by
+                    // the webview during the session) is unaffected by this
+                    // filter; this only shapes what gets persisted.
                     const sid = this._sessionId;
                     if (!sid || !msg.event) { break; }
                     const entry = this._chatLog.get(sid) || this._newChatEntry();
-                    entry.messages.push(msg.event);
+                    const filtered = this._filterEventForPersistence(msg.event, entry.messages);
+                    if (filtered) {
+                        entry.messages.push(filtered);
+                    }
                     entry.updatedAt = new Date().toISOString();
                     this._chatLog.set(sid, entry);
                     this._scheduleChatLogFlush(sid);
@@ -495,6 +914,81 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     entry.updatedAt = new Date().toISOString();
                     this._chatLog.set(sid, entry);
                     this._scheduleChatLogFlush(sid, /* eager */ true);
+                    break;
+                }
+
+                case 'load_chat_request': {
+                    // Webview clicked a row in History — load the full transcript
+                    // from disk (or in-memory if it's the active session) and
+                    // post it back. For huge files we tail-truncate to the last
+                    // 100 messages so the webview doesn't choke replaying a 29 MB
+                    // blob.
+                    const sid = String(msg.session_id || '');
+                    if (!sid) {
+                        this._postToWebview({ type: 'chat_loaded', session_id: '', messages: [], truncated: false });
+                        break;
+                    }
+                    try {
+                        // Prefer in-memory state if this is the live session.
+                        const inMem = this._chatLog.get(sid);
+                        let title = '';
+                        let createdAt = '';
+                        let updatedAt = '';
+                        let messages: any[] = [];
+                        let truncated = false;
+
+                        if (inMem && inMem.messages.length > 0) {
+                            title = inMem.title;
+                            createdAt = inMem.createdAt;
+                            updatedAt = inMem.updatedAt;
+                            messages = inMem.messages as any[];
+                        } else {
+                            const wp = vscode.workspace.workspaceFolders?.[0]?.uri;
+                            if (wp) {
+                                const fileUri = vscode.Uri.joinPath(wp, '.noteweave', 'chats', `${sid}.json`);
+                                const bytes = await vscode.workspace.fs.readFile(fileUri);
+                                const parsed = JSON.parse(Buffer.from(bytes).toString('utf-8'));
+                                title = String(parsed.title || '');
+                                createdAt = String(parsed.created_at || '');
+                                updatedAt = String(parsed.updated_at || '');
+                                const raw = Array.isArray(parsed.messages) ? parsed.messages : [];
+                                // Migrate-in-memory; only persist the rewrite if the
+                                // file is small enough that it's worth the I/O.
+                                const { migrated, dirty } = this._migrateMessages(raw);
+                                messages = migrated;
+                                const MAX_MIGRATE_FILE_BYTES = 512 * 1024;
+                                if (dirty && bytes.length <= MAX_MIGRATE_FILE_BYTES) {
+                                    try {
+                                        const newPayload = { ...parsed, messages: migrated };
+                                        const out = Buffer.from(JSON.stringify(newPayload, null, 2), 'utf-8');
+                                        await vscode.workspace.fs.writeFile(fileUri, out);
+                                    } catch { /* not fatal */ }
+                                }
+                            }
+                        }
+
+                        // Tail-truncate huge sessions so the webview can replay
+                        // them without freezing. 100 messages handles a long
+                        // research session; the cutoff is generous.
+                        const TAIL_LIMIT = 100;
+                        if (messages.length > TAIL_LIMIT) {
+                            messages = messages.slice(-TAIL_LIMIT);
+                            truncated = true;
+                        }
+
+                        this._postToWebview({
+                            type: 'chat_loaded',
+                            session_id: sid,
+                            title,
+                            created_at: createdAt,
+                            updated_at: updatedAt,
+                            messages,
+                            truncated,
+                        });
+                    } catch (e) {
+                        console.error('[NW] load_chat_request failed:', e);
+                        this._postToWebview({ type: 'chat_loaded', session_id: sid, messages: [], truncated: false });
+                    }
                     break;
                 }
 
