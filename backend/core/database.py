@@ -24,6 +24,100 @@ PLAN_LIMITS = {
 }
 
 
+# ── User-facing usage buckets ────────────────────────────────────────────────
+#
+# The DB stores rows keyed by internal agent / tool names (orchestrator,
+# scoping, exploration, reviewer, search_papers, fusion.rerank, ...). Showing
+# those raw on the user's Usage page leaks implementation detail and is
+# confusing. Map them down to two stages a researcher cares about:
+#
+#   - "Scoping"   — orchestrator routing + scoping agent (figuring out what
+#                   to look for and what to ask the user)
+#   - "Exploring" — exploration / smart_coding / execution / draft / reviewer
+#                   agents AND their non-LLM tools (search_papers, rerank,
+#                   download, deep_analysis, etc.)
+#
+# Anything returning `None` here is dropped from the user-facing aggregations
+# entirely — chat_title, resume_summary, internal background tasks the user
+# didn't initiate. The raw DB rows still exist for ops/billing audits.
+_SCOPING_AGENTS = {"orchestrator", "scoping"}
+_EXPLORING_AGENTS = {
+    "exploration", "reviewer", "smart_coding", "execution", "draft",
+    "coding", "hypothesis",
+}
+# Internal agents/labels to hide from the user-facing breakdown entirely.
+_HIDDEN_AGENTS = {"chat_title", "resume_summary", "system", ""}
+
+
+def agent_to_bucket(agent: str | None) -> str | None:
+    """Map a raw agent / label name to a user-facing bucket.
+
+    Returns "Scoping", "Exploring", or None to suppress.
+    """
+    a = (agent or "").strip().lower()
+    if not a or a in _HIDDEN_AGENTS:
+        return None
+    if a in _SCOPING_AGENTS:
+        return "Scoping"
+    if a in _EXPLORING_AGENTS:
+        return "Exploring"
+    # Unknown agent: default to Exploring rather than hiding so we don't
+    # accidentally drop new agents from the cost picture. If a name is
+    # background-only it should be added to _HIDDEN_AGENTS explicitly.
+    return "Exploring"
+
+
+# User-facing labels for raw tool names. Mirrors the chat-bar label set in
+# frontend/extension/media/main.js (`_TOOL_ACTIONS`) so the Usage page
+# speaks the same language. Tools not in this map fall through with their
+# original name — easier to spot new internal tools we forgot to label.
+_TOOL_LABELS = {
+    "search_papers":       "Searching papers",
+    "download_and_read":   "Downloading paper",
+    "deep_analysis":       "Analyzing paper",
+    "deep_analysis_batch": "Analyzing papers",
+    "write_instructions":  "Writing experimental plan",
+    "finalize_scope":      "Locking in scope",
+    "ask_user_batch":      "Asking you a question",
+    "ask_user":            "Asking you a question",
+    "read_doc":            "Reading doc",
+    "read_url":            "Reading URL",
+    "search_datasets":     "Searching datasets",
+    "read_file":           "Reading file",
+    "list_files":          "Listing files",
+    "write_file":          "Writing file",
+    "write_file_binary":   "Downloading paper",
+    "grep_file":           "Searching file",
+    "bash":                "Running command",
+    "run_code":            "Running code",
+    # Internal plumbing the user shouldn't see in tool stats.
+    "plan":                None,
+    "plan_update":         None,
+    "finish":              None,
+    "chat":                None,
+    "read_memory":         None,
+    "write_memory":        None,
+    "route_to_agent":      None,
+    "run_continuation":    None,
+}
+
+
+def tool_to_label(tool_name: str | None) -> str | None:
+    """Translate an internal tool name to a user-facing label.
+
+    Returns None for tools we don't surface (plan/plan_update/finish/etc).
+    Unknown tools pass through unchanged so we notice + add a label.
+    """
+    if tool_name is None:
+        return None
+    key = str(tool_name).strip()
+    if not key:
+        return None
+    if key in _TOOL_LABELS:
+        return _TOOL_LABELS[key]
+    return key
+
+
 async def get_pool() -> asyncpg.Pool:
     """Return (and lazily create) the global connection pool."""
     global _pool
@@ -404,9 +498,19 @@ async def get_user_usage(user_id: str) -> dict:
 
 
 async def get_usage_events(user_id: str, limit: int = 50, offset: int = 0) -> dict:
-    """Paginated raw token_usage rows for the Usage page table."""
+    """Paginated raw token_usage rows for the Usage page table.
+
+    Each row's `agent` field is mapped to a user-facing bucket
+    (`Scoping` / `Exploring`); rows whose agent maps to None
+    (chat_title, resume_summary, etc.) are filtered out so the user
+    only sees calls they initiated. Pagination counts also reflect the
+    filter so the page-count footer matches what's shown.
+    """
     pool = await get_pool()
     async with pool.acquire() as conn:
+        # Pull a wider page than `limit` because the bucket mapper may
+        # drop some rows; widen by 2x and trim post-filter. Cheap query
+        # — token_usage is small.
         rows = await conn.fetch(
             """SELECT id, session_id, agent, model,
                       input_tokens, output_tokens,
@@ -416,34 +520,55 @@ async def get_usage_events(user_id: str, limit: int = 50, offset: int = 0) -> di
                WHERE user_id = $1
                ORDER BY created_at DESC
                LIMIT $2 OFFSET $3""",
-            uuid.UUID(user_id), limit, offset,
+            uuid.UUID(user_id), limit * 3, offset,
         )
-        total = await conn.fetchval(
-            "SELECT COUNT(*) FROM token_usage WHERE user_id = $1",
+        # Compute the visible-event total by counting only rows whose
+        # agent maps to a user-facing bucket. Postgres has no easy
+        # way to express the same Python mapping, so we fetch all
+        # distinct agents + their counts, sum the visible ones.
+        agent_counts = await conn.fetch(
+            """SELECT agent, COUNT(*)::int AS n
+               FROM token_usage
+               WHERE user_id = $1
+               GROUP BY agent""",
             uuid.UUID(user_id),
         )
+    visible_total = sum(
+        r["n"] for r in agent_counts if agent_to_bucket(r["agent"]) is not None
+    )
+    visible_rows = []
+    for r in rows:
+        bucket = agent_to_bucket(r["agent"])
+        if bucket is None:
+            continue
+        visible_rows.append({
+            "id": str(r["id"]),
+            "session_id": r["session_id"],
+            "agent": bucket,
+            "model": r["model"],
+            "input_tokens": r["input_tokens"],
+            "output_tokens": r["output_tokens"],
+            "total_tokens": r["total_tokens"],
+            "created_at": r["created_at"].isoformat(),
+        })
+        if len(visible_rows) >= limit:
+            break
     return {
-        "events": [
-            {
-                "id": str(r["id"]),
-                "session_id": r["session_id"],
-                "agent": r["agent"],
-                "model": r["model"],
-                "input_tokens": r["input_tokens"],
-                "output_tokens": r["output_tokens"],
-                "total_tokens": r["total_tokens"],
-                "created_at": r["created_at"].isoformat(),
-            }
-            for r in rows
-        ],
-        "total": total or 0,
+        "events": visible_rows,
+        "total": visible_total,
         "limit": limit,
         "offset": offset,
     }
 
 
 async def get_usage_timeseries(user_id: str, days: int = 30) -> list[dict]:
-    """Daily usage grouped by agent for the stacked chart on the Usage page."""
+    """Daily usage grouped by user-facing stage for the stacked chart.
+
+    Same bucketing as `get_usage_breakdown` — internal agent names are
+    mapped to Scoping / Exploring; hidden internal calls are excluded.
+    Two internal agents firing on the same day collapse into one row
+    per (day, bucket).
+    """
     pool = await get_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch(
@@ -458,19 +583,29 @@ async def get_usage_timeseries(user_id: str, days: int = 30) -> list[dict]:
                ORDER BY day""",
             uuid.UUID(user_id), days,
         )
-    return [
-        {
-            "date": r["day"].isoformat(),
-            "agent": r["agent"],
-            "tokens": r["tokens"],
-            "calls": r["calls"],
-        }
-        for r in rows
-    ]
+    # Re-aggregate by (day, bucket).
+    grouped: dict[tuple[str, str], dict] = {}
+    for r in rows:
+        bucket = agent_to_bucket(r["agent"])
+        if bucket is None:
+            continue
+        date_iso = r["day"].isoformat()
+        key = (date_iso, bucket)
+        if key not in grouped:
+            grouped[key] = {"date": date_iso, "agent": bucket, "tokens": 0, "calls": 0}
+        grouped[key]["tokens"] += r["tokens"]
+        grouped[key]["calls"] += r["calls"]
+    # Sort by date ascending so the stacked chart renders left-to-right.
+    return sorted(grouped.values(), key=lambda x: x["date"])
 
 
 async def get_usage_breakdown(user_id: str) -> list[dict]:
-    """Get token usage grouped by agent and model."""
+    """Get token usage grouped by user-facing stage + model.
+
+    Rolls up internal agent names (orchestrator/scoping/exploration/etc.)
+    into the two stages the user cares about: Scoping and Exploring.
+    Hidden internal calls (chat_title, resume_summary) are excluded.
+    """
     pool = await get_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch(
@@ -483,7 +618,31 @@ async def get_usage_breakdown(user_id: str) -> list[dict]:
                GROUP BY agent, model""",
             uuid.UUID(user_id),
         )
-    return [_row_to_dict(r) for r in rows]
+    # Re-aggregate by (bucket, model): two internal agents may collapse
+    # into the same bucket (e.g. orchestrator + scoping → "Scoping"), so
+    # we sum their token counts and call counts.
+    grouped: dict[tuple[str, str], dict] = {}
+    for r in rows:
+        bucket = agent_to_bucket(r["agent"])
+        if bucket is None:
+            continue
+        key = (bucket, r["model"])
+        if key not in grouped:
+            grouped[key] = {
+                "agent": bucket,
+                "model": r["model"],
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "calls": 0,
+            }
+        grouped[key]["input_tokens"] += r["input_tokens"]
+        grouped[key]["output_tokens"] += r["output_tokens"]
+        grouped[key]["calls"] += r["calls"]
+    # Stable order: highest-token rows first.
+    return sorted(
+        grouped.values(),
+        key=lambda x: -(x["input_tokens"] + x["output_tokens"]),
+    )
 
 
 # ── Tool Call Tracking ───────────────────────────────────────────────────────
@@ -509,10 +668,13 @@ async def log_tool_call(
 
 
 async def get_tool_usage_breakdown(user_id: str) -> list[dict]:
-    """Get tool-call counts + total time grouped by agent and tool_name.
+    """Get tool-call counts + total time grouped by user-facing stage and
+    tool label.
 
-    Separate from token usage: tools don't always burn LLM tokens
-    (embedding rerank, S2/arXiv search, downloads) but still cost time.
+    `agent` is mapped to the Scoping/Exploring bucket; `tool_name` is
+    mapped to a user-friendly label (mirroring the chat-bar labels).
+    Internal plumbing tools (plan / finish / chat / route_to_agent /
+    memory) are dropped — the user has no use for those rows.
     """
     pool = await get_pool()
     async with pool.acquire() as conn:
@@ -527,16 +689,27 @@ async def get_tool_usage_breakdown(user_id: str) -> list[dict]:
                ORDER BY calls DESC""",
             uuid.UUID(user_id),
         )
-    return [
-        {
-            "agent": r["agent"],
-            "tool_name": r["tool_name"],
-            "calls": r["calls"],
-            "total_duration_ms": int(r["total_duration_ms"] or 0),
-            "errors": r["errors"],
-        }
-        for r in rows
-    ]
+    grouped: dict[tuple[str, str], dict] = {}
+    for r in rows:
+        bucket = agent_to_bucket(r["agent"])
+        if bucket is None:
+            continue
+        label = tool_to_label(r["tool_name"])
+        if label is None:
+            continue
+        key = (bucket, label)
+        if key not in grouped:
+            grouped[key] = {
+                "agent": bucket,
+                "tool_name": label,
+                "calls": 0,
+                "total_duration_ms": 0,
+                "errors": 0,
+            }
+        grouped[key]["calls"] += r["calls"]
+        grouped[key]["total_duration_ms"] += int(r["total_duration_ms"] or 0)
+        grouped[key]["errors"] += r["errors"]
+    return sorted(grouped.values(), key=lambda x: -x["calls"])
 
 
 async def check_quota(user_id: str) -> bool:

@@ -56,6 +56,59 @@ def clear_usage_context() -> None:
     _usage_ctx.set(None)
 
 
+def record_llm_usage(
+    *,
+    provider: str,
+    model: str,
+    label: str,
+    prompt_tokens: Optional[int],
+    completion_tokens: Optional[int],
+    total_tokens: Optional[int],
+    elapsed_s: float,
+    extra: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Write one record to runs/<session_id>/llm_usage.jsonl if usage context is set.
+
+    Module-level so direct-SDK callsites (agent ReACT loops, fusion rerank,
+    chat_title generator, etc) can record usage without instantiating an
+    LLMProvider. Reads `_usage_ctx` for session_id + runs_dir; no-op if
+    context wasn't set (e.g. CLI scripts, test runners).
+
+    The agent loops bypass LLMProvider for streaming reasons (per-chunk text
+    delta to the webview can't go through the synchronous provider).
+    Without this helper, none of those calls would be billed-and-tracked.
+
+    Fields mirror what `LLMProvider._log_usage` writes so a single
+    log-aggregator can read all calls uniformly.
+    """
+    ctx = _usage_ctx.get()
+    if not ctx:
+        return
+    record: Dict[str, Any] = {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "session_id": ctx["session_id"],
+        "provider": provider,
+        "model": model,
+        "label": label or "unlabelled",
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": total_tokens,
+        "elapsed_s": elapsed_s,
+    }
+    if extra:
+        # Caller-provided extras (e.g. iteration number, agent name).
+        # Don't let extra keys clobber the canonical ones.
+        for k, v in extra.items():
+            record.setdefault(k, v)
+    try:
+        log_path = ctx["runs_dir"] / ctx["session_id"] / "llm_usage.jsonl"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record) + "\n")
+    except Exception as e:
+        logger.warning("Failed to write llm_usage.jsonl: %s", e)
+
+
 class LLMProvider:
     """
     Provider-agnostic text completion client.

@@ -48,7 +48,23 @@ def run_pipeline_job(session_id: str, message: str, user: dict) -> None:
     asyncio.set_event_loop(loop)
     try:
         log.info("pipeline.start")
-        loop.run_until_complete(run_pipeline(session, message))
+
+        # Activate per-call LLM token logging for THIS pipeline run. Every
+        # downstream LLM call (agent ReACT loops, fusion rerank, chat title,
+        # E3 critic, etc.) reads the ContextVar set inside this coroutine
+        # and appends one line to runs/<session_id>/llm_usage.jsonl with
+        # {provider, model, label, prompt_tokens, completion_tokens,
+        # total_tokens, elapsed_s}. ContextVars propagate to child tasks /
+        # asyncio.gather siblings automatically, so concurrent E3 reviews
+        # all log under the same session.
+        from pathlib import Path
+        from services.llm import set_usage_context
+
+        async def _run_with_usage_ctx():
+            set_usage_context(session_id=session_id, runs_dir=Path("runs"))
+            await run_pipeline(session, message)
+
+        loop.run_until_complete(_run_with_usage_ctx())
         log.info("pipeline.complete", duration_ms=int((time.monotonic() - started) * 1000))
     except Exception as e:
         tb = traceback.format_exc()

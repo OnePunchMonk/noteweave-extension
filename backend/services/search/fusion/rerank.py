@@ -97,6 +97,8 @@ async def rerank_papers(
     if _RERANK_MODEL.startswith("gpt-5"):
         create_kwargs["reasoning_effort"] = "minimal"
 
+    import time as _time
+    _t0 = _time.monotonic()
     try:
         client = AsyncOpenAI(api_key=api_key)
         resp = await asyncio.wait_for(
@@ -106,6 +108,24 @@ async def rerank_papers(
     except Exception as e:
         logger.warning("[rerank] LLM call failed: %s %r", type(e).__name__, e)
         return candidates
+
+    # Per-session token logging (no-op outside pipeline_job entrypoint).
+    try:
+        from services.llm import record_llm_usage
+        u = getattr(resp, "usage", None)
+        if u is not None:
+            record_llm_usage(
+                provider="openai",
+                model=_RERANK_MODEL,
+                label="fusion.rerank",
+                prompt_tokens=getattr(u, "prompt_tokens", None),
+                completion_tokens=getattr(u, "completion_tokens", None),
+                total_tokens=getattr(u, "total_tokens", None),
+                elapsed_s=round(_time.monotonic() - _t0, 3),
+                extra={"pill": pill, "candidate_count": len(ordered)},
+            )
+    except Exception:
+        pass
 
     # The model may respond either as {"order": [..]} or as a bare array wrapped
     # by the json_object response format. Parse defensively.

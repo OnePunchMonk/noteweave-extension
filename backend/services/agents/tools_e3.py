@@ -21,6 +21,7 @@ async def run_e3_critic(
     domain: str = "auto",
     title: str = "",
     persona_override: str | None = None,
+    on_chunk=None,
 ) -> str:
     """
     Run E3 enhanced two-pass critic on text content.
@@ -31,6 +32,13 @@ async def run_e3_critic(
         title: Optional title for display
         persona_override: If set, skips E3 Pass 1 and uses this persona text
             for Pass 2. Provided by deep_analysis_tool based on pill.
+        on_chunk: Optional callable `(chunk: str) -> None` invoked from the
+            main event loop for each Pass 2 token. Pass `None` to suppress
+            streaming entirely (used by deep_analysis_batch where N parallel
+            E3 runs would interleave into one chat stream and produce
+            mangled markdown — see the screenshot bug from 2026-05-01).
+            Pass a wrapper around `session.send_stream(...)` for single-paper
+            mode where the user wants to watch the review render live.
 
     Returns:
         Formatted review text
@@ -38,8 +46,14 @@ async def run_e3_critic(
     if not text:
         return "Error: No text provided to review."
 
-    display_title = title or "document"
-    await session.send_stream("reviewer", f"Running deep analysis on {display_title}...\n")
+    # Greeting line: skip in silent (batch) mode. Without this guard, N
+    # parallel batch papers each emitted "Running deep analysis on ..."
+    # simultaneously into the chat, prefacing the actual mangled streams.
+    # Callers signal "I'm a silent progress-only sink" via on_chunk._silent.
+    silent = bool(on_chunk is None or getattr(on_chunk, "_silent", False))
+    if not silent:
+        display_title = title or "document"
+        await session.send_stream("reviewer", f"Running deep analysis on {display_title}...\n")
 
     try:
         from services.deep_analysis.analyzer import analyze_paper
@@ -49,23 +63,36 @@ async def run_e3_critic(
 
         loop = asyncio.get_event_loop()
 
-        # Pass 2 runs in the executor thread; marshal chunks back to the
-        # main loop so we can await session.send_stream safely.
-        # NOTE: this callback also doubles as our cancellation hook.
-        # The base agent loop only checks is_cancelled() between LLM
-        # calls, but a single E3 streaming call can take 60+ seconds —
-        # if we don't bail mid-stream the user's Stop press is silently
-        # ignored. Raising here propagates up through the LLM provider's
-        # on_chunk dispatch and aborts the executor task.
+        # Pass 2 runs in the executor thread; we marshal chunks back to the
+        # main loop and dispatch them to `on_chunk` (a per-call callable
+        # captured in this coroutine's closure). The previous design
+        # monkey-patched `session.send_stream` — that's a SHARED attribute
+        # so concurrent runs (deep_analysis_batch fires N tasks in parallel
+        # via asyncio.gather) stomped each other's patches and chunks from
+        # different papers ended up on the same chat stream interleaved
+        # character-by-character. Now each task carries its own `on_chunk`
+        # and never touches `session.send_stream` directly.
+        #
+        # This callback also doubles as our cancellation hook. The base
+        # agent loop only checks is_cancelled() between LLM calls, but a
+        # single E3 streaming call can take 60+ seconds — if we don't bail
+        # mid-stream the user's Stop press is silently ignored. Raising
+        # here propagates up through the LLM provider's on_chunk dispatch
+        # and aborts the executor task.
         def _on_pass2_chunk(chunk: str) -> None:
             if session.store.is_cancelled():
                 raise asyncio.CancelledError("E3 stream cancelled by user")
-            if not chunk:
+            if not chunk or on_chunk is None:
                 return
             try:
-                fut = asyncio.run_coroutine_threadsafe(
-                    session.send_stream("reviewer", chunk), loop,
-                )
+                # `on_chunk` may be a coroutine function (await-able) or a
+                # plain callable. Support both — callers in the simple
+                # case can pass `lambda c: session.send_stream(...)`.
+                async def _dispatch():
+                    res = on_chunk(chunk)
+                    if asyncio.iscoroutine(res):
+                        await res
+                fut = asyncio.run_coroutine_threadsafe(_dispatch(), loop)
                 # Don't block the producer on delivery, but surface the
                 # exception so we don't silently swallow bugs.
                 fut.add_done_callback(lambda _: None)

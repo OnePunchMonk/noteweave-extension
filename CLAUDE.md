@@ -36,10 +36,16 @@ If you just edited code, rebuild before answering structural questions — other
 
 ### Backend
 
-**Local** (port 7432, hot-reload, NO RQ workers):
+**Local** (port 7432, hot-reload, optional RQ workers):
 ```bash
+# Default: no RQ workers (server only)
 tmux new-session -d -s nw-backend-local 'cd backend && source .venv/bin/activate && python main.py --local'
+
+# With local RQ workers (8 by default, listens on `noteweave_local` queue):
+tmux new-session -d -s nw-backend-local 'cd backend && source .venv/bin/activate && NW_LOCAL_WORKERS=1 python main.py --local'
 ```
+
+> Local workers subscribe to a separate queue (`noteweave_local`, set via `NW_QUEUE`) so they can never steal prod jobs. Useful for testing pipeline changes end-to-end without a prod restart.
 
 **Prod** (port 7433 + RQ workers):
 ```bash
@@ -67,9 +73,10 @@ Never just `tmux kill-session` and restart — uvicorn + RQ workers can outlive 
    ```
 3. **Then** restart in tmux with the command above.
 
-> `main.py` automatically spawns RQ worker subprocesses in prod mode. When the server stops, workers are *supposed* to terminate too — but if SIGTERM was used or the parent was killed uncleanly, RQ workers can become orphans. Always `pgrep -af "rq worker"` after killing and SIGKILL any survivors before restart.
-> - **Local**: 1 uvicorn worker (hot-reload), **0 RQ workers** (local shared the `noteweave` queue with prod and stole jobs with stale env — prod is the only worker pool now).
-> - **Prod**: 4 uvicorn workers (async WS), 8 RQ workers.
+> `main.py` automatically spawns RQ worker subprocesses in prod mode (always) and in local mode when `NW_LOCAL_WORKERS=1` is set. When the server stops, workers are *supposed* to terminate too — but if SIGTERM was used or the parent was killed uncleanly, RQ workers can become orphans. Always `pgrep -af "worker.py --worker-id"` after killing and SIGKILL any survivors before restart.
+> - **Local (default)**: 1 uvicorn worker (hot-reload), **0 RQ workers**.
+> - **Local with `NW_LOCAL_WORKERS=1`**: 1 uvicorn worker + 8 RQ workers. Workers listen on `noteweave_local` queue (NEVER `noteweave` — that's prod's). Same `backend/logs/worker-{i}.log` files as prod, so if you're tailing those, sessions in the user's local extension can land on either pool depending on which is running.
+> - **Prod**: 4 uvicorn workers (async WS), 8 RQ workers, queue `noteweave`.
 > - Redis config (4GB, allkeys-lru, RDB every 15min) applied automatically on startup via `core/redis_setup.py`.
 
 ### Papers Crawler (bioRxiv + medRxiv)

@@ -630,6 +630,19 @@ class WebSocketBridge:
         assert self.store is not None
         t = msg.get("type")
         logger.debug("[relay:%s] Routing client message type=%s", self.session_id, t)
+        # Activate per-call LLM token logging for handlers running on the
+        # WS-relay side (web process). The pipeline-job entry already does
+        # this for code running inside RQ workers, but resume-time helpers
+        # like `_generate_resume_summary` fire from this relay process and
+        # would otherwise have no usage_ctx — their LLM calls would silently
+        # not write to llm_usage.jsonl. ContextVars are per-task, so setting
+        # it once here covers every handler dispatched from this message.
+        try:
+            from pathlib import Path
+            from services.llm import set_usage_context
+            set_usage_context(session_id=self.session_id, runs_dir=Path("runs"))
+        except Exception:
+            pass
         # Any inbound client chatter means the extension is alive — refresh the
         # dashboard status signal. Covers idle users who aren't getting pings
         # but are actively typing.
@@ -834,10 +847,13 @@ class WebSocketBridge:
             "analyzed/decided, and any open questions. Be specific, no fluff."
         )
         client = AsyncOpenAI(api_key=api_key)
+        import time as _t
+        _started = _t.monotonic()
+        model_name = os.environ.get("NW_RESUME_SUMMARY_MODEL", "gpt-5-nano")
         try:
             resp = await _asyncio.wait_for(
                 client.chat.completions.create(
-                    model=os.environ.get("NW_RESUME_SUMMARY_MODEL", "gpt-5-nano"),
+                    model=model_name,
                     messages=[
                         {"role": "system", "content": system},
                         {"role": "user", "content": body},
@@ -846,6 +862,26 @@ class WebSocketBridge:
                 ),
                 timeout=15.0,
             )
+            # Record token usage. Note: this fires from the WS-relay process
+            # (web side, not the RQ worker), so set_usage_context isn't set
+            # here — the call will be a no-op. If we ever want resume summary
+            # tokens tracked too, we'd need to also call set_usage_context
+            # in the WS message handler before this. For now: deliberate.
+            try:
+                from services.llm import record_llm_usage
+                u = getattr(resp, "usage", None)
+                if u is not None:
+                    record_llm_usage(
+                        provider="openai",
+                        model=model_name,
+                        label="resume_summary",
+                        prompt_tokens=getattr(u, "prompt_tokens", None),
+                        completion_tokens=getattr(u, "completion_tokens", None),
+                        total_tokens=getattr(u, "total_tokens", None),
+                        elapsed_s=round(_t.monotonic() - _started, 3),
+                    )
+            except Exception:
+                pass
             text = (resp.choices[0].message.content or "").strip() if resp.choices else ""
             if text:
                 # Merge into pipeline_state JSON (the same blob the worker

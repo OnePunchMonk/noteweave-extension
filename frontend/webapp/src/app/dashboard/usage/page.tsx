@@ -136,18 +136,18 @@ export default function UsagePage() {
         <UsageChart series={series} days={DEFAULT_DAYS} />
       )}
 
-      {/* Per-agent LLM breakdown */}
+      {/* LLM usage rolled up to user-facing stage (Scoping / Exploring) */}
       {breakdown && breakdown.length > 0 && (
         <div className="rounded-xl bg-card ring-1 ring-foreground/10 overflow-hidden">
           <div className="border-b border-neutral-200 px-4 py-3">
-            <div className="text-sm font-medium text-neutral-900">LLM usage by agent + model</div>
-            <div className="text-xs text-neutral-500">Every agent calling every model, with totals.</div>
+            <div className="text-sm font-medium text-neutral-900">LLM usage by stage + model</div>
+            <div className="text-xs text-neutral-500">Tokens grouped by what the assistant was doing — scoping a topic vs exploring the literature.</div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-neutral-200 text-xs font-medium text-neutral-500">
-                  <th className="px-4 py-2 text-left">Agent</th>
+                  <th className="px-4 py-2 text-left">Stage</th>
                   <th className="px-4 py-2 text-left">Model</th>
                   <th className="px-4 py-2 text-right">Calls</th>
                   <th className="px-4 py-2 text-right">Input</th>
@@ -178,20 +178,20 @@ export default function UsagePage() {
         </div>
       )}
 
-      {/* Per-agent tool usage */}
+      {/* Tool usage rolled up to user-facing stage + user-friendly tool labels */}
       {toolUsage && toolUsage.length > 0 && (
         <div className="rounded-xl bg-card ring-1 ring-foreground/10 overflow-hidden">
           <div className="border-b border-neutral-200 px-4 py-3">
-            <div className="text-sm font-medium text-neutral-900">Tool calls by agent</div>
+            <div className="text-sm font-medium text-neutral-900">Tool calls by stage</div>
             <div className="text-xs text-neutral-500">
-              Non-LLM work: paper search, embedding rerank, download, deep analysis.
+              Non-LLM work — paper searches, downloads, deep analyses, etc.
             </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-neutral-200 text-xs font-medium text-neutral-500">
-                  <th className="px-4 py-2 text-left">Agent</th>
+                  <th className="px-4 py-2 text-left">Stage</th>
                   <th className="px-4 py-2 text-left">Tool</th>
                   <th className="px-4 py-2 text-right">Calls</th>
                   <th className="px-4 py-2 text-right">Total time</th>
@@ -266,7 +266,7 @@ export default function UsagePage() {
               <thead>
                 <tr className="border-b border-neutral-200 text-xs font-medium text-neutral-500">
                   <th className="px-4 py-2 text-left">When</th>
-                  <th className="px-4 py-2 text-left">Agent</th>
+                  <th className="px-4 py-2 text-left">Stage</th>
                   <th className="px-4 py-2 text-left">Model</th>
                   <th className="px-4 py-2 text-right">Input</th>
                   <th className="px-4 py-2 text-right">Output</th>

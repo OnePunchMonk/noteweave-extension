@@ -50,9 +50,23 @@ def review_with_e3_tool() -> Tool:
     )
 
 
+def _live_chunk_forwarder(session):
+    """Build an on_chunk callable that forwards each E3 token to chat as
+    `reviewer` stream output. Used by the single-call review entrypoints
+    that aren't part of the parallel-batch path. Each call gets its own
+    closure so even hypothetical concurrent invocations don't share state.
+    """
+    async def _on_chunk(chunk: str):
+        await session.send_stream("reviewer", chunk)
+    return _on_chunk
+
+
 async def _run_e3_critic(session, text: str = "", domain: str = "auto", title: str = "") -> str:
     from services.agents.tools_e3 import run_e3_critic
-    return await run_e3_critic(session, text=text, domain=domain, title=title)
+    return await run_e3_critic(
+        session, text=text, domain=domain, title=title,
+        on_chunk=_live_chunk_forwarder(session),
+    )
 
 
 async def _review_with_e3(session, draft: str = "", domain: str = "auto") -> str:
@@ -62,6 +76,9 @@ async def _review_with_e3(session, draft: str = "", domain: str = "auto") -> str
         return "No draft available to review."
 
     from services.agents.tools_e3 import run_e3_critic
-    review_text = await run_e3_critic(session, text=draft, domain=domain, title="Paper Draft")
+    review_text = await run_e3_critic(
+        session, text=draft, domain=domain, title="Paper Draft",
+        on_chunk=_live_chunk_forwarder(session),
+    )
     session.state["review"] = review_text
     return review_text

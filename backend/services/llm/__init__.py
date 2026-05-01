@@ -11,7 +11,15 @@ All other modules import from core — never read config files directly.
 """
 
 from .config import load_config, AppConfig
-from .llm_provider import LLMProvider, set_usage_context, clear_usage_context
+from .llm_provider import (
+    LLMProvider,
+    set_usage_context,
+    clear_usage_context,
+    record_llm_usage,
+)
 from .storage import RunStorage
 
-__all__ = ["load_config", "AppConfig", "LLMProvider", "RunStorage", "set_usage_context", "clear_usage_context"]
+__all__ = [
+    "load_config", "AppConfig", "LLMProvider", "RunStorage",
+    "set_usage_context", "clear_usage_context", "record_llm_usage",
+]

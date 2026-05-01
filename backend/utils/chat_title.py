@@ -107,6 +107,7 @@ async def generate_title_for_session(session) -> str | None:
             system=_SYSTEM_PROMPT,
             history=None,
             temperature=0.3,
+            label="chat_title",
         )
         title = _clean_title(raw)
     except Exception as e:

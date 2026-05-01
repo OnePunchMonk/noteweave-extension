@@ -50,7 +50,7 @@ class LLMClient:
     # Public
     # ------------------------------------------------------------------
 
-    def complete(self, system: str, user: str) -> str:
+    def complete(self, system: str, user: str, *, label: str = "search.llm_client") -> str:
         """
         Run a single system+user turn.
 
@@ -60,19 +60,40 @@ class LLMClient:
         Raises:
             RuntimeError: If the API call fails after retries.
         """
-        if self.provider == "openai":
-            return self._openai(system, user)
-        if self.provider == "anthropic":
-            return self._anthropic(system, user)
-        if self.provider == "gemini":
-            return self._gemini(system, user)
-        raise ValueError(f"Unknown provider: {self.provider}")
+        import time as _time
+        _t0 = _time.monotonic()
+        usage: dict | None = None
+        try:
+            if self.provider == "openai":
+                text, usage = self._openai(system, user)
+            elif self.provider == "anthropic":
+                text, usage = self._anthropic(system, user)
+            elif self.provider == "gemini":
+                text, usage = self._gemini(system, user)
+            else:
+                raise ValueError(f"Unknown provider: {self.provider}")
+        finally:
+            try:
+                from services.llm import record_llm_usage
+                if usage:
+                    record_llm_usage(
+                        provider=self.provider,
+                        model=self.model,
+                        label=label,
+                        prompt_tokens=usage.get("prompt_tokens"),
+                        completion_tokens=usage.get("completion_tokens"),
+                        total_tokens=usage.get("total_tokens"),
+                        elapsed_s=round(_time.monotonic() - _t0, 3),
+                    )
+            except Exception:
+                pass
+        return text
 
     # ------------------------------------------------------------------
     # Provider implementations
     # ------------------------------------------------------------------
 
-    def _openai(self, system: str, user: str) -> str:
+    def _openai(self, system: str, user: str) -> tuple[str, dict | None]:
         import openai
         client = openai.OpenAI(api_key=self.api_key)
         # Newer OpenAI models (o-series, gpt-5.x) use max_completion_tokens;
@@ -96,13 +117,20 @@ class LLMClient:
                 )
             else:
                 raise
-        return resp.choices[0].message.content.strip()
+        u = getattr(resp, "usage", None)
+        usage = {
+            "prompt_tokens": getattr(u, "prompt_tokens", None),
+            "completion_tokens": getattr(u, "completion_tokens", None),
+            "total_tokens": getattr(u, "total_tokens", None),
+        } if u else None
+        return resp.choices[0].message.content.strip(), usage
 
-    def _anthropic(self, system: str, user: str) -> str:
+    def _anthropic(self, system: str, user: str) -> tuple[str, dict | None]:
         import anthropic
         client = anthropic.Anthropic(api_key=self.api_key)
         # Use streaming to avoid the 10-minute timeout on large outputs.
         full_text = ""
+        usage: dict | None = None
         with client.messages.stream(
             model=self.model,
             max_tokens=self.max_tokens,
@@ -112,9 +140,22 @@ class LLMClient:
         ) as stream:
             for chunk in stream.text_stream:
                 full_text += chunk
-        return full_text.strip()
+            try:
+                final = stream.get_final_message()
+                if final and getattr(final, "usage", None):
+                    usage = {
+                        "prompt_tokens": getattr(final.usage, "input_tokens", None),
+                        "completion_tokens": getattr(final.usage, "output_tokens", None),
+                        "total_tokens": (
+                            (getattr(final.usage, "input_tokens", 0) or 0)
+                            + (getattr(final.usage, "output_tokens", 0) or 0)
+                        ),
+                    }
+            except Exception:
+                pass
+        return full_text.strip(), usage
 
-    def _gemini(self, system: str, user: str) -> str:
+    def _gemini(self, system: str, user: str) -> tuple[str, dict | None]:
         import google.genai as genai
         client = genai.Client(api_key=self.api_key)
         resp = client.models.generate_content(
@@ -125,7 +166,16 @@ class LLMClient:
                 max_output_tokens=self.max_tokens,
             ),
         )
-        return resp.text.strip()
+        # Gemini returns usage_metadata with prompt_token_count, etc.
+        usage: dict | None = None
+        meta = getattr(resp, "usage_metadata", None)
+        if meta:
+            usage = {
+                "prompt_tokens": getattr(meta, "prompt_token_count", None),
+                "completion_tokens": getattr(meta, "candidates_token_count", None),
+                "total_tokens": getattr(meta, "total_token_count", None),
+            }
+        return resp.text.strip(), usage
 
     # ------------------------------------------------------------------
     # Helpers

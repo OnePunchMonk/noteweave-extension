@@ -65,6 +65,23 @@ class ReACTAgent:
     # execute a brief handed to them. Opt in per subclass.
     enable_plan: bool = False
 
+    # Tools that end the agent's run. After processing all tool calls in
+    # an iteration, if ANY of them named here was in the batch, the loop
+    # exits with the result of the last terminal tool. `finish` always
+    # short-circuits (returns immediately mid-batch); other tools in this
+    # set let their iteration finish (so a chat+route batch runs both)
+    # and then exit. Override per-subclass.
+    #
+    # Why this exists: the orchestrator's `chat` tool is meant for
+    # greetings / one-shot replies — it's the LAST thing it does. Without
+    # this set, the orchestrator LLM would call `chat` then re-enter the
+    # loop, generate another greeting variation, call `chat` again, and
+    # repeat 3x before eventually calling `finish` (real bug from
+    # 2026-05-01: user said "Hi how are you?" and got three near-identical
+    # intro messages stacked in the chat). Marking `chat` terminal on
+    # OrchestratorAgent caps that at one greeting.
+    terminal_tools: set[str] = frozenset({"finish"})
+
     def __init__(self, session) -> None:
         self.session = session
         self._tools: dict[str, Tool] = {}
@@ -563,8 +580,10 @@ class ReACTAgent:
             # Log token usage (include_usage gives us a final usage chunk)
             if usage_data:
                 from utils.llm_utils import log_token_usage
+                from services.llm import record_llm_usage
                 in_t = getattr(usage_data, "prompt_tokens", 0) or 0
                 out_t = getattr(usage_data, "completion_tokens", 0) or 0
+                tot_t = getattr(usage_data, "total_tokens", None)
                 await log_token_usage(
                     user_id=self.session.user.get("user_id", ""),
                     session_id=self.session.session_id,
@@ -573,14 +592,27 @@ class ReACTAgent:
                     input_tokens=in_t,
                     output_tokens=out_t,
                 )
+                # Per-session JSONL trail for cost analysis. No-op when
+                # _usage_ctx isn't set (e.g. unit tests, scripts that
+                # invoke the agent loop outside the pipeline_job entrypoint).
+                record_llm_usage(
+                    provider="openai",
+                    model=model_id,
+                    label=f"agent:{self.name}",
+                    prompt_tokens=in_t,
+                    completion_tokens=out_t,
+                    total_tokens=tot_t if tot_t is not None else (in_t + out_t),
+                    elapsed_s=round(llm_ms / 1000.0, 3),
+                    extra={"agent": self.name, "iteration": i, "streamed": True},
+                )
                 await self._after_llm_usage(in_t, out_t, model_id)
                 log.info(
                     "llm.call",
                     agent=self.name,
                     provider="openai",
                     model=model_id,
-                    input_tokens=getattr(usage_data, "prompt_tokens", 0) or 0,
-                    output_tokens=getattr(usage_data, "completion_tokens", 0) or 0,
+                    input_tokens=in_t,
+                    output_tokens=out_t,
                     duration_ms=llm_ms,
                     iteration=i,
                     streamed=True,
@@ -644,6 +676,12 @@ class ReACTAgent:
             siblings_rejected = has_ask and len(message.tool_calls) > 1
             ask_tool_name = ask_tool_call.function.name if ask_tool_call else ""
 
+            # Track non-finish terminal tools that fired this iteration so
+            # we can exit AFTER running everything in the batch (vs `finish`
+            # which short-circuits inside the loop). See class docstring on
+            # `terminal_tools`.
+            terminal_fired: list[tuple[str, str]] = []  # [(tool_name, observation)]
+
             for tc in message.tool_calls:
                 tool_name = tc.function.name
                 try:
@@ -674,6 +712,27 @@ class ReACTAgent:
 
                 observation = await self._execute_tool(tool_name, tool_args)
                 messages.append({"role": "tool", "tool_call_id": tc.id, "content": observation})
+
+                # `finish` already returned above; here we record OTHER
+                # terminal-marked tools (e.g. `chat`) so the iteration can
+                # finish out (running any siblings the LLM batched) before
+                # we exit. Only the LAST one's observation goes into the
+                # AgentResult — the multi-chat case is exotic, the simple
+                # one-chat case is what actually happens.
+                if tool_name in self.terminal_tools and tool_name != "finish":
+                    terminal_fired.append((tool_name, observation))
+
+            if terminal_fired:
+                last_name, last_obs = terminal_fired[-1]
+                log.info(
+                    "agent.terminal_tool",
+                    agent=self.name,
+                    tool=last_name,
+                    iteration=i,
+                )
+                result = {"text": last_obs, "terminal_tool": last_name}
+                await self._save_stage_context(result)
+                return AgentResult(output=result)
 
         return AgentResult(error=f"Agent {self.name} hit max iterations ({self.max_iterations})")
 
@@ -859,6 +918,7 @@ class ReACTAgent:
             # Log token usage
             if input_tokens or output_tokens:
                 from utils.llm_utils import log_token_usage
+                from services.llm import record_llm_usage
                 await log_token_usage(
                     user_id=self.session.user.get("user_id", ""),
                     session_id=self.session.session_id,
@@ -866,6 +926,19 @@ class ReACTAgent:
                     model=model_id,
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
+                )
+                # Per-session JSONL trail for cost analysis (mirrors the
+                # OpenAI branch above). No-op outside the pipeline_job
+                # entrypoint where set_usage_context isn't called.
+                record_llm_usage(
+                    provider="anthropic",
+                    model=model_id,
+                    label=f"agent:{self.name}",
+                    prompt_tokens=input_tokens,
+                    completion_tokens=output_tokens,
+                    total_tokens=input_tokens + output_tokens,
+                    elapsed_s=round(llm_ms / 1000.0, 3),
+                    extra={"agent": self.name, "iteration": i, "streamed": True},
                 )
                 await self._after_llm_usage(input_tokens, output_tokens, model_id)
                 log.info(
@@ -907,6 +980,7 @@ class ReACTAgent:
 
             # Process tool calls
             tool_results = []
+            terminal_fired: list[tuple[str, str]] = []  # mirrors the OpenAI branch
             for block in tool_uses:
                 tool_name = block.name
                 tool_args = block.input or {}
@@ -939,7 +1013,22 @@ class ReACTAgent:
                     "content": observation,
                 })
 
+                if tool_name in self.terminal_tools and tool_name != "finish":
+                    terminal_fired.append((tool_name, observation))
+
             messages.append({"role": "user", "content": tool_results})
+
+            if terminal_fired:
+                last_name, last_obs = terminal_fired[-1]
+                log.info(
+                    "agent.terminal_tool",
+                    agent=self.name,
+                    tool=last_name,
+                    iteration=i,
+                )
+                result = {"text": last_obs, "terminal_tool": last_name}
+                await self._save_stage_context(result)
+                return AgentResult(output=result)
 
         return AgentResult(error=f"Agent {self.name} hit max iterations ({self.max_iterations})")
 

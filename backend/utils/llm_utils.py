@@ -177,6 +177,7 @@ async def llm_response(
     history: list[dict] | None = None,
     temperature: float = 0.7,
     model: str | None = None,
+    label: str = "llm_response",
 ) -> tuple[str, list[dict]]:
     api_key = _resolve_key("OPENAI_API_KEY")
     chosen_model = model or GENERAL_MODEL
@@ -187,7 +188,10 @@ async def llm_response(
     messages.extend(history or [])
     messages.append({"role": "user", "content": prompt})
 
-    def _call() -> str:
+    import time as _time
+    _t0 = _time.monotonic()
+
+    def _call() -> tuple[str, object | None]:
         import time
         client = _openai_client(api_key)
         last_err = None
@@ -200,7 +204,7 @@ async def llm_response(
         for attempt in range(5):
             try:
                 response = client.chat.completions.create(**kwargs)
-                return response.choices[0].message.content or ""
+                return response.choices[0].message.content or "", getattr(response, "usage", None)
             except Exception as e:
                 last_err = e
                 if attempt < 4:
@@ -208,7 +212,23 @@ async def llm_response(
         raise last_err
 
     loop = asyncio.get_event_loop()
-    text = await loop.run_in_executor(None, _call)
+    text, usage = await loop.run_in_executor(None, _call)
+
+    # Per-session JSONL trail. No-op outside the pipeline_job entrypoint.
+    try:
+        from services.llm import record_llm_usage
+        if usage is not None:
+            record_llm_usage(
+                provider="openai",
+                model=chosen_model,
+                label=label,
+                prompt_tokens=getattr(usage, "prompt_tokens", None),
+                completion_tokens=getattr(usage, "completion_tokens", None),
+                total_tokens=getattr(usage, "total_tokens", None),
+                elapsed_s=round(_time.monotonic() - _t0, 3),
+            )
+    except Exception:
+        pass
 
     new_history = list(history or []) + [
         {"role": "user", "content": prompt},
@@ -224,6 +244,7 @@ async def llm_stream(
     conn,
     history: list[dict] | None = None,
     temperature: float = 0.7,
+    label: str = "llm_stream",
 ) -> tuple[str, list[dict]]:
     api_key = _resolve_key("OPENAI_API_KEY")
 
@@ -236,17 +257,42 @@ async def llm_stream(
     client = _async_openai_client(api_key)
     full = ""
 
+    import time as _time
+    _t0 = _time.monotonic()
+    # `include_usage` adds a final usage-only chunk to the stream so we can
+    # record token counts after the response completes.
     stream = await client.chat.completions.create(
         model=GENERAL_MODEL,
         messages=messages,
         temperature=temperature,
         stream=True,
+        stream_options={"include_usage": True},
     )
+    usage_data = None
     async for chunk in stream:
-        delta = chunk.choices[0].delta.content or ""
-        if delta:
-            full += delta
-            await conn.send({"type": "stream", "agent": agent, "text": delta})
+        if chunk.choices and chunk.choices[0].delta:
+            delta = chunk.choices[0].delta.content or ""
+            if delta:
+                full += delta
+                await conn.send({"type": "stream", "agent": agent, "text": delta})
+        if getattr(chunk, "usage", None):
+            usage_data = chunk.usage
+
+    try:
+        from services.llm import record_llm_usage
+        if usage_data is not None:
+            record_llm_usage(
+                provider="openai",
+                model=GENERAL_MODEL,
+                label=label,
+                prompt_tokens=getattr(usage_data, "prompt_tokens", None),
+                completion_tokens=getattr(usage_data, "completion_tokens", None),
+                total_tokens=getattr(usage_data, "total_tokens", None),
+                elapsed_s=round(_time.monotonic() - _t0, 3),
+                extra={"agent": agent, "streamed": True},
+            )
+    except Exception:
+        pass
 
     new_history = list(history or []) + [
         {"role": "user",      "content": prompt},
@@ -261,6 +307,7 @@ async def llm_structured(
     system: str,
     history: list[dict] | None = None,
     temperature: float = 0.7,
+    label: str = "llm_structured",
 ) -> tuple[T, list[dict]]:
     api_key = _resolve_key("OPENAI_API_KEY")
 
@@ -272,7 +319,10 @@ async def llm_structured(
 
     schema = response_model.model_json_schema()
 
-    def _call() -> str:
+    import time as _time
+    _t0 = _time.monotonic()
+
+    def _call() -> tuple[str, object | None]:
         client = _openai_client(api_key)
         response = client.chat.completions.create(
             model=GENERAL_MODEL,
@@ -286,10 +336,26 @@ async def llm_structured(
                 },
             },
         )
-        return response.choices[0].message.content or "{}"
+        return response.choices[0].message.content or "{}", getattr(response, "usage", None)
 
     loop = asyncio.get_event_loop()
-    content = await loop.run_in_executor(None, _call)
+    content, usage = await loop.run_in_executor(None, _call)
+
+    try:
+        from services.llm import record_llm_usage
+        if usage is not None:
+            record_llm_usage(
+                provider="openai",
+                model=GENERAL_MODEL,
+                label=label,
+                prompt_tokens=getattr(usage, "prompt_tokens", None),
+                completion_tokens=getattr(usage, "completion_tokens", None),
+                total_tokens=getattr(usage, "total_tokens", None),
+                elapsed_s=round(_time.monotonic() - _t0, 3),
+                extra={"schema": response_model.__name__},
+            )
+    except Exception:
+        pass
 
     instance = response_model.model_validate_json(content)
     new_history = list(history or []) + [

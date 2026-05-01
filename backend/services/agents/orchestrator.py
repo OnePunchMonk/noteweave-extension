@@ -29,6 +29,11 @@ class OrchestratorAgent(ReACTAgent):
     enable_read_file = False
     enable_write_file = False
     enable_plan = False
+    # `chat` is a one-shot reply (greetings, identity, Case G coding-handoff).
+    # Without marking it terminal, the LLM kept emitting fresh greeting
+    # variants on each iteration before remembering to call `finish` — see
+    # the 3-greetings bug reproducer in worker-1.log around 2026-05-01T19:50.
+    terminal_tools = frozenset({"finish", "chat"})
 
     def __init__(self, session) -> None:
         super().__init__(session)

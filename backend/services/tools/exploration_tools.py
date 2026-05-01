@@ -100,10 +100,12 @@ def search_papers_tool(agent_name: str) -> Tool:
             if isinstance(preferred, list) and preferred:
                 providers_filter = list(preferred)
 
-        await session.send_stream(
-            agent_name,
-            f"\nSearching papers (pill={pill}): \"{query}\"...\n",
-        )
+        # Status line shown to the user. Internal routing details (pill, query)
+        # stay out of the chat surface — they show up in logs and the
+        # tool-call card already conveys what's happening visually. The
+        # earlier "Searching papers (pill=artificial_intelligence): "..."..."
+        # leaked an internal taxonomy term into the UX.
+        await session.send_stream(agent_name, "\nSearching papers...\n")
 
         from services.search.fusion import fusion_search
         from services.search.fusion.rerank import rerank_papers
@@ -123,7 +125,11 @@ def search_papers_tool(agent_name: str) -> Tool:
             return f"Error: fusion search failed ({e.__class__.__name__}: {e})"
 
         if not raw:
-            return f"No papers found for query: \"{query}\" (pill={pill})"
+            # Observation goes back to the LLM (which DOES need the query
+            # echoed for context to retry with a different angle), but no
+            # pill leak — the model can find the pill in session state if
+            # it cares.
+            return f"No papers found for query: \"{query}\"."
 
         # LLM rerank — returns the full list, reordered. Best-effort.
         ranked = await rerank_papers(query, raw, pill=pill)
@@ -512,35 +518,47 @@ async def _run_deep_analysis_for_paper(
 
     from services.agents.tools_e3 import run_e3_critic
 
-    # Token streaming: in single-paper mode this lets the user watch the
-    # review render live in chat. In batch mode we suppress it because N
-    # streams interleaving in one chat box is unreadable — the tray bar
-    # is the progress signal.
-    original_send = session.send_stream
+    # Token streaming uses a paper-scoped `on_chunk` callback so concurrent
+    # E3 runs (deep_analysis_batch fires N tasks in parallel) don't share
+    # any mutable state. In single-paper mode `on_chunk` forwards each chunk
+    # to `session.send_stream` so the user watches the review render live.
+    # In batch mode we pass `on_chunk=None`, which drops chunks entirely —
+    # N concurrent streams interleaving into one chat box produced mangled
+    # markdown (see screenshot bug from 2026-05-01 where two reviews were
+    # spliced character-by-character into a corrupt table).
+    #
+    # Tray paper_progress events fire on a separate ticker so the bar moves
+    # whether or not chunks are streamed to chat.
     chunk_count = [0]
 
-    async def _patched_send(name, msg):
-        # Bump the bar a little for each chunk we receive. Caps at 90 so
-        # the final 10% reflects "writing analysis.md to workspace".
+    async def _bump_progress():
         chunk_count[0] += 1
-        # Throttle: every ~20 chunks send a progress event.
         if chunk_count[0] % 20 == 0:
             pct = min(90, 5 + (chunk_count[0] // 20) * 4)
             await session.send_paper_progress(
                 slug=slug, title=title, phase="progress", percent=pct,
             )
-        if suppress_token_stream:
-            return  # Drop the chunk — tray progress is the only signal.
-        return await original_send(agent_name, msg)
 
-    session.send_stream = _patched_send
-    try:
-        review_text = await run_e3_critic(
-            session, text=text, domain=domain, title=title,
-            persona_override=persona_text,
-        )
-    finally:
-        session.send_stream = original_send
+    if suppress_token_stream:
+        # Batch mode: no chat streaming. Chunks still drive the progress
+        # bar but never reach `session.send_stream`.
+        async def _on_chunk(chunk: str):
+            await _bump_progress()
+        # Pass None for the run_e3_critic greeting suppression — but we
+        # still need the progress callback. Use a wrapper that flags
+        # itself via `_silent` so the greeting branch can detect it.
+        _on_chunk._silent = True  # type: ignore[attr-defined]
+    else:
+        # Single-paper mode: forward chunks live to chat.
+        async def _on_chunk(chunk: str):
+            await _bump_progress()
+            await session.send_stream(agent_name, chunk)
+
+    review_text = await run_e3_critic(
+        session, text=text, domain=domain, title=title,
+        persona_override=persona_text,
+        on_chunk=_on_chunk,
+    )
 
     analyses = session.state.get("analyses", {})
     analyses[title] = review_text
