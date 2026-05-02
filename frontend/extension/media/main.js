@@ -3898,8 +3898,13 @@
         // shows the full trail — even for tools we hide from the live UI.
         _pushSessionMsg({ type: 'tool_call', tool, agent: _agent || '', args: argsJson });
 
-        // Suppress tool calls that just duplicate the actual chat response
-        const HIDDEN_TOOLS = ['chat', 'route_to_agent', 'ask_user', 'ask_user_batch', 'search_papers', 'search_datasets'];
+        // Suppress tool calls that just duplicate the actual chat response.
+        // In plan mode, keep search rows visible so the user sees progress under
+        // the plan card while the agent is gathering context.
+        const HIDDEN_TOOLS = ['chat', 'route_to_agent', 'ask_user', 'ask_user_batch'];
+        if (currentMode !== 'plan') {
+            HIDDEN_TOOLS.push('search_papers', 'search_datasets');
+        }
         if (HIDDEN_TOOLS.includes(tool)) {
             _lastToolBlock = null;
             return;
@@ -4347,11 +4352,16 @@
             const titleSafe = (v.title || '').replace(/[<>&"]/g, c =>
                 ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
             const mdPath = v.mdPath || '';
+            const pdfPath = /(^|\/)analysis\.md$/i.test(mdPath)
+                ? mdPath.replace(/analysis\.md$/i, 'paper.pdf')
+                : `.noteweave/papers/${slug}/paper.pdf`;
             const mdAttr = mdPath.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+            const pdfAttr = pdfPath.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
             const slugAttr = String(slug).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
             const tipAttrs = (!isDone && !isError)
                 ? ' data-nw-tip-pos="top" data-nw-tip="Analysis in progress"'
                 : '';
+            const rowPdfAttr = (!isError && pdfPath) ? ` data-pdf="${pdfAttr}"` : '';
             let rightCol;
             if (isError) {
                 rightCol = '<span class="paper-tray-pct paper-tray-pct--error">failed</span>';
@@ -4366,7 +4376,7 @@
                 rightCol = `<span class="paper-tray-pct">${pct}%</span>`;
             }
             rows.push(
-                `<div class="${cls.join(' ')}" data-slug="${slugAttr}" role="listitem"${tipAttrs}>`
+                `<div class="${cls.join(' ')}" data-slug="${slugAttr}" role="listitem"${tipAttrs}${rowPdfAttr}>`
                 + `<div class="paper-tray-item-top">`
                 + `<div class="paper-tray-item-title">${titleSafe}</div>`
                 + `<div class="paper-tray-item-meta">${rightCol}</div>`
@@ -4383,6 +4393,15 @@
                 e.stopPropagation();
                 const md = btn.getAttribute('data-md');
                 if (md) { vscode.postMessage({ type: 'open_file', path: md }); }
+            });
+        });
+        list.querySelectorAll('.paper-tray-item[data-pdf]').forEach(row => {
+            row.addEventListener('click', e => {
+                if (e.target instanceof Element && e.target.closest('.paper-tray-open-btn')) {
+                    return;
+                }
+                const pdf = row.getAttribute('data-pdf');
+                if (pdf) { vscode.postMessage({ type: 'open_file', path: pdf }); }
             });
         });
     }
@@ -5145,6 +5164,13 @@
             const id = _registerKatex(expr, false);
             return `K${id}`;
         });
+
+        // Bibliography-like numbered items read better when the paper title is
+        // visually separated from citation metadata such as DOI / URL.
+        normalized = normalized.replace(
+            /^(\s*\d+\.\s+)(.+?)(\s+[—-]\s+(?:doi|arxiv|https?:\/\/))/gim,
+            (_m, lead, title, tail) => `${lead}**${title.trim()}**${tail}`,
+        );
 
         let html;
         if (_md) {

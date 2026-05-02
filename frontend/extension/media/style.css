@@ -1471,7 +1471,9 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
 .msg-body.formatted-answer .answer-content {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 6px;
+    width: 100%;
+    max-width: 78ch;
 }
 
 .msg-body.formatted-answer .answer-content.answer-content-live {
@@ -1517,14 +1519,31 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
 
 .msg-body.formatted-answer ol {
     list-style-type: decimal;
+    padding-left: 22px;
 }
 
 .msg-body.formatted-answer li {
-    margin: 0 0 8px;
-    padding-left: 2px;
-    color: var(--text);
+    margin: 0 0 14px;
+    padding-left: 4px;
+    color: var(--muted);
     font-size: 15px;
-    line-height: 1.62;
+    line-height: 1.72;
+}
+
+.msg-body.formatted-answer li::marker {
+    color: var(--palette-primary-300);
+    font-weight: 700;
+}
+
+.msg-body.formatted-answer ol > li {
+    padding-left: 6px;
+}
+
+.msg-body.formatted-answer ol > li > strong:first-child {
+    display: inline;
+    color: var(--text);
+    font-weight: 750;
+    letter-spacing: -0.01em;
 }
 
 .msg-body.formatted-answer .paper-list {
@@ -1551,8 +1570,9 @@ body[data-vscode-theme-kind="vscode-light"] .header-icon-btn.open {
 
 .msg-body.formatted-answer p {
     font-size: 15px;
-    line-height: 1.68;
+    line-height: 1.74;
     font-weight: 500;
+    text-wrap: pretty;
 }
 
 .msg-body.formatted-answer strong {

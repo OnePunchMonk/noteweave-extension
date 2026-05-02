@@ -755,8 +755,17 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
                 case 'list_files_request': {
                     const exclude = '{**/node_modules/**,**/.git/**,**/dist/**,**/__pycache__/**,**/*.pyc}';
-                    const uris = await vscode.workspace.findFiles('**/*', exclude, 400);
-                    const files = uris.map(u => vscode.workspace.asRelativePath(u)).sort();
+                    const [workspaceUris, noteweaveUris] = await Promise.all([
+                        vscode.workspace.findFiles('**/*', exclude, 400),
+                        // Hidden workspace artifacts like `.noteweave/...` do not
+                        // reliably show up in the broad glob above, but the webview
+                        // still needs them in its existence index to make file pills clickable.
+                        vscode.workspace.findFiles('.noteweave/**', exclude, 400),
+                    ]);
+                    const files = Array.from(new Set([
+                        ...workspaceUris.map(u => vscode.workspace.asRelativePath(u)),
+                        ...noteweaveUris.map(u => vscode.workspace.asRelativePath(u)),
+                    ])).sort();
                     this._postToWebview({ type: 'files_list', files });
                     break;
                 }
@@ -1100,7 +1109,13 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                     break;
                   }
 
-                  const document = await vscode.workspace.openTextDocument(resolvedPath);
+                  const uri = vscode.Uri.file(resolvedPath);
+                  if (/\.pdf$/i.test(rawPath)) {
+                    await vscode.commands.executeCommand('vscode.open', uri, { preview: false, preserveFocus: false });
+                    break;
+                  }
+
+                  const document = await vscode.workspace.openTextDocument(uri);
                   const editor = await vscode.window.showTextDocument(document, { preview: false, preserveFocus: false });
                   const maxLine = Math.max(0, document.lineCount - 1);
                   const startLine = Math.min(maxLine, Math.max(0, Number(msg.lineStart ?? 1) - 1));
