@@ -1,0 +1,38 @@
+/* Cursor trail — pixel-square trail that follows the mouse and fades out.
+   Layer sits above all content (z-index well below the mode-toggle so it
+   never floats over the HUMAN/MACHINE pill) and is fully click-through. */
+.cursor-trail-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 350;
+  overflow: hidden;
+}
+.cursor-trail-px {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  background: #B75D57;
+  border-radius: 1px;
+  transform: translate(-50%, -50%);
+  animation: cursorTrailFade 700ms ease-out forwards;
+  will-change: opacity, transform;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.04);
+}
+/* In MACHINE mode, switch to a vivid blue to match the dark overlay. */
+body[data-mode="machine"] .cursor-trail-px {
+  background: #4a90ff;
+  box-shadow: 0 0 8px rgba(74, 144, 255, 0.45);
+}
+@keyframes cursorTrailFade {
+  0%   { opacity: 0.85; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0;    transform: translate(-50%, -50%) scale(0.7); }
+}
+
+/* Disable on touch-only devices (no fine pointer = no cursor to trail). */
+@media (hover: none), (pointer: coarse) {
+  .cursor-trail-layer { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cursor-trail-layer { display: none; }
+}

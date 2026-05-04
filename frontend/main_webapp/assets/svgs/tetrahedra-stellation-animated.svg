@@ -1,0 +1,1035 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 550 560" width="550" height="560" role="img" aria-labelledby="title desc">
+  <title id="title">Animated compound of ten tetrahedra stellation</title>
+  <desc id="desc">A minimal transparent animation of a stellated tetrahedra compound assembling face by face.</desc>
+  <defs>
+    <style>
+      .face { stroke: #80413D; stroke-width: 0.85; stroke-opacity: 0.6; stroke-linejoin: round; transform-box: fill-box; transform-origin: center; }
+      .sheen { fill: #FEF4B5; stroke: #D7FEFF; stroke-width: 0.7; stroke-opacity: 0.6; stroke-linejoin: round; transform-box: fill-box; transform-origin: center; }
+      .wire { fill: none; stroke: #818251; stroke-width: 1.4; stroke-opacity: 0.75; stroke-linejoin: round; stroke-linecap: round; }
+    </style>
+  </defs>
+  <g id="compound">
+    <animateTransform attributeName="transform" type="rotate" from="-1 275 280" to="359 275 280" dur="48s" repeatCount="indefinite"/>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="200.124,106.619 209.116,120.157 216.809,121.836 273.624,6.119 200.124,106.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="7.374,366.869 103.863,307.197 81.071,268.029 7.374,366.869" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.01s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.01s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="7.374,366.869 80.716,381.306 88.427,356.62 7.374,366.869" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.02s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.02s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="284.811,420.783 391.374,440.369 304.254,375.029 284.811,420.783" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.04s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.04s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="326.874,324.869 391.374,440.369 359.188,321.996 326.874,324.869" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.05s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.05s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="264.319,132.208 305.872,126.973 273.624,6.119 264.319,132.208" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.06s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.06s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="297.841,43.217 305.574,55.064 314.874,24.119 297.841,43.217" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.07s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.07s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="314.874,24.119 326.835,87.634 344.124,114.119 365.88,113.885 314.874,24.119" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.08s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.08s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="420.81,167.345 419.767,159.229 482.124,138.869 439.602,171.621 420.81,167.345" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.1s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.1s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="439.602,171.621 451.173,174.254 482.124,138.869 439.602,171.621" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.11s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.11s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="420.81,167.345 424.959,199.64 542.874,195.119 420.81,167.345" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.12s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.12s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="431.124,247.619 458.359,289.52 542.874,195.119 431.124,247.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.13s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.13s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="196.4,415.629 235.374,537.119 244.54,413.381 196.4,415.629" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.14s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.14s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="235.374,537.119 320.874,442.619 308.044,425.053 293.727,422.422 235.374,537.119" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.16s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.16s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="132.624,216.119 92.124,94.619 163.964,203.723 154.979,214.632 132.624,216.119" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.17s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.17s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="92.124,94.619 195.27,165.706 216.809,121.836 92.124,94.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.18s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.18s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="238.272,237.032 282.242,230.711 320.874,265.619 238.272,237.032" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.19s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.19s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="332.874,221.369 320.874,265.619 364.91,230.866 332.874,221.369" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.2s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.2s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="21.624,165.869 104.914,192.883 103.158,179.397 21.624,165.869" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.22s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.22s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="21.624,165.869 109.697,229.637 104.914,192.883 21.624,165.869" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.23s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.23s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="238.272,237.032 241.374,267.869 320.874,265.619 238.272,237.032" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.24s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.24s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="320.874,265.619 346.453,275.157 364.91,230.866 320.874,265.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.25s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.25s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="359.188,321.996 373.374,342.869 391.374,440.369 359.188,321.996" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.26s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.26s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="7.374,366.869 79.502,385.19 80.716,381.306 7.374,366.869" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.28s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.28s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="412.463,371.396 416.532,358.089 528.624,397.619 412.463,371.396" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.29s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.29s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="416.532,358.089 528.624,397.619 426.297,325.333 416.532,358.089" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.3s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.3s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="470.874,290.369 458.359,289.52 528.624,397.619 470.874,290.369" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.31s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.31s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="200.655,303.033 233.484,292.816 122.874,253.619 200.655,303.033" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.32s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.32s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="122.874,253.619 233.484,292.816 241.374,267.869 122.874,253.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.34s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.34s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="122.874,253.619 206.983,226.203 175.321,189.931 122.874,253.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.35s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.35s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="122.874,253.619 125.874,306.869 152.883,312.496 122.874,253.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.36s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.36s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="164.534,335.354 68.124,421.619 181.031,367.721 164.534,335.354" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.37s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.37s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="158.821,324.146 164.534,335.354 68.124,421.619 158.821,324.146" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.38s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.38s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="93.716,339.686 112.304,333.834 68.124,421.619 93.716,339.686" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.4s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.4s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="318.053,172.621 318.825,198.1 413.874,113.369 318.053,172.621" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.41s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.41s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="318.825,198.1 332.874,221.369 413.874,113.369 318.825,198.1" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.42s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.42s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="277.374,308.369 308.845,344.809 320.874,265.619 277.374,308.369" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.43s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.43s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="308.845,344.809 326.874,324.869 320.874,265.619 308.845,344.809" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.44s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.44s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="384.366,215.511 426.305,210.116 413.874,113.369 384.366,215.511" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.46s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.46s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="350.49,455.122 360.607,441.352 391.374,440.369 395.324,427.451 458.874,467.369 350.49,455.122" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.47s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.47s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="431.081,410.028 458.874,467.369 451.196,407.47 431.081,410.028" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.48s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.48s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="306.695,458.291 278.124,553.619 289.939,476.81 306.695,458.291" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.49s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.49s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="269.524,499.374 278.124,553.619 289.939,476.81 269.524,499.374" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.5s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.5s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="68.124,421.619 177.624,435.869 190.353,415.912 68.124,421.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.52s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.52s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="305.872,126.973 312.624,126.123 273.624,6.119 305.872,126.973" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.53s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.53s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="413.794,402.467 420.023,411.436 528.624,397.619 413.794,402.467" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.54s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.54s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="334.407,123.379 413.874,113.369 344.124,114.119 334.407,123.379" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.55s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.55s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="92.124,94.619 209.116,120.157 200.124,106.619 92.124,94.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.56s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.56s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="216.809,121.836 264.319,132.208 273.624,6.119 216.809,121.836" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.58s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.58s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="273.624,6.119 312.624,126.123 334.407,123.379 344.124,114.119 273.624,6.119" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.59s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.59s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="305.574,55.064 315.592,70.411 314.874,24.119 305.574,55.064" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.6s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.6s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="315.592,70.411 326.835,87.634 314.874,24.119 315.592,70.411" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.61s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.61s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="305.872,126.973 318.053,172.621 413.874,113.369 305.872,126.973" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.62s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.62s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="332.874,221.369 364.91,230.866 413.874,113.369 332.874,221.369" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.64s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.64s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="364.91,230.866 384.366,215.511 413.874,113.369 364.91,230.866" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.65s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.65s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="416.305,132.289 419.767,159.229 482.124,138.869 416.305,132.289" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.66s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.66s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="451.173,174.254 469.879,178.51 482.124,138.869 451.173,174.254" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.67s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.67s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="469.879,178.51 475.127,179.705 482.124,138.869 469.879,178.51" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.68s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.68s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="426.305,210.116 431.124,247.619 542.874,195.119 426.305,210.116" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.7s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.7s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="424.959,199.64 426.305,210.116 542.874,195.119 424.959,199.64" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.71s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.71s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="458.359,289.52 470.874,290.369 542.874,195.119 458.359,289.52" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.72s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.72s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="426.297,325.333 458.359,289.52 528.624,397.619 426.297,325.333" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.73s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.73s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="402.821,402.93 528.624,397.619 412.463,371.396 402.821,402.93" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.74s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.74s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="431.081,410.028 420.023,411.436 458.874,467.369 431.081,410.028" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.76s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.76s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="395.324,427.451 399.419,414.057 420.023,411.436 458.874,467.369 395.324,427.451" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.77s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.77s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="278.124,553.619 350.49,455.122 313.358,450.926 306.695,458.291 278.124,553.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.78s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.78s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="308.044,425.053 320.874,442.619 391.374,440.369 308.044,425.053" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.79s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.79s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="304.254,375.029 308.845,344.809 391.374,440.369 304.254,375.029" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.8s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.8s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="308.845,344.809 391.374,440.369 326.874,324.869 308.845,344.809" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.82s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.82s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="373.374,342.869 391.374,440.369 416.532,358.089 373.374,342.869" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.83s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.83s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="359.188,321.996 326.874,324.869 320.874,265.619 359.188,321.996" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.84s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.84s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="320.874,265.619 346.453,275.157 359.188,321.996 320.874,265.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.85s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.85s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="233.484,292.816 277.374,308.369 320.874,265.619 233.484,292.816" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.86s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.86s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="241.374,267.869 233.484,292.816 320.874,265.619 241.374,267.869" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.88s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.88s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="282.242,230.711 320.874,265.619 318.825,198.1 282.242,230.711" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.89s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.89s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="318.825,198.1 332.874,221.369 320.874,265.619 318.825,198.1" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.9s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.9s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="122.874,253.619 241.374,267.869 238.272,237.032 122.874,253.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.91s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.91s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="122.874,253.619 238.272,237.032 206.983,226.203 122.874,253.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.92s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.92s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="92.124,94.619 175.321,189.931 195.27,165.706 92.124,94.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.94s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.94s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="92.124,94.619 163.964,203.723 175.321,189.931 92.124,94.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.95s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.95s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="235.374,537.119 293.727,422.422 284.811,420.783 235.374,537.119" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.96s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.96s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="244.54,413.381 235.374,537.119 284.811,420.783 244.54,413.381" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.97s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.97s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="252.84,517.814 278.124,553.619 257.442,512.729 252.84,517.814" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="0.98s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="0.98s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="257.442,512.729 278.124,553.619 269.524,499.374 257.442,512.729" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="177.624,435.869 235.374,537.119 196.4,415.629 190.353,415.912 177.624,435.869" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.01s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.01s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="181.031,367.721 196.4,415.629 68.124,421.619 181.031,367.721" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.02s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.02s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="134.914,430.311 135.624,448.619 152.165,432.556 134.914,430.311" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.03s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.03s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="152.165,432.556 177.624,435.869 183.754,446.617 135.624,448.619 152.165,432.556" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.04s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.04s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="68.124,421.619 158.821,324.146 152.883,312.496 125.874,306.869 68.124,421.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.06s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.06s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="164.534,335.354 200.655,303.033 122.874,253.619 164.534,335.354" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.07s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.07s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="7.374,366.869 88.427,356.62 93.716,339.686 7.374,366.869" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.08s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.08s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="7.374,366.869 93.716,339.686 103.863,307.197 7.374,366.869" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.09s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.09s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="81.071,268.029 109.697,229.637 21.624,165.869 81.071,268.029" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.1s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.1s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="21.624,165.869 103.158,179.397 100.012,155.221 21.624,165.869" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.12s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.12s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="132.624,216.119 154.979,214.632 122.874,253.619 132.624,216.119" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.13s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.13s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="104.914,192.883 127.299,200.144 92.124,94.619 104.914,192.883" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.14s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.14s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="175.321,189.931 206.983,226.203 258.624,209.369 195.27,165.706 175.321,189.931" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.15s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.15s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="195.27,165.706 216.809,121.836 264.319,132.208 258.624,209.369 195.27,165.706" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.16s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.16s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="264.319,132.208 258.624,209.369 318.053,172.621 305.872,126.973 264.319,132.208" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.18s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.18s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="206.983,226.203 238.272,237.032 282.242,230.711 258.624,209.369 206.983,226.203" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.19s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.19s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="258.624,209.369 282.242,230.711 318.825,198.1 318.053,172.621 258.624,209.369" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.2s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.2s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="93.716,339.686 112.304,333.834 125.874,306.869 125.151,294.033 103.863,307.197 93.716,339.686" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.21s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.21s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="81.071,268.029 103.863,307.197 125.151,294.033 122.874,253.619 126.034,241.466 109.697,229.637 81.071,268.029" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.22s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.22s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="104.914,192.883 127.299,200.144 132.624,216.119 126.034,241.466 109.697,229.637 104.914,192.883" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.24s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.24s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="320.874,442.619 313.358,450.926 350.49,455.122 360.607,441.352 320.874,442.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.25s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.25s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="399.419,414.057 420.023,411.436 413.794,402.467 402.821,402.93 399.419,414.057" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.26s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.26s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="426.297,325.333 416.532,358.089 373.374,342.869 365.124,282.119 426.297,325.333" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.27s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.27s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="359.188,321.996 373.374,342.869 365.124,282.119 346.453,275.157 359.188,321.996" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.28s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.28s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="346.453,275.157 365.124,282.119 384.366,215.511 364.91,230.866 346.453,275.157" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.3s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.3s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="365.124,282.119 426.297,325.333 458.359,289.52 431.124,247.619 365.124,282.119" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.31s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.31s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="365.124,282.119 431.124,247.619 426.305,210.116 384.366,215.511 365.124,282.119" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.32s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.32s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="181.031,367.721 196.4,415.629 244.54,413.381 250.374,334.619 181.031,367.721" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.33s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.33s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#B75D57" fill-opacity="0.34" points="244.54,413.381 284.811,420.783 304.254,375.029 250.374,334.619 244.54,413.381" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.34s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.34s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="250.374,334.619 277.374,308.369 308.845,344.809 304.254,375.029 250.374,334.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.36s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.36s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#818251" fill-opacity="0.34" points="250.374,334.619 200.655,303.033 233.484,292.816 277.374,308.369 250.374,334.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.37s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.37s" fill="freeze"/>
+    </polyline>
+    <polyline class="face" fill="#80413D" fill-opacity="0.34" points="164.534,335.354 181.031,367.721 250.374,334.619 200.655,303.033 164.534,335.354" opacity="0">
+      <animate attributeName="opacity" values="0;0.58;0.5" keyTimes="0;0.65;1" dur="1.1s" begin="1.38s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="scale" values="0.99;1.004;1" dur="1.4s" begin="1.38s" fill="freeze"/>
+    </polyline>
+  </g>
+  <g id="reflections">
+    <animateTransform attributeName="transform" type="rotate" from="-1 275 280" to="359 275 280" dur="48s" repeatCount="indefinite"/>
+    <polyline class="sheen" fill="#FEF4B5" fill-opacity="0.16" points="200.124,106.619 209.116,120.157 216.809,121.836 273.624,6.119 200.124,106.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7s" begin="0.4s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#FEF4B5" fill-opacity="0.16" points="326.874,324.869 391.374,440.369 359.188,321.996 326.874,324.869" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="8.6s" begin="0.47s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#FEF4B5" fill-opacity="0.16" points="297.841,43.217 305.574,55.064 314.874,24.119 297.841,43.217" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7.4s" begin="0.51s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#D7FEFF" fill-opacity="0.16" points="431.124,247.619 458.359,289.52 542.874,195.119 431.124,247.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7.4s" begin="0.6s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#D7FEFF" fill-opacity="0.16" points="92.124,94.619 195.27,165.706 216.809,121.836 92.124,94.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7s" begin="0.67s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#FEF4B5" fill-opacity="0.16" points="359.188,321.996 373.374,342.869 391.374,440.369 359.188,321.996" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7.8s" begin="0.8s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#D7FEFF" fill-opacity="0.16" points="7.374,366.869 79.502,385.19 80.716,381.306 7.374,366.869" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="8.2s" begin="0.81s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#FEF4B5" fill-opacity="0.16" points="470.874,290.369 458.359,289.52 528.624,397.619 470.874,290.369" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7.4s" begin="0.87s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#D7FEFF" fill-opacity="0.16" points="93.716,339.686 112.304,333.834 68.124,421.619 93.716,339.686" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="8.2s" begin="0.99s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#D7FEFF" fill-opacity="0.16" points="308.845,344.809 326.874,324.869 320.874,265.619 308.845,344.809" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7.8s" begin="1.07s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#FEF4B5" fill-opacity="0.16" points="431.081,410.028 458.874,467.369 451.196,407.47 431.081,410.028" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7s" begin="1.12s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#FEF4B5" fill-opacity="0.16" points="305.872,126.973 312.624,126.123 273.624,6.119 305.872,126.973" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="8.6s" begin="1.19s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#FEF4B5" fill-opacity="0.16" points="216.809,121.836 264.319,132.208 273.624,6.119 216.809,121.836" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="8.2s" begin="1.26s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#D7FEFF" fill-opacity="0.16" points="416.305,132.289 419.767,159.229 482.124,138.869 416.305,132.289" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7s" begin="1.39s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#D7FEFF" fill-opacity="0.16" points="469.879,178.51 475.127,179.705 482.124,138.869 469.879,178.51" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7.8s" begin="1.43s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#D7FEFF" fill-opacity="0.16" points="424.959,199.64 426.305,210.116 542.874,195.119 424.959,199.64" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="8.6s" begin="1.46s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#FEF4B5" fill-opacity="0.16" points="308.044,425.053 320.874,442.619 391.374,440.369 308.044,425.053" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7.4s" begin="1.59s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#FEF4B5" fill-opacity="0.16" points="359.188,321.996 326.874,324.869 320.874,265.619 359.188,321.996" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7s" begin="1.66s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#FEF4B5" fill-opacity="0.16" points="282.242,230.711 320.874,265.619 318.825,198.1 282.242,230.711" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="8.6s" begin="1.73s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#D7FEFF" fill-opacity="0.16" points="122.874,253.619 238.272,237.032 206.983,226.203 122.874,253.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7.8s" begin="1.79s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#D7FEFF" fill-opacity="0.16" points="244.54,413.381 235.374,537.119 284.811,420.783 244.54,413.381" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7.4s" begin="1.86s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#FEF4B5" fill-opacity="0.16" points="68.124,421.619 158.821,324.146 152.883,312.496 125.874,306.869 68.124,421.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="8.2s" begin="1.98s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#D7FEFF" fill-opacity="0.16" points="7.374,366.869 93.716,339.686 103.863,307.197 7.374,366.869" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7.4s" begin="2.04s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#FEF4B5" fill-opacity="0.16" points="81.071,268.029 109.697,229.637 21.624,165.869 81.071,268.029" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7.8s" begin="2.06s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#D7FEFF" fill-opacity="0.16" points="206.983,226.203 238.272,237.032 282.242,230.711 258.624,209.369 206.983,226.203" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="8.6s" begin="2.18s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#D7FEFF" fill-opacity="0.16" points="104.914,192.883 127.299,200.144 132.624,216.119 126.034,241.466 109.697,229.637 104.914,192.883" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="8.2s" begin="2.25s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#FEF4B5" fill-opacity="0.16" points="346.453,275.157 365.124,282.119 384.366,215.511 364.91,230.866 346.453,275.157" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="8.2s" begin="2.34s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#FEF4B5" fill-opacity="0.16" points="365.124,282.119 431.124,247.619 426.305,210.116 384.366,215.511 365.124,282.119" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="7s" begin="2.38s" repeatCount="indefinite"/>
+    </polyline>
+    <polyline class="sheen" fill="#FEF4B5" fill-opacity="0.16" points="250.374,334.619 200.655,303.033 233.484,292.816 277.374,308.369 250.374,334.619" opacity="0">
+      <animate attributeName="opacity" values="0;0.34;0.1;0.28;0.12" dur="8.6s" begin="2.45s" repeatCount="indefinite"/>
+    </polyline>
+  </g>
+  <g id="wireframe" opacity="0.9">
+    <animateTransform attributeName="transform" type="rotate" from="-1 275 280" to="359 275 280" dur="48s" repeatCount="indefinite"/>
+    <polyline class="wire" points="200.124,106.619 209.116,120.157 216.809,121.836 273.624,6.119 200.124,106.619" opacity="0.16" stroke-dasharray="277.55" stroke-dashoffset="277.55">
+      <animate attributeName="stroke-dashoffset" from="277.55" to="0" dur="1.2s" begin="1.3s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.3s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="7.374,366.869 103.863,307.197 81.071,268.029 7.374,366.869" opacity="0.16" stroke-dasharray="282.06" stroke-dashoffset="282.06">
+      <animate attributeName="stroke-dashoffset" from="282.06" to="0" dur="1.2s" begin="1.31s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.31s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="7.374,366.869 80.716,381.306 88.427,356.62 7.374,366.869" opacity="0.16" stroke-dasharray="182.31" stroke-dashoffset="182.31">
+      <animate attributeName="stroke-dashoffset" from="182.31" to="0" dur="1.2s" begin="1.31s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.31s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="284.811,420.783 391.374,440.369 304.254,375.029 284.811,420.783" opacity="0.16" stroke-dasharray="266.96" stroke-dashoffset="266.96">
+      <animate attributeName="stroke-dashoffset" from="266.96" to="0" dur="1.2s" begin="1.32s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.32s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="326.874,324.869 391.374,440.369 359.188,321.996 326.874,324.869" opacity="0.16" stroke-dasharray="287.4" stroke-dashoffset="287.4">
+      <animate attributeName="stroke-dashoffset" from="287.4" to="0" dur="1.2s" begin="1.32s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.32s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="264.319,132.208 305.872,126.973 273.624,6.119 264.319,132.208" opacity="0.16" stroke-dasharray="293.4" stroke-dashoffset="293.4">
+      <animate attributeName="stroke-dashoffset" from="293.4" to="0" dur="1.2s" begin="1.33s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.33s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="297.841,43.217 305.574,55.064 314.874,24.119 297.841,43.217" opacity="0.16" stroke-dasharray="72.05" stroke-dashoffset="72.05">
+      <animate attributeName="stroke-dashoffset" from="72.05" to="0" dur="1.2s" begin="1.34s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.34s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="314.874,24.119 326.835,87.634 344.124,114.119 365.88,113.885 314.874,24.119" opacity="0.16" stroke-dasharray="221.26" stroke-dashoffset="221.26">
+      <animate attributeName="stroke-dashoffset" from="221.26" to="0" dur="1.2s" begin="1.34s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.34s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="420.81,167.345 419.767,159.229 482.124,138.869 439.602,171.621 420.81,167.345" opacity="0.16" stroke-dasharray="146.72" stroke-dashoffset="146.72">
+      <animate attributeName="stroke-dashoffset" from="146.72" to="0" dur="1.2s" begin="1.35s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.35s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="439.602,171.621 451.173,174.254 482.124,138.869 439.602,171.621" opacity="0.16" stroke-dasharray="112.55" stroke-dashoffset="112.55">
+      <animate attributeName="stroke-dashoffset" from="112.55" to="0" dur="1.2s" begin="1.35s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.35s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="420.81,167.345 424.959,199.64 542.874,195.119 420.81,167.345" opacity="0.16" stroke-dasharray="275.75" stroke-dashoffset="275.75">
+      <animate attributeName="stroke-dashoffset" from="275.75" to="0" dur="1.2s" begin="1.36s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.36s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="431.124,247.619 458.359,289.52 542.874,195.119 431.124,247.619" opacity="0.16" stroke-dasharray="300.15" stroke-dashoffset="300.15">
+      <animate attributeName="stroke-dashoffset" from="300.15" to="0" dur="1.2s" begin="1.37s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.37s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="196.4,415.629 235.374,537.119 244.54,413.381 196.4,415.629" opacity="0.16" stroke-dasharray="299.86" stroke-dashoffset="299.86">
+      <animate attributeName="stroke-dashoffset" from="299.86" to="0" dur="1.2s" begin="1.37s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.37s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="235.374,537.119 320.874,442.619 308.044,425.053 293.727,422.422 235.374,537.119" opacity="0.16" stroke-dasharray="292.44" stroke-dashoffset="292.44">
+      <animate attributeName="stroke-dashoffset" from="292.44" to="0" dur="1.2s" begin="1.38s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.38s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="132.624,216.119 92.124,94.619 163.964,203.723 154.979,214.632 132.624,216.119" opacity="0.16" stroke-dasharray="295.24" stroke-dashoffset="295.24">
+      <animate attributeName="stroke-dashoffset" from="295.24" to="0" dur="1.2s" begin="1.38s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.38s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="92.124,94.619 195.27,165.706 216.809,121.836 92.124,94.619" opacity="0.16" stroke-dasharray="301.76" stroke-dashoffset="301.76">
+      <animate attributeName="stroke-dashoffset" from="301.76" to="0" dur="1.2s" begin="1.39s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.39s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="238.272,237.032 282.242,230.711 320.874,265.619 238.272,237.032" opacity="0.16" stroke-dasharray="183.9" stroke-dashoffset="183.9">
+      <animate attributeName="stroke-dashoffset" from="183.9" to="0" dur="1.2s" begin="1.4s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.4s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="332.874,221.369 320.874,265.619 364.91,230.866 332.874,221.369" opacity="0.16" stroke-dasharray="135.36" stroke-dashoffset="135.36">
+      <animate attributeName="stroke-dashoffset" from="135.36" to="0" dur="1.2s" begin="1.4s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.4s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="21.624,165.869 104.914,192.883 103.158,179.397 21.624,165.869" opacity="0.16" stroke-dasharray="183.81" stroke-dashoffset="183.81">
+      <animate attributeName="stroke-dashoffset" from="183.81" to="0" dur="1.2s" begin="1.41s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.41s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="21.624,165.869 109.697,229.637 104.914,192.883 21.624,165.869" opacity="0.16" stroke-dasharray="233.36" stroke-dashoffset="233.36">
+      <animate attributeName="stroke-dashoffset" from="233.36" to="0" dur="1.2s" begin="1.41s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.41s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="238.272,237.032 241.374,267.869 320.874,265.619 238.272,237.032" opacity="0.16" stroke-dasharray="197.93" stroke-dashoffset="197.93">
+      <animate attributeName="stroke-dashoffset" from="197.93" to="0" dur="1.2s" begin="1.42s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.42s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="320.874,265.619 346.453,275.157 364.91,230.866 320.874,265.619" opacity="0.16" stroke-dasharray="131.38" stroke-dashoffset="131.38">
+      <animate attributeName="stroke-dashoffset" from="131.38" to="0" dur="1.2s" begin="1.43s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.43s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="359.188,321.996 373.374,342.869 391.374,440.369 359.188,321.996" opacity="0.16" stroke-dasharray="247.06" stroke-dashoffset="247.06">
+      <animate attributeName="stroke-dashoffset" from="247.06" to="0" dur="1.2s" begin="1.43s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.43s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="7.374,366.869 79.502,385.19 80.716,381.306 7.374,366.869" opacity="0.16" stroke-dasharray="153.24" stroke-dashoffset="153.24">
+      <animate attributeName="stroke-dashoffset" from="153.24" to="0" dur="1.2s" begin="1.44s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.44s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="412.463,371.396 416.532,358.089 528.624,397.619 412.463,371.396" opacity="0.16" stroke-dasharray="251.86" stroke-dashoffset="251.86">
+      <animate attributeName="stroke-dashoffset" from="251.86" to="0" dur="1.2s" begin="1.44s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.44s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="416.532,358.089 528.624,397.619 426.297,325.333 416.532,358.089" opacity="0.16" stroke-dasharray="278.32" stroke-dashoffset="278.32">
+      <animate attributeName="stroke-dashoffset" from="278.32" to="0" dur="1.2s" begin="1.45s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.45s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="470.874,290.369 458.359,289.52 528.624,397.619 470.874,290.369" opacity="0.16" stroke-dasharray="263.28" stroke-dashoffset="263.28">
+      <animate attributeName="stroke-dashoffset" from="263.28" to="0" dur="1.2s" begin="1.46s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.46s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="200.655,303.033 233.484,292.816 122.874,253.619 200.655,303.033" opacity="0.16" stroke-dasharray="243.88" stroke-dashoffset="243.88">
+      <animate attributeName="stroke-dashoffset" from="243.88" to="0" dur="1.2s" begin="1.46s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.46s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="122.874,253.619 233.484,292.816 241.374,267.869 122.874,253.619" opacity="0.16" stroke-dasharray="262.87" stroke-dashoffset="262.87">
+      <animate attributeName="stroke-dashoffset" from="262.87" to="0" dur="1.2s" begin="1.47s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.47s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="122.874,253.619 206.983,226.203 175.321,189.931 122.874,253.619" opacity="0.16" stroke-dasharray="219.12" stroke-dashoffset="219.12">
+      <animate attributeName="stroke-dashoffset" from="219.12" to="0" dur="1.2s" begin="1.47s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.47s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="122.874,253.619 125.874,306.869 152.883,312.496 122.874,253.619" opacity="0.16" stroke-dasharray="147.01" stroke-dashoffset="147.01">
+      <animate attributeName="stroke-dashoffset" from="147.01" to="0" dur="1.2s" begin="1.48s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.48s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="164.534,335.354 68.124,421.619 181.031,367.721 164.534,335.354" opacity="0.16" stroke-dasharray="290.81" stroke-dashoffset="290.81">
+      <animate attributeName="stroke-dashoffset" from="290.81" to="0" dur="1.2s" begin="1.49s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.49s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="158.821,324.146 164.534,335.354 68.124,421.619 158.821,324.146" opacity="0.16" stroke-dasharray="275.09" stroke-dashoffset="275.09">
+      <animate attributeName="stroke-dashoffset" from="275.09" to="0" dur="1.2s" begin="1.49s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.49s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="93.716,339.686 112.304,333.834 68.124,421.619 93.716,339.686" opacity="0.16" stroke-dasharray="203.6" stroke-dashoffset="203.6">
+      <animate attributeName="stroke-dashoffset" from="203.6" to="0" dur="1.2s" begin="1.5s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.5s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="318.053,172.621 318.825,198.1 413.874,113.369 318.053,172.621" opacity="0.16" stroke-dasharray="265.48" stroke-dashoffset="265.48">
+      <animate attributeName="stroke-dashoffset" from="265.48" to="0" dur="1.2s" begin="1.5s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.5s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="318.825,198.1 332.874,221.369 413.874,113.369 318.825,198.1" opacity="0.16" stroke-dasharray="289.51" stroke-dashoffset="289.51">
+      <animate attributeName="stroke-dashoffset" from="289.51" to="0" dur="1.2s" begin="1.51s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.51s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="277.374,308.369 308.845,344.809 320.874,265.619 277.374,308.369" opacity="0.16" stroke-dasharray="189.24" stroke-dashoffset="189.24">
+      <animate attributeName="stroke-dashoffset" from="189.24" to="0" dur="1.2s" begin="1.52s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.52s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="308.845,344.809 326.874,324.869 320.874,265.619 308.845,344.809" opacity="0.16" stroke-dasharray="166.53" stroke-dashoffset="166.53">
+      <animate attributeName="stroke-dashoffset" from="166.53" to="0" dur="1.2s" begin="1.52s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.52s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="384.366,215.511 426.305,210.116 413.874,113.369 384.366,215.511" opacity="0.16" stroke-dasharray="246.15" stroke-dashoffset="246.15">
+      <animate attributeName="stroke-dashoffset" from="246.15" to="0" dur="1.2s" begin="1.53s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.53s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="350.49,455.122 360.607,441.352 391.374,440.369 395.324,427.451 458.874,467.369 350.49,455.122" opacity="0.16" stroke-dasharray="245.5" stroke-dashoffset="245.5">
+      <animate attributeName="stroke-dashoffset" from="245.5" to="0" dur="1.2s" begin="1.53s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.53s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="431.081,410.028 458.874,467.369 451.196,407.47 431.081,410.028" opacity="0.16" stroke-dasharray="144.39" stroke-dashoffset="144.39">
+      <animate attributeName="stroke-dashoffset" from="144.39" to="0" dur="1.2s" begin="1.54s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.54s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="306.695,458.291 278.124,553.619 289.939,476.81 306.695,458.291" opacity="0.16" stroke-dasharray="202.2" stroke-dashoffset="202.2">
+      <animate attributeName="stroke-dashoffset" from="202.2" to="0" dur="1.2s" begin="1.55s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.55s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="269.524,499.374 278.124,553.619 289.939,476.81 269.524,499.374" opacity="0.16" stroke-dasharray="163.06" stroke-dashoffset="163.06">
+      <animate attributeName="stroke-dashoffset" from="163.06" to="0" dur="1.2s" begin="1.55s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.55s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="68.124,421.619 177.624,435.869 190.353,415.912 68.124,421.619" opacity="0.16" stroke-dasharray="256.46" stroke-dashoffset="256.46">
+      <animate attributeName="stroke-dashoffset" from="256.46" to="0" dur="1.2s" begin="1.56s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.56s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="305.872,126.973 312.624,126.123 273.624,6.119 305.872,126.973" opacity="0.16" stroke-dasharray="258.07" stroke-dashoffset="258.07">
+      <animate attributeName="stroke-dashoffset" from="258.07" to="0" dur="1.2s" begin="1.56s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.56s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="413.794,402.467 420.023,411.436 528.624,397.619 413.794,402.467" opacity="0.16" stroke-dasharray="235.33" stroke-dashoffset="235.33">
+      <animate attributeName="stroke-dashoffset" from="235.33" to="0" dur="1.2s" begin="1.57s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.57s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="334.407,123.379 413.874,113.369 344.124,114.119 334.407,123.379" opacity="0.16" stroke-dasharray="163.27" stroke-dashoffset="163.27">
+      <animate attributeName="stroke-dashoffset" from="163.27" to="0" dur="1.2s" begin="1.58s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.58s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="92.124,94.619 209.116,120.157 200.124,106.619 92.124,94.619" opacity="0.16" stroke-dasharray="244.66" stroke-dashoffset="244.66">
+      <animate attributeName="stroke-dashoffset" from="244.66" to="0" dur="1.2s" begin="1.58s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.58s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="216.809,121.836 264.319,132.208 273.624,6.119 216.809,121.836" opacity="0.16" stroke-dasharray="303.97" stroke-dashoffset="303.97">
+      <animate attributeName="stroke-dashoffset" from="303.97" to="0" dur="1.2s" begin="1.59s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.59s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="273.624,6.119 312.624,126.123 334.407,123.379 344.124,114.119 273.624,6.119" opacity="0.16" stroke-dasharray="290.53" stroke-dashoffset="290.53">
+      <animate attributeName="stroke-dashoffset" from="290.53" to="0" dur="1.2s" begin="1.59s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.59s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="305.574,55.064 315.592,70.411 314.874,24.119 305.574,55.064" opacity="0.16" stroke-dasharray="96.94" stroke-dashoffset="96.94">
+      <animate attributeName="stroke-dashoffset" from="96.94" to="0" dur="1.2s" begin="1.6s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.6s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="315.592,70.411 326.835,87.634 314.874,24.119 315.592,70.411" opacity="0.16" stroke-dasharray="131.5" stroke-dashoffset="131.5">
+      <animate attributeName="stroke-dashoffset" from="131.5" to="0" dur="1.2s" begin="1.61s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.61s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="305.872,126.973 318.053,172.621 413.874,113.369 305.872,126.973" opacity="0.16" stroke-dasharray="268.76" stroke-dashoffset="268.76">
+      <animate attributeName="stroke-dashoffset" from="268.76" to="0" dur="1.2s" begin="1.61s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.61s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="332.874,221.369 364.91,230.866 413.874,113.369 332.874,221.369" opacity="0.16" stroke-dasharray="295.71" stroke-dashoffset="295.71">
+      <animate attributeName="stroke-dashoffset" from="295.71" to="0" dur="1.2s" begin="1.62s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.62s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="364.91,230.866 384.366,215.511 413.874,113.369 364.91,230.866" opacity="0.16" stroke-dasharray="258.4" stroke-dashoffset="258.4">
+      <animate attributeName="stroke-dashoffset" from="258.4" to="0" dur="1.2s" begin="1.62s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.62s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="416.305,132.289 419.767,159.229 482.124,138.869 416.305,132.289" opacity="0.16" stroke-dasharray="158.91" stroke-dashoffset="158.91">
+      <animate attributeName="stroke-dashoffset" from="158.91" to="0" dur="1.2s" begin="1.63s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.63s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="451.173,174.254 469.879,178.51 482.124,138.869 451.173,174.254" opacity="0.16" stroke-dasharray="107.68" stroke-dashoffset="107.68">
+      <animate attributeName="stroke-dashoffset" from="107.68" to="0" dur="1.2s" begin="1.64s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.64s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="469.879,178.51 475.127,179.705 482.124,138.869 469.879,178.51" opacity="0.16" stroke-dasharray="88.3" stroke-dashoffset="88.3">
+      <animate attributeName="stroke-dashoffset" from="88.3" to="0" dur="1.2s" begin="1.64s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.64s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="426.305,210.116 431.124,247.619 542.874,195.119 426.305,210.116" opacity="0.16" stroke-dasharray="278.81" stroke-dashoffset="278.81">
+      <animate attributeName="stroke-dashoffset" from="278.81" to="0" dur="1.2s" begin="1.65s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.65s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="424.959,199.64 426.305,210.116 542.874,195.119 424.959,199.64" opacity="0.16" stroke-dasharray="246.09" stroke-dashoffset="246.09">
+      <animate attributeName="stroke-dashoffset" from="246.09" to="0" dur="1.2s" begin="1.65s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.65s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="458.359,289.52 470.874,290.369 542.874,195.119 458.359,289.52" opacity="0.16" stroke-dasharray="258.65" stroke-dashoffset="258.65">
+      <animate attributeName="stroke-dashoffset" from="258.65" to="0" dur="1.2s" begin="1.66s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.66s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="426.297,325.333 458.359,289.52 528.624,397.619 426.297,325.333" opacity="0.16" stroke-dasharray="302.28" stroke-dashoffset="302.28">
+      <animate attributeName="stroke-dashoffset" from="302.28" to="0" dur="1.2s" begin="1.67s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.67s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="402.821,402.93 528.624,397.619 412.463,371.396 402.821,402.93" opacity="0.16" stroke-dasharray="277.97" stroke-dashoffset="277.97">
+      <animate attributeName="stroke-dashoffset" from="277.97" to="0" dur="1.2s" begin="1.67s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.67s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="431.081,410.028 420.023,411.436 458.874,467.369 431.081,410.028" opacity="0.16" stroke-dasharray="142.97" stroke-dashoffset="142.97">
+      <animate attributeName="stroke-dashoffset" from="142.97" to="0" dur="1.2s" begin="1.68s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.68s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="395.324,427.451 399.419,414.057 420.023,411.436 458.874,467.369 395.324,427.451" opacity="0.16" stroke-dasharray="177.93" stroke-dashoffset="177.93">
+      <animate attributeName="stroke-dashoffset" from="177.93" to="0" dur="1.2s" begin="1.68s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.68s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="278.124,553.619 350.49,455.122 313.358,450.926 306.695,458.291 278.124,553.619" opacity="0.16" stroke-dasharray="269.04" stroke-dashoffset="269.04">
+      <animate attributeName="stroke-dashoffset" from="269.04" to="0" dur="1.2s" begin="1.69s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.69s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="308.044,425.053 320.874,442.619 391.374,440.369 308.044,425.053" opacity="0.16" stroke-dasharray="177.01" stroke-dashoffset="177.01">
+      <animate attributeName="stroke-dashoffset" from="177.01" to="0" dur="1.2s" begin="1.7s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.7s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="304.254,375.029 308.845,344.809 391.374,440.369 304.254,375.029" opacity="0.16" stroke-dasharray="265.73" stroke-dashoffset="265.73">
+      <animate attributeName="stroke-dashoffset" from="265.73" to="0" dur="1.2s" begin="1.7s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.7s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="308.845,344.809 391.374,440.369 326.874,324.869 308.845,344.809" opacity="0.16" stroke-dasharray="285.44" stroke-dashoffset="285.44">
+      <animate attributeName="stroke-dashoffset" from="285.44" to="0" dur="1.2s" begin="1.71s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.71s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="373.374,342.869 391.374,440.369 416.532,358.089 373.374,342.869" opacity="0.16" stroke-dasharray="230.95" stroke-dashoffset="230.95">
+      <animate attributeName="stroke-dashoffset" from="230.95" to="0" dur="1.2s" begin="1.71s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.71s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="359.188,321.996 326.874,324.869 320.874,265.619 359.188,321.996" opacity="0.16" stroke-dasharray="160.16" stroke-dashoffset="160.16">
+      <animate attributeName="stroke-dashoffset" from="160.16" to="0" dur="1.2s" begin="1.72s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.72s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="320.874,265.619 346.453,275.157 359.188,321.996 320.874,265.619" opacity="0.16" stroke-dasharray="144" stroke-dashoffset="144">
+      <animate attributeName="stroke-dashoffset" from="144" to="0" dur="1.2s" begin="1.73s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.73s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="233.484,292.816 277.374,308.369 320.874,265.619 233.484,292.816" opacity="0.16" stroke-dasharray="199.08" stroke-dashoffset="199.08">
+      <animate attributeName="stroke-dashoffset" from="199.08" to="0" dur="1.2s" begin="1.73s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.73s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="241.374,267.869 233.484,292.816 320.874,265.619 241.374,267.869" opacity="0.16" stroke-dasharray="197.22" stroke-dashoffset="197.22">
+      <animate attributeName="stroke-dashoffset" from="197.22" to="0" dur="1.2s" begin="1.74s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.74s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="282.242,230.711 320.874,265.619 318.825,198.1 282.242,230.711" opacity="0.16" stroke-dasharray="168.63" stroke-dashoffset="168.63">
+      <animate attributeName="stroke-dashoffset" from="168.63" to="0" dur="1.2s" begin="1.74s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.74s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="318.825,198.1 332.874,221.369 320.874,265.619 318.825,198.1" opacity="0.16" stroke-dasharray="140.58" stroke-dashoffset="140.58">
+      <animate attributeName="stroke-dashoffset" from="140.58" to="0" dur="1.2s" begin="1.75s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.75s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="122.874,253.619 241.374,267.869 238.272,237.032 122.874,253.619" opacity="0.16" stroke-dasharray="266.93" stroke-dashoffset="266.93">
+      <animate attributeName="stroke-dashoffset" from="266.93" to="0" dur="1.2s" begin="1.76s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.76s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="122.874,253.619 238.272,237.032 206.983,226.203 122.874,253.619" opacity="0.16" stroke-dasharray="238.16" stroke-dashoffset="238.16">
+      <animate attributeName="stroke-dashoffset" from="238.16" to="0" dur="1.2s" begin="1.76s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.76s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="92.124,94.619 175.321,189.931 195.27,165.706 92.124,94.619" opacity="0.16" stroke-dasharray="283.17" stroke-dashoffset="283.17">
+      <animate attributeName="stroke-dashoffset" from="283.17" to="0" dur="1.2s" begin="1.77s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.77s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="92.124,94.619 163.964,203.723 175.321,189.931 92.124,94.619" opacity="0.16" stroke-dasharray="275.01" stroke-dashoffset="275.01">
+      <animate attributeName="stroke-dashoffset" from="275.01" to="0" dur="1.2s" begin="1.77s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.77s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="235.374,537.119 293.727,422.422 284.811,420.783 235.374,537.119" opacity="0.16" stroke-dasharray="264.16" stroke-dashoffset="264.16">
+      <animate attributeName="stroke-dashoffset" from="264.16" to="0" dur="1.2s" begin="1.78s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.78s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="244.54,413.381 235.374,537.119 284.811,420.783 244.54,413.381" opacity="0.16" stroke-dasharray="291.43" stroke-dashoffset="291.43">
+      <animate attributeName="stroke-dashoffset" from="291.43" to="0" dur="1.2s" begin="1.79s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.79s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="252.84,517.814 278.124,553.619 257.442,512.729 252.84,517.814" opacity="0.16" stroke-dasharray="96.51" stroke-dashoffset="96.51">
+      <animate attributeName="stroke-dashoffset" from="96.51" to="0" dur="1.2s" begin="1.79s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.79s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="257.442,512.729 278.124,553.619 269.524,499.374 257.442,512.729" opacity="0.16" stroke-dasharray="118.75" stroke-dashoffset="118.75">
+      <animate attributeName="stroke-dashoffset" from="118.75" to="0" dur="1.2s" begin="1.8s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.8s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="177.624,435.869 235.374,537.119 196.4,415.629 190.353,415.912 177.624,435.869" opacity="0.16" stroke-dasharray="273.87" stroke-dashoffset="273.87">
+      <animate attributeName="stroke-dashoffset" from="273.87" to="0" dur="1.2s" begin="1.8s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.8s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="181.031,367.721 196.4,415.629 68.124,421.619 181.031,367.721" opacity="0.16" stroke-dasharray="303.84" stroke-dashoffset="303.84">
+      <animate attributeName="stroke-dashoffset" from="303.84" to="0" dur="1.2s" begin="1.81s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.81s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="134.914,430.311 135.624,448.619 152.165,432.556 134.914,430.311" opacity="0.16" stroke-dasharray="58.78" stroke-dashoffset="58.78">
+      <animate attributeName="stroke-dashoffset" from="58.78" to="0" dur="1.2s" begin="1.82s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.82s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="152.165,432.556 177.624,435.869 183.754,446.617 135.624,448.619 152.165,432.556" opacity="0.16" stroke-dasharray="109.28" stroke-dashoffset="109.28">
+      <animate attributeName="stroke-dashoffset" from="109.28" to="0" dur="1.2s" begin="1.82s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.82s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="68.124,421.619 158.821,324.146 152.883,312.496 125.874,306.869 68.124,421.619" opacity="0.16" stroke-dasharray="302.27" stroke-dashoffset="302.27">
+      <animate attributeName="stroke-dashoffset" from="302.27" to="0" dur="1.2s" begin="1.83s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.83s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="164.534,335.354 200.655,303.033 122.874,253.619 164.534,335.354" opacity="0.16" stroke-dasharray="232.36" stroke-dashoffset="232.36">
+      <animate attributeName="stroke-dashoffset" from="232.36" to="0" dur="1.2s" begin="1.83s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.83s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="7.374,366.869 88.427,356.62 93.716,339.686 7.374,366.869" opacity="0.16" stroke-dasharray="189.96" stroke-dashoffset="189.96">
+      <animate attributeName="stroke-dashoffset" from="189.96" to="0" dur="1.2s" begin="1.84s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.84s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="7.374,366.869 93.716,339.686 103.863,307.197 7.374,366.869" opacity="0.16" stroke-dasharray="238.01" stroke-dashoffset="238.01">
+      <animate attributeName="stroke-dashoffset" from="238.01" to="0" dur="1.2s" begin="1.85s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.85s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="81.071,268.029 109.697,229.637 21.624,165.869 81.071,268.029" opacity="0.16" stroke-dasharray="274.82" stroke-dashoffset="274.82">
+      <animate attributeName="stroke-dashoffset" from="274.82" to="0" dur="1.2s" begin="1.85s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.85s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="21.624,165.869 103.158,179.397 100.012,155.221 21.624,165.869" opacity="0.16" stroke-dasharray="186.14" stroke-dashoffset="186.14">
+      <animate attributeName="stroke-dashoffset" from="186.14" to="0" dur="1.2s" begin="1.86s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.86s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="132.624,216.119 154.979,214.632 122.874,253.619 132.624,216.119" opacity="0.16" stroke-dasharray="111.66" stroke-dashoffset="111.66">
+      <animate attributeName="stroke-dashoffset" from="111.66" to="0" dur="1.2s" begin="1.86s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.86s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="104.914,192.883 127.299,200.144 92.124,94.619 104.914,192.883" opacity="0.16" stroke-dasharray="233.86" stroke-dashoffset="233.86">
+      <animate attributeName="stroke-dashoffset" from="233.86" to="0" dur="1.2s" begin="1.87s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.87s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="175.321,189.931 206.983,226.203 258.624,209.369 195.27,165.706 175.321,189.931" opacity="0.16" stroke-dasharray="210.79" stroke-dashoffset="210.79">
+      <animate attributeName="stroke-dashoffset" from="210.79" to="0" dur="1.2s" begin="1.88s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.88s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="195.27,165.706 216.809,121.836 264.319,132.208 258.624,209.369 195.27,165.706" opacity="0.16" stroke-dasharray="251.81" stroke-dashoffset="251.81">
+      <animate attributeName="stroke-dashoffset" from="251.81" to="0" dur="1.2s" begin="1.88s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.88s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="264.319,132.208 258.624,209.369 318.053,172.621 305.872,126.973 264.319,132.208" opacity="0.16" stroke-dasharray="236.37" stroke-dashoffset="236.37">
+      <animate attributeName="stroke-dashoffset" from="236.37" to="0" dur="1.2s" begin="1.89s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.89s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="206.983,226.203 238.272,237.032 282.242,230.711 258.624,209.369 206.983,226.203" opacity="0.16" stroke-dasharray="163.68" stroke-dashoffset="163.68">
+      <animate attributeName="stroke-dashoffset" from="163.68" to="0" dur="1.2s" begin="1.89s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.89s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="258.624,209.369 282.242,230.711 318.825,198.1 318.053,172.621 258.624,209.369" opacity="0.16" stroke-dasharray="176.2" stroke-dashoffset="176.2">
+      <animate attributeName="stroke-dashoffset" from="176.2" to="0" dur="1.2s" begin="1.9s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.9s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="93.716,339.686 112.304,333.834 125.874,306.869 125.151,294.033 103.863,307.197 93.716,339.686" opacity="0.16" stroke-dasharray="121.6" stroke-dashoffset="121.6">
+      <animate attributeName="stroke-dashoffset" from="121.6" to="0" dur="1.2s" begin="1.91s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.91s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="81.071,268.029 103.863,307.197 125.151,294.033 122.874,253.619 126.034,241.466 109.697,229.637 81.071,268.029" opacity="0.16" stroke-dasharray="191.44" stroke-dashoffset="191.44">
+      <animate attributeName="stroke-dashoffset" from="191.44" to="0" dur="1.2s" begin="1.91s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.91s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="104.914,192.883 127.299,200.144 132.624,216.119 126.034,241.466 109.697,229.637 104.914,192.883" opacity="0.16" stroke-dasharray="123.8" stroke-dashoffset="123.8">
+      <animate attributeName="stroke-dashoffset" from="123.8" to="0" dur="1.2s" begin="1.92s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.92s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="320.874,442.619 313.358,450.926 350.49,455.122 360.607,441.352 320.874,442.619" opacity="0.16" stroke-dasharray="105.41" stroke-dashoffset="105.41">
+      <animate attributeName="stroke-dashoffset" from="105.41" to="0" dur="1.2s" begin="1.92s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.92s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="399.419,414.057 420.023,411.436 413.794,402.467 402.821,402.93 399.419,414.057" opacity="0.16" stroke-dasharray="54.31" stroke-dashoffset="54.31">
+      <animate attributeName="stroke-dashoffset" from="54.31" to="0" dur="1.2s" begin="1.93s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.93s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="426.297,325.333 416.532,358.089 373.374,342.869 365.124,282.119 426.297,325.333" opacity="0.16" stroke-dasharray="216.15" stroke-dashoffset="216.15">
+      <animate attributeName="stroke-dashoffset" from="216.15" to="0" dur="1.2s" begin="1.94s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.94s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="359.188,321.996 373.374,342.869 365.124,282.119 346.453,275.157 359.188,321.996" opacity="0.16" stroke-dasharray="155.01" stroke-dashoffset="155.01">
+      <animate attributeName="stroke-dashoffset" from="155.01" to="0" dur="1.2s" begin="1.94s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.94s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="346.453,275.157 365.124,282.119 384.366,215.511 364.91,230.866 346.453,275.157" opacity="0.16" stroke-dasharray="162.03" stroke-dashoffset="162.03">
+      <animate attributeName="stroke-dashoffset" from="162.03" to="0" dur="1.2s" begin="1.95s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.95s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="365.124,282.119 426.297,325.333 458.359,289.52 431.124,247.619 365.124,282.119" opacity="0.16" stroke-dasharray="247.41" stroke-dashoffset="247.41">
+      <animate attributeName="stroke-dashoffset" from="247.41" to="0" dur="1.2s" begin="1.95s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.95s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="365.124,282.119 431.124,247.619 426.305,210.116 384.366,215.511 365.124,282.119" opacity="0.16" stroke-dasharray="223.9" stroke-dashoffset="223.9">
+      <animate attributeName="stroke-dashoffset" from="223.9" to="0" dur="1.2s" begin="1.96s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.96s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="181.031,367.721 196.4,415.629 244.54,413.381 250.374,334.619 181.031,367.721" opacity="0.16" stroke-dasharray="254.32" stroke-dashoffset="254.32">
+      <animate attributeName="stroke-dashoffset" from="254.32" to="0" dur="1.2s" begin="1.97s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.97s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="244.54,413.381 284.811,420.783 304.254,375.029 250.374,334.619 244.54,413.381" opacity="0.16" stroke-dasharray="236.99" stroke-dashoffset="236.99">
+      <animate attributeName="stroke-dashoffset" from="236.99" to="0" dur="1.2s" begin="1.97s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.97s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="250.374,334.619 277.374,308.369 308.845,344.809 304.254,375.029 250.374,334.619" opacity="0.16" stroke-dasharray="183.72" stroke-dashoffset="183.72">
+      <animate attributeName="stroke-dashoffset" from="183.72" to="0" dur="1.2s" begin="1.98s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.98s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="250.374,334.619 200.655,303.033 233.484,292.816 277.374,308.369 250.374,334.619" opacity="0.16" stroke-dasharray="177.51" stroke-dashoffset="177.51">
+      <animate attributeName="stroke-dashoffset" from="177.51" to="0" dur="1.2s" begin="1.98s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.98s" fill="freeze"/>
+    </polyline>
+    <polyline class="wire" points="164.534,335.354 181.031,367.721 250.374,334.619 200.655,303.033 164.534,335.354" opacity="0.16" stroke-dasharray="220.54" stroke-dashoffset="220.54">
+      <animate attributeName="stroke-dashoffset" from="220.54" to="0" dur="1.2s" begin="1.99s" fill="freeze"/>
+      <animate attributeName="opacity" values="0.05;0.3;0.18" keyTimes="0;0.55;1" dur="1.2s" begin="1.99s" fill="freeze"/>
+    </polyline>
+  </g>
+</svg>

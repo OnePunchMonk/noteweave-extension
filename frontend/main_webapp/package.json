@@ -1,0 +1,9 @@
+{
+  "name": "noteweave-main-webapp",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Noteweave marketing site (static HTML/CSS/JS).",
+  "scripts": {
+    "start": "pnpm dlx serve@14 . -l 5173 --no-clipboard"
+  }
+}

@@ -1,0 +1,185 @@
+    /* Mobile nav drawer — toggles `data-open` on the .nav element so CSS
+       reveals/hides .nav-links + .nav-cta as a stacked drawer on small screens. */
+    (function () {
+      var nav = document.querySelector(".nav");
+      var toggle = document.querySelector(".nav-toggle");
+      if (!nav || !toggle) return;
+      function setOpen(open) {
+        nav.setAttribute("data-open", open ? "true" : "false");
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+        toggle.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+      }
+      toggle.addEventListener("click", function () {
+        setOpen(nav.getAttribute("data-open") !== "true");
+      });
+      nav.querySelectorAll(".nav-links a, .nav-cta a").forEach(function (a) {
+        a.addEventListener("click", function () { setOpen(false); });
+      });
+      // Auto-close drawer when window grows past mobile breakpoint.
+      window.addEventListener("resize", function () {
+        if (window.innerWidth > 768) setOpen(false);
+      });
+    })();
+
+    /* Scroll-reveal: fade + lift content as it enters the viewport. */
+    (function () {
+      if (typeof IntersectionObserver === "undefined") return;
+      if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+      var selectors = [
+        ".hero > .wrap > h1",
+        ".hero > .wrap > p",
+        ".hero > .wrap > .hero-buttons",
+        ".backed-by .backed-by-label",
+        ".backed-by .backed-by-row",
+        ".section .section-head",
+        ".section .stress-grid",
+        ".section .research-grid",
+        ".section .experiments-grid",
+        ".section.noteweave .noteweave-row",
+        ".section .agents-grid",
+        ".cta > .wrap > h2",
+        ".cta > .wrap > .cta-buttons"
+      ].join(",");
+
+      var els = Array.prototype.slice.call(document.querySelectorAll(selectors));
+      if (!els.length) return;
+
+      // Stagger siblings under the same parent for a cascading reveal.
+      var groups = new Map();
+      els.forEach(function (el) {
+        var p = el.parentElement;
+        if (!groups.has(p)) groups.set(p, []);
+        groups.get(p).push(el);
+      });
+      groups.forEach(function (siblings) {
+        siblings.forEach(function (el, i) {
+          el.style.setProperty("--reveal-delay", Math.min(i * 90, 360) + "ms");
+        });
+      });
+
+      els.forEach(function (el) { el.classList.add("reveal"); });
+
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("is-visible");
+            io.unobserve(entry.target);
+          }
+        });
+      }, { threshold: 0.05, rootMargin: "0px 0px -60px 0px" });
+
+      els.forEach(function (el) { io.observe(el); });
+    })();
+
+    /* Scroll-linked scale animation for the demo video.
+       The card starts at scale 0.85 and grows to 1.0 as it scrolls into view —
+       progress is tied to the card's vertical position in the viewport
+       (reaches full size when the card center crosses the viewport center).
+       Inspired by the hero card animation on cohere.com/north. */
+    (function () {
+      if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+      var heroImage = document.querySelector(".hero-image");
+      if (!heroImage) return;
+
+      var MIN_SCALE = 0.85;
+      var MAX_SCALE = 1.0;
+      var rafId = null;
+      var lastScale = -1;
+
+      function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
+
+      function update() {
+        rafId = null;
+        var rect = heroImage.getBoundingClientRect();
+        var vh = window.innerHeight || document.documentElement.clientHeight;
+
+        // Progress: 0 when the card top is at the bottom of the viewport,
+        // 1 when the card center has reached the viewport center.
+        var startY = vh;
+        var endY = vh * 0.5 - rect.height / 2;
+        var progress;
+        if (rect.top >= startY) {
+          progress = 0;
+        } else if (rect.top <= endY) {
+          progress = 1;
+        } else {
+          progress = (startY - rect.top) / (startY - endY);
+        }
+        progress = Math.max(0, Math.min(1, progress));
+
+        var scale = MIN_SCALE + (MAX_SCALE - MIN_SCALE) * easeOutCubic(progress);
+        if (Math.abs(scale - lastScale) > 0.0005) {
+          heroImage.style.setProperty("--hero-scale", scale.toFixed(4));
+          lastScale = scale;
+        }
+      }
+
+      function onScroll() {
+        if (rafId === null) rafId = window.requestAnimationFrame(update);
+      }
+
+      window.addEventListener("scroll", onScroll, { passive: true });
+      window.addEventListener("resize", onScroll, { passive: true });
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", update);
+      } else {
+        update();
+      }
+    })();
+
+    /* Agents carousel — JS-driven active state.
+       Up/Down arrows step backward/forward; clicking an item jumps to it.
+       Auto-advances every 7s; the timer resets on any user interaction.
+       Disabled entirely under prefers-reduced-motion. */
+    (function () {
+      var items = document.querySelectorAll(".agents-item");
+      var slides = document.querySelectorAll(".agents-slide");
+      var arrows = document.querySelectorAll(".agents-arrow");
+      if (!items.length || !slides.length) return;
+
+      var total = items.length;
+      var activeIdx = 0;
+
+      function setActive(idx) {
+        activeIdx = ((idx % total) + total) % total;
+        for (var i = 0; i < total; i++) {
+          items[i].classList.toggle("is-active", i === activeIdx);
+          if (slides[i]) slides[i].classList.toggle("is-active", i === activeIdx);
+        }
+      }
+
+      var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      var timer = null;
+      function startTimer() {
+        if (reduced) return;
+        stopTimer();
+        timer = window.setInterval(function () { setActive(activeIdx + 1); }, 7000);
+      }
+      function stopTimer() {
+        if (timer !== null) { window.clearInterval(timer); timer = null; }
+      }
+      function bump(delta) {
+        setActive(activeIdx + delta);
+        startTimer();
+      }
+
+      arrows.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          bump(btn.getAttribute("data-direction") === "up" ? -1 : 1);
+        });
+      });
+      items.forEach(function (item, i) {
+        item.addEventListener("click", function () {
+          setActive(i);
+          startTimer();
+        });
+      });
+
+      setActive(0);
+      startTimer();
+    })();
+
+  
