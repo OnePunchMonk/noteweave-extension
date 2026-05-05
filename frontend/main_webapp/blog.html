@@ -41,6 +41,7 @@
   <link href="https://fonts.googleapis.com/css2?family=42dot+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700,900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/blog.css" />
+  <link rel="stylesheet" href="css/buttons-3d.css" />
   <link rel="stylesheet" href="css/machine.css" />
   <link rel="stylesheet" href="css/cursor-trail.css" />
   <script type="application/ld+json">
@@ -70,12 +71,15 @@
   </script>
 </head>
 <body>
-  <nav class="nav">
+  <!-- ===== NAV ===== -->
+  <nav class="nav intersect-bottom">
     <div class="wrap nav-inner">
-      <a class="nav-logo" href="index.html" aria-label="Noteweave home"><img src="assets/svgs/noteweave-logo.svg" alt="Noteweave" /></a>
+      <a class="nav-logo" href="index.html" aria-label="Noteweave home">
+        <img src="assets/svgs/noteweave-logo.svg" alt="Noteweave" />
+      </a>
       <ul class="nav-links">
         <li><a href="about.html">About</a></li>
-        <li><a href="blog.html" aria-current="page">Blog</a></li>
+        <li><a href="blog.html">Blog</a></li>
         <li><a href="contact-us.html">Contact</a></li>
       </ul>
       <button class="nav-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="primary-nav">
@@ -141,27 +145,42 @@
     </div>
   </section>
 
+  <!-- ===== FOOTER ===== -->
   <footer class="footer">
     <div class="footer-content">
       <div class="footer-row footer-row-top">
-        <a class="footer-logo" href="index.html" aria-label="Noteweave home"><img src="assets/svgs/noteweave-logo.svg" alt="Noteweave" /></a>
+        <a class="footer-logo" href="index.html" aria-label="Noteweave home">
+          <img src="assets/svgs/noteweave-logo.svg" alt="Noteweave" />
+        </a>
         <ul class="footer-nav">
           <li><a href="about.html">About</a></li>
           <li><a href="blog.html">Blog</a></li>
           <li><a href="contact-us.html">Contact</a></li>
-          <li><a href="mailto:contact@noteweave.io">Email Us</a></li>
+          <li><a href="mailto:yashwardhan@noteweave.io">Email Us</a></li>
         </ul>
         <div class="footer-socials">
-          <a href="https://x.com/noteweave_" target="_blank" rel="noopener" aria-label="Noteweave on X"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M214.75,211.71l-62.6-98.38,61.77-67.95a8,8,0,0,0-11.84-10.76L143.24,99.34,102.75,35.71A8,8,0,0,0,96,32H48a8,8,0,0,0-6.75,12.29l62.6,98.38L42.08,210.62a8,8,0,1,0,11.84,10.76l58.84-64.72,40.49,63.63A8,8,0,0,0,160,224h48a8,8,0,0,0,6.75-12.29ZM164.39,208,62.57,48H91.61L193.43,208Z"/></svg></a>
-          <a href="https://www.linkedin.com/company/noteweave/" target="_blank" rel="noopener" aria-label="Noteweave on LinkedIn"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,24H40A16,16,0,0,0,24,40V216a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V40A16,16,0,0,0,216,24Zm0,192H40V40H216V216ZM96,112v64a8,8,0,0,1-16,0V112a8,8,0,0,1,16,0Zm88,28v36a8,8,0,0,1-16,0V140a20,20,0,0,0-40,0v36a8,8,0,0,1-16,0V112a8,8,0,0,1,15.79-1.78A36,36,0,0,1,184,140ZM100,84A12,12,0,1,1,88,72,12,12,0,0,1,100,84Z"/></svg></a>
-          <a href="contact-us.html" aria-label="Email"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,48H32a8,8,0,0,0-8,8V192a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A8,8,0,0,0,224,48ZM203.43,64,128,133.15,52.57,64ZM216,192H40V74.19l82.59,75.71a8,8,0,0,0,10.82,0L216,74.19V192Z"/></svg></a>
+          <a href="https://x.com/noteweave_" target="_blank" rel="noopener" aria-label="Noteweave on X">
+            <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+              <path d="M214.75,211.71l-62.6-98.38,61.77-67.95a8,8,0,0,0-11.84-10.76L143.24,99.34,102.75,35.71A8,8,0,0,0,96,32H48a8,8,0,0,0-6.75,12.29l62.6,98.38L42.08,210.62a8,8,0,1,0,11.84,10.76l58.84-64.72,40.49,63.63A8,8,0,0,0,160,224h48a8,8,0,0,0,6.75-12.29ZM164.39,208,62.57,48H91.61L193.43,208Z"/>
+            </svg>
+          </a>
+          <a href="https://www.linkedin.com/company/noteweave/" target="_blank" rel="noopener" aria-label="Noteweave on LinkedIn">
+            <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+              <path d="M216,24H40A16,16,0,0,0,24,40V216a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V40A16,16,0,0,0,216,24Zm0,192H40V40H216V216ZM96,112v64a8,8,0,0,1-16,0V112a8,8,0,0,1,16,0Zm88,28v36a8,8,0,0,1-16,0V140a20,20,0,0,0-40,0v36a8,8,0,0,1-16,0V112a8,8,0,0,1,15.79-1.78A36,36,0,0,1,184,140ZM100,84A12,12,0,1,1,88,72,12,12,0,0,1,100,84Z"/>
+            </svg>
+          </a>
+          <a href="contact-us.html" aria-label="Email">
+            <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+              <path d="M224,48H32a8,8,0,0,0-8,8V192a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A8,8,0,0,0,224,48ZM203.43,64,128,133.15,52.57,64ZM216,192H40V74.19l82.59,75.71a8,8,0,0,0,10.82,0L216,74.19V192Z"/>
+            </svg>
+          </a>
         </div>
       </div>
     </div>
     <div class="footer-divider"></div>
     <div class="footer-content">
       <div class="footer-row footer-row-bottom">
-        <div class="footer-copy">Copyright &copy; 2026 Noteweave. All rights reserved</div>
+        <div class="footer-copy">Copyright © 2026 Noteweave. All rights reserved</div>
         <ul class="footer-meta">
           <li><a href="privacy.html">Privacy Policy</a></li>
           <li><a href="terms.html">Terms &amp; Conditions</a></li>

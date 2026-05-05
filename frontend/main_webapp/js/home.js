@@ -27,6 +27,7 @@
       if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
       var selectors = [
+        ".hero > .wrap > .hero-badge",
         ".hero > .wrap > h1",
         ".hero > .wrap > p",
         ".hero > .wrap > .hero-buttons",
