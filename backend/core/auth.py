@@ -90,22 +90,157 @@ def generate_email_code() -> str:
 
 
 async def send_verification_email(to_email: str, code: str) -> None:
-    """Send a verification code via SMTP."""
+    """Send a 6-digit verification code as a multipart (text + HTML) email.
+
+    Email clients are inconsistent — Outlook renders an old IE-based engine,
+    Gmail strips some CSS, mobile clients differ wildly. So we use:
+    - Inline styles only (no <link>, no external stylesheet, no @media).
+    - Tables for layout (the email-dev cockroach pattern).
+    - System font stack — web fonts won't load.
+    - Brand palette from the site CSS variables, mapped to literal hex.
+    - Plaintext alternative so spam filters see real content and accessibility
+      tools / very old clients still get the code.
+    """
     s = get_settings()
     if not s.smtp_host:
         logger.warning("SMTP not configured — code for %s is: %s", to_email, code)
         return
 
-    msg = EmailMessage()
-    msg["Subject"] = f"Noteweave — Verification code: {code}"
-    msg["From"] = s.smtp_from
-    msg["To"] = to_email
-    msg.set_content(
+    plain = (
         f"Your Noteweave verification code is:\n\n"
         f"  {code}\n\n"
         f"This code expires in 10 minutes.\n"
-        f"If you didn't request this, ignore this email."
+        f"If you didn't request this, ignore this email.\n\n"
+        f"— Noteweave\nhttps://noteweave.io"
     )
+
+    # Each digit in its own slot so the visual matches the sign-up form's
+    # 6-box code input. Letter-spacing is unreliable across clients, so we
+    # use real per-digit cells instead.
+    digit_cells = "".join(
+        (
+            '<td align="center" valign="middle" '
+            'style="width:48px;height:56px;'
+            'background:#FBFBFB;'
+            'border:1px solid #D3D3D4;'
+            'border-radius:6px;'
+            'font-family:\'SF Mono\',ui-monospace,Menlo,Consolas,monospace;'
+            'font-size:28px;font-weight:700;color:#252526;'
+            'letter-spacing:0;">'
+            f'{d}'
+            '</td>'
+            '<td style="width:8px;font-size:0;line-height:0;">&nbsp;</td>'
+        )
+        for d in code
+    )
+    # Trailing 8px spacer cell on the last digit is harmless — keeps layout
+    # symmetric vs. trying to detect "last".
+
+    html = f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light only" />
+  <meta name="supported-color-schemes" content="light only" />
+  <title>Noteweave verification code</title>
+</head>
+<body style="margin:0;padding:0;background:#E5E5E5;font-family:'Helvetica Neue',Arial,sans-serif;color:#252526;">
+  <!-- Preheader (preview text in inbox list) -->
+  <div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:#E5E5E5;">
+    Your Noteweave verification code is {code}. Expires in 10 minutes.
+  </div>
+
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#E5E5E5;">
+    <tr>
+      <td align="center" style="padding:40px 20px;">
+
+        <!-- Card -->
+        <table role="presentation" width="520" cellpadding="0" cellspacing="0" border="0"
+               style="max-width:520px;width:100%;background:#FBFBFB;border:1px solid #D3D3D4;border-radius:10px;">
+          <tr>
+            <td style="padding:32px 36px 8px 36px;">
+              <!-- Wordmark — keep as text so it always renders even if images blocked -->
+              <div style="font-family:'Helvetica Neue',Arial,sans-serif;font-weight:700;font-size:18px;letter-spacing:-0.02em;color:#252526;">
+                noteweave
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:0 36px 8px 36px;">
+              <h1 style="margin:24px 0 8px 0;font-family:'Helvetica Neue',Arial,sans-serif;font-weight:600;font-size:22px;line-height:1.25;color:#252526;letter-spacing:-0.01em;">
+                Your verification code
+              </h1>
+              <p style="margin:0;font-size:15px;line-height:1.5;color:#7C7C7D;">
+                Enter this code on the Noteweave sign-up page to verify your email.
+              </p>
+            </td>
+          </tr>
+
+          <!-- Code row -->
+          <tr>
+            <td style="padding:28px 36px 8px 36px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center">
+                <tr>{digit_cells}</tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Expiry note -->
+          <tr>
+            <td style="padding:8px 36px 32px 36px;text-align:center;">
+              <p style="margin:0;font-size:13px;line-height:1.5;color:#7C7C7D;">
+                This code expires in <strong style="color:#252526;">10 minutes</strong>.
+                If you didn't request it, you can safely ignore this email.
+              </p>
+            </td>
+          </tr>
+
+          <!-- Divider -->
+          <tr>
+            <td style="padding:0 36px;">
+              <div style="height:1px;background:#D3D3D4;line-height:1px;font-size:0;">&nbsp;</div>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="padding:20px 36px 28px 36px;">
+              <p style="margin:0;font-size:12px;line-height:1.5;color:#7C7C7D;">
+                Noteweave — Intelligent Research Machines.<br />
+                <a href="https://noteweave.io" style="color:#B75D57;text-decoration:none;">noteweave.io</a>
+                &nbsp;·&nbsp;
+                <a href="mailto:contact@noteweave.io" style="color:#B75D57;text-decoration:none;">contact@noteweave.io</a>
+              </p>
+            </td>
+          </tr>
+        </table>
+
+        <!-- Outer footer -->
+        <table role="presentation" width="520" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;width:100%;">
+          <tr>
+            <td style="padding:16px 8px 0 8px;text-align:center;">
+              <p style="margin:0;font-size:11px;line-height:1.5;color:#7C7C7D;">
+                You're receiving this because someone (hopefully you) signed up at noteweave.io.
+              </p>
+            </td>
+          </tr>
+        </table>
+
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+    msg = EmailMessage()
+    msg["Subject"] = f"Your Noteweave verification code: {code}"
+    msg["From"] = s.smtp_from
+    msg["To"] = to_email
+    # set_content() puts plaintext as the primary body; add_alternative() adds
+    # the HTML as the preferred alternative — RFC-compliant multipart/alternative.
+    msg.set_content(plain)
+    msg.add_alternative(html, subtype="html")
 
     try:
         with smtplib.SMTP(s.smtp_host, s.smtp_port) as server:
