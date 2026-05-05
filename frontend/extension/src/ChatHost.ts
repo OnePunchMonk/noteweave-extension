@@ -159,6 +159,15 @@ export class ChatHost {
     }
 
     private async _loadPersistedSessionId(): Promise<void> {
+        // Editor-tab hosts intentionally never restore from workspaceState.
+        // workspaceState is global to the workspace, so loading it would
+        // make every new editor tab clone whatever session the sidebar
+        // (or another tab) is currently using — which is exactly the
+        // duplicate-conversation bug we hit. Each editor tab is meant to
+        // be a fresh, independent conversation, like a new ChatGPT tab.
+        if (this._surface === 'editor') {
+            return;
+        }
         if (this._sessionId) {
             return;
         }
@@ -170,6 +179,14 @@ export class ChatHost {
     }
 
       private async _loadPersistedInstanceId(): Promise<void> {
+        // See _loadPersistedSessionId — editor tabs don't share instance state.
+        // Mint a fresh instance_id in memory so the WS still has one, but
+        // don't write it to workspaceState (which would clobber sidebar's
+        // value).
+        if (this._surface === 'editor') {
+          this._instanceId = this._instanceId || `inst_${Date.now()}`;
+          return;
+        }
         if (this._instanceId) {
           return;
         }
@@ -186,6 +203,14 @@ export class ChatHost {
       }
 
     private async _persistSessionId(sessionId?: string): Promise<void> {
+        // Editor tabs are intentionally ephemeral — they must never write
+        // back to workspaceState (which is shared with the sidebar). If
+        // they did, opening a panel would clobber the sidebar's persisted
+        // session and the sidebar would resume into the wrong chat next
+        // launch.
+        if (this._surface === 'editor') {
+            return;
+        }
         const key = this._sessionStorageKey();
         if (!key) {
             return;
