@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { SidebarProvider } from './SidebarProvider';
+import { ChatPanel } from './ChatPanel';
 import { track } from './analytics';
 
 const SEEN_INSTALL_KEY = 'noteweave.seenInstall';
@@ -17,6 +18,13 @@ export function activate(context: vscode.ExtensionContext) {
         vscode.commands.registerCommand('noteweave.start', () => {
             track(context, 'command_invoked', { command: 'noteweave.start' });
             vscode.commands.executeCommand('noteweave.chatView.focus');
+        })
+    );
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand('noteweave.openChat', () => {
+            track(context, 'command_invoked', { command: 'noteweave.openChat' });
+            ChatPanel.create(context);
         })
     );
 

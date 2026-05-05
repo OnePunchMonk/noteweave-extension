@@ -1096,7 +1096,14 @@
     // ── New-chat button ───────────────────────────────────────────────────────
     document.getElementById('btn-new-chat')?.addEventListener('click', () => {
         historyPanel.classList.add('hidden');
-        startNewSession();
+        // In editor-tab surface, "+" spawns another independent chat tab
+        // (multi-session). In the sidebar it does in-place reset of the
+        // current session. Surface flag is injected by ChatHost._getHtml.
+        if (window.__nw_surface === 'editor') {
+            vscode.postMessage({ type: 'open_chat_tab' });
+        } else {
+            startNewSession();
+        }
     });
 
     // ── Open Lab (More menu) ──────────────────────────────────────────────────

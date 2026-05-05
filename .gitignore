@@ -56,7 +56,7 @@ docs/full-architecture.excalidraw
 
 # Added by code-review-graph
 .code-review-graph/
-backend/runs/ext_1777725063378/llm_usage.jsonl
-backend/runs/ext_1777718739201/llm_usage.jsonl
-backend/runs/ext_1777744339031/llm_usage.jsonl
-frontend/extension/package.json
+
+# Per-run LLM usage logs (generated under backend/runs/ext_*/) — never tracked.
+backend/runs/
+**/llm_usage.jsonl
