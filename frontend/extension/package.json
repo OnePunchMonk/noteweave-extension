@@ -2,7 +2,7 @@
   "name": "noteweave",
   "displayName": "Noteweave",
   "description": "AI research agent: hypothesis → experiments → paper, inside VSCode.",
-  "version": "0.2.25",
+  "version": "0.2.27",
   "publisher": "noteweave",
   "icon": "media/icon.png",
   "repository": {
@@ -48,10 +48,26 @@
         "title": "Noteweave: Start Research Session"
       },
       {
+        "command": "noteweave.openChat",
+        "title": "Noteweave: Open Chat in Editor",
+        "icon": {
+          "light": "media/noteweave-symbol-24.png",
+          "dark": "media/noteweave-symbol-24.png"
+        }
+      },
+      {
         "command": "noteweave.openSettings",
         "title": "Noteweave: Open Settings"
       }
     ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "noteweave.openChat",
+          "group": "navigation@10"
+        }
+      ]
+    },
     "configuration": {
       "title": "Noteweave",
       "properties": {

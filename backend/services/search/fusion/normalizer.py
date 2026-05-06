@@ -27,6 +27,7 @@ class UniformPaper(TypedDict, total=False):
     arxiv_id: Optional[str]
     tags: list[str]
     category: Optional[str]          # provider-specific category/subdomain
+    venue: Optional[str]             # journal or conference name (S2, OpenAlex, PubMed)
     raw: dict[str, Any]              # opaque provider payload (debug)
 
 
@@ -73,5 +74,6 @@ def empty_uniform(source: str) -> UniformPaper:
         "arxiv_id": None,
         "tags": [],
         "category": None,
+        "venue": None,
         "raw": {},
     }

@@ -110,6 +110,7 @@ async def fusion_search(
     open_access_only: bool = False,
     fulltext_only: bool = False,
     providers_filter: Optional[list[str]] = None,
+    venue: Optional[str] = None,
 ) -> list[UniformPaper]:
     """Fan out across providers selected by `pill`, return deduped papers.
 
@@ -124,6 +125,10 @@ async def fusion_search(
         open_access_only:  Only papers OpenAlex flags as OA (retry relaxes if zero).
         fulltext_only:     OpenAlex only. Relaxed on zero results.
         providers_filter:  If set, only run these providers (subset of pill).
+        venue:             Conference/journal name hint (e.g. "NeurIPS", "CVPR 2023").
+                           When set, S2 runs first (awaited) with a boosted per_provider
+                           cap, then all other providers run in parallel. S2 appends the
+                           venue name to its query for strong venue-biased results.
 
     Returns:
         Deduped list of UniformPaper dicts. Order preserves first-seen.
@@ -177,32 +182,50 @@ async def fusion_search(
         ]
 
     logger.info(
-        "[fusion] pill=%s sort=%s providers=%s q='%s' keywords=%s year=%s..%s",
+        "[fusion] pill=%s sort=%s providers=%s q='%s' keywords=%s year=%s..%s venue=%s",
         pill_key, sort, [p for p, _ in schedule],
-        (query or "")[:80], keywords, year_from, year_to,
+        (query or "")[:80], keywords, year_from, year_to, venue,
     )
 
-    # Build per-provider contexts
-    tasks = []
-    for prov_name, hints in schedule:
-        ctx = SearchContext(
+    def _make_ctx(prov_name: str, hints: list[str], *, per_prov: int = per_provider) -> SearchContext:
+        return SearchContext(
             query=query,
             keywords=keywords or [],
             sort=sort,
-            per_provider=per_provider,
+            per_provider=per_prov,
             page=page,
             year_from=year_from,
             year_to=year_to,
             open_access_only=open_access_only,
             fulltext_only=fulltext_only,
             hints=hints,
+            venue=venue,
         )
-        tasks.append(_run_one(prov_name, ctx))
 
-    results = await asyncio.gather(*tasks, return_exceptions=False)
     pooled: list[UniformPaper] = []
-    for rs in results:
-        pooled.extend(rs)
+
+    if venue:
+        # Venue mode: run S2 first (awaited) with a boosted cap so venue-biased
+        # results land at the top of the pool before dedup. Then fan out the
+        # remaining providers in parallel as usual.
+        s2_hints = _hints_for(provs_map.get("s2", []))
+        s2_results = await _run_one("s2", _make_ctx("s2", s2_hints, per_prov=min(per_provider * 2, 50)))
+        pooled.extend(s2_results)
+        logger.info("[fusion] venue=%r — S2 first: %d papers", venue, len(s2_results))
+
+        rest_tasks = [
+            _run_one(prov_name, _make_ctx(prov_name, hints))
+            for prov_name, hints in schedule
+            if prov_name != "s2"
+        ]
+        rest_results = await asyncio.gather(*rest_tasks, return_exceptions=False)
+        for rs in rest_results:
+            pooled.extend(rs)
+    else:
+        tasks = [_run_one(prov_name, _make_ctx(prov_name, hints)) for prov_name, hints in schedule]
+        results = await asyncio.gather(*tasks, return_exceptions=False)
+        for rs in results:
+            pooled.extend(rs)
 
     # Year filter (safety net — providers that don't support year natively
     # may still return out-of-range rows)
