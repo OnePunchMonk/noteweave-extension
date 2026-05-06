@@ -15,6 +15,7 @@ All endpoints:
 Endpoints:
     POST /research/search_papers
     POST /research/fetch_paper_pdf
+    GET  /research/download_paper   ← streams actual PDF binary to client
     POST /research/deep_analyze_paper
     POST /research/deep_analyze_batch
     POST /research/search_datasets
@@ -28,7 +29,8 @@ import os
 import uuid
 from typing import Annotated, Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
 from core.database import check_quota
@@ -291,6 +293,125 @@ async def fetch_paper_pdf(
     )
     data = _unwrap(result)
     return FetchPaperResponse(**data)
+
+
+# ---------------------------------------------------------------------------
+# GET /research/download_paper
+# ---------------------------------------------------------------------------
+
+@router.get("/download_paper")
+async def download_paper(
+    auth: Annotated[dict, Depends(require_auth)],
+    arxiv_id: Optional[str] = Query(default=None, description="arXiv ID e.g. '2511.16825'"),
+    doi: Optional[str] = Query(default=None, description="DOI e.g. '10.1145/3292500.3330681'"),
+    pdf_url: Optional[str] = Query(default=None, description="Direct PDF URL"),
+    title: Optional[str] = Query(default=None, max_length=500, description="Paper title"),
+    url: Optional[str] = Query(default=None, description="Paper landing page URL"),
+):
+    """
+    Download a paper's PDF binary directly to your machine.
+
+    Fetches and caches the PDF server-side (same cache as fetch_paper_pdf),
+    then streams the file back as application/pdf with Content-Disposition:
+    attachment so `curl -OJ` saves it with the correct filename.
+
+    Usage (agent saves PDF directly to workspace):
+        curl -OJ -H "Authorization: Bearer $TOKEN" \\
+          "https://api.noteweave.io/research/download_paper?arxiv_id=2511.16825"
+    """
+    if not any([arxiv_id, doi, pdf_url, title, url]):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Provide at least one of: arxiv_id, doi, pdf_url, title, url",
+        )
+
+    await _preflight(auth["user_id"], "download_paper")
+
+    import functools
+    from pathlib import Path
+    from services.search.models import Paper, PaperRecord
+    from services.search.download_manager import DownloadManager
+    from services.search.config import load_config as load_search_config
+
+    def _ensure_pdf() -> Path:
+        paper = Paper(
+            paper_id=arxiv_id or doi or title or "",
+            title=title or "",
+            arxiv_id=arxiv_id,
+            doi=doi,
+            url=url,
+            pdf_url=pdf_url,
+            abstract="",
+            authors=[],
+        )
+        cfg = load_search_config()
+        cfg.downloads.pdf_max_size_mb = 200
+        dm = DownloadManager(cfg)
+        slug = PaperRecord.slug_from_title(paper.title) if paper.title else (
+            arxiv_id or (doi or "").replace("/", "_") or "unknown"
+        )
+        pdf_path = Path(dm.base_dir) / slug / "paper.pdf"
+
+        if not pdf_path.exists():
+            # Try streaming download directly if DownloadManager misses it
+            import requests as _req
+            candidates = []
+            if pdf_url:
+                candidates.append(pdf_url)
+            if arxiv_id:
+                candidates.append(f"https://arxiv.org/pdf/{arxiv_id}.pdf")
+            if url and url not in candidates:
+                candidates.append(url)
+
+            pdf_path.parent.mkdir(parents=True, exist_ok=True)
+            for u in candidates:
+                try:
+                    resp = _req.get(u, stream=True, timeout=120,
+                                    headers={"User-Agent": "ResXiv-Bot/1.0"},
+                                    allow_redirects=True)
+                    if resp.status_code == 200:
+                        first = b""
+                        with pdf_path.open("wb") as f:
+                            for chunk in resp.iter_content(65536):
+                                if not first:
+                                    first = chunk[:4]
+                                f.write(chunk)
+                        if first.startswith(b"%PDF"):
+                            break
+                        pdf_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
+
+            if not pdf_path.exists():
+                # Last resort: use DownloadManager (handles arXiv title search fallback)
+                dm.ensure_paper(paper, "api_download")
+
+        return pdf_path
+
+    loop = asyncio.get_event_loop()
+    pdf_path = await loop.run_in_executor(None, _ensure_pdf)
+
+    if not pdf_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Could not retrieve PDF for the given identifier. Try providing arxiv_id or pdf_url.",
+        )
+
+    # Derive a clean filename: prefer arxiv_id, else slug from title
+    if arxiv_id:
+        filename = f"{arxiv_id}.pdf"
+    elif title:
+        slug = "".join(c if c.isalnum() else "_" for c in title.lower())[:60]
+        filename = f"{slug}.pdf"
+    else:
+        filename = "paper.pdf"
+
+    return FileResponse(
+        path=str(pdf_path),
+        media_type="application/pdf",
+        filename=filename,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # ---------------------------------------------------------------------------

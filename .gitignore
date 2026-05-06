@@ -43,6 +43,8 @@ backend/services/openclaude/
 
 # Local agent / IDE scratch (repo root only; extension ships .noteweave under frontend/)
 /.noteweave/
+# noteweave-skills version stamp (local install marker, not project state)
+/.noteweave-skills
 
 # Misc
 *.log

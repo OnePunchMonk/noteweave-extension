@@ -154,6 +154,7 @@ def job_fetch_paper_pdf(
             from services.search.download_manager import DownloadManager
             from services.search.config import load_config as load_search_config
             import pymupdf  # type: ignore
+            import requests as _req
             from pathlib import Path
 
             paper = Paper(
@@ -168,6 +169,8 @@ def job_fetch_paper_pdf(
             )
 
             cfg = load_search_config()
+            # API fetch has no size cap — stream large PDFs directly to disk
+            cfg.downloads.pdf_max_size_mb = 200
             dm = DownloadManager(cfg)
             slug = PaperRecord.slug_from_title(paper.title) if paper.title else (
                 arxiv_id or (doi or "").replace("/", "_") or "unknown"
@@ -179,8 +182,47 @@ def job_fetch_paper_pdf(
                 None, functools.partial(dm.ensure_paper, paper, "api")
             )
 
-            text = ""
+            # If DownloadManager still failed (e.g. arxiv_id was known but size
+            # cap killed it before our patch took effect on this cached record),
+            # stream-download directly as a fallback.
             pdf_path = Path(dm.base_dir) / slug / "paper.pdf"
+            if not pdf_path.exists():
+                candidate_urls = []
+                if pdf_url:
+                    candidate_urls.append(pdf_url)
+                if arxiv_id:
+                    candidate_urls.append(f"https://arxiv.org/pdf/{arxiv_id}.pdf")
+                if url and url not in candidate_urls:
+                    candidate_urls.append(url)
+
+                def _stream_download(dest: Path, urls: list[str]) -> bool:
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    for u in urls:
+                        try:
+                            resp = _req.get(u, stream=True, timeout=120,
+                                           headers={"User-Agent": "ResXiv-Bot/1.0"},
+                                           allow_redirects=True)
+                            if resp.status_code == 200:
+                                ct = resp.headers.get("content-type", "")
+                                # Check first chunk is PDF magic bytes
+                                first = b""
+                                with dest.open("wb") as f:
+                                    for chunk in resp.iter_content(65536):
+                                        if not first:
+                                            first = chunk[:4]
+                                        f.write(chunk)
+                                if first.startswith(b"%PDF"):
+                                    return True
+                                dest.unlink(missing_ok=True)
+                        except Exception as e:
+                            log.warning("stream_download failed %s: %s", u, e)
+                    return False
+
+                await loop.run_in_executor(
+                    None, functools.partial(_stream_download, pdf_path, candidate_urls)
+                )
+
+            text = ""
             if pdf_path.exists():
                 def _extract(path: Path) -> str:
                     doc = pymupdf.open(str(path))
@@ -198,9 +240,9 @@ def job_fetch_paper_pdf(
             return {
                 "title": record.title or title or "",
                 "text": text,
-                "arxiv_id": record.arxiv_id,
-                "doi": record.doi,
-                "pdf_url": record.pdf_url,
+                "arxiv_id": record.arxiv_id or arxiv_id,
+                "doi": record.doi or doi,
+                "pdf_url": record.pdf_url or pdf_url,
                 "cached": cached,
                 "chars": len(text),
             }

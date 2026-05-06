@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Noteweave Skills Docs</title>
+  <link rel="icon" type="image/x-icon" href="../favicon.ico" />
+  <meta http-equiv="refresh" content="2;url=https://github.com/Sj0605-DataSci/noteweave-skills" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=42dot+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700,900&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --c-1: #252526;
+      --c-2: #515151;
+      --c-3: #7C7C7D;
+      --c-4: #D3D3D4;
+      --c-6: #E5E5E5;
+      --c-7: #FBFBFB;
+      --font-head: "42dot Sans", sans-serif;
+      --font-body: "Satoshi", sans-serif;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--c-7);
+      color: var(--c-1);
+      font-family: var(--font-body);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* vertical rule lines matching site style */
+    body::before, body::after {
+      content: "";
+      position: fixed;
+      top: 0; bottom: 0;
+      width: 1px;
+      background: var(--c-4);
+      z-index: 0;
+      pointer-events: none;
+    }
+    body::before { left: max(32px, calc(50% - 580px)); }
+    body::after  { right: max(32px, calc(50% - 580px)); }
+
+    nav {
+      background: var(--c-7);
+      border-bottom: 1px solid var(--c-4);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .nav-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 0 32px;
+      display: flex;
+      align-items: center;
+      height: 64px;
+    }
+    .nav-logo img { height: 16px; width: auto; display: block; }
+
+    main {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: calc(100vh - 64px);
+      padding: 48px 32px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .card {
+      background: var(--c-7);
+      border: 1px solid var(--c-4);
+      padding: 48px 56px;
+      max-width: 520px;
+      width: 100%;
+      text-align: center;
+    }
+
+    .badge {
+      display: inline-block;
+      font-family: var(--font-head);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--c-3);
+      background: var(--c-6);
+      border: 1px solid var(--c-4);
+      padding: 4px 10px;
+      margin-bottom: 24px;
+    }
+
+    h1 {
+      font-family: var(--font-head);
+      font-size: 28px;
+      font-weight: 700;
+      color: var(--c-1);
+      margin-bottom: 12px;
+      line-height: 1.2;
+    }
+
+    p {
+      font-size: 16px;
+      color: var(--c-2);
+      line-height: 1.6;
+      margin-bottom: 32px;
+    }
+
+    .redirect-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--c-1);
+      color: var(--c-7);
+      font-family: var(--font-head);
+      font-size: 14px;
+      font-weight: 700;
+      text-decoration: none;
+      padding: 12px 24px;
+      transition: background 150ms ease;
+    }
+    .redirect-link:hover { background: var(--c-2); }
+    .redirect-link svg { flex-shrink: 0; }
+
+    .counter {
+      margin-top: 20px;
+      font-size: 13px;
+      color: var(--c-3);
+    }
+
+    .progress-bar {
+      width: 100%;
+      height: 2px;
+      background: var(--c-4);
+      margin-top: 24px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--c-1);
+      width: 0%;
+      animation: fill 2s linear forwards;
+    }
+    @keyframes fill { to { width: 100%; } }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="nav-inner">
+      <a class="nav-logo" href="../index.html" aria-label="Noteweave home">
+        <img src="../assets/svgs/noteweave-logo.svg" alt="Noteweave" />
+      </a>
+    </div>
+  </nav>
+
+  <main>
+    <div class="card">
+      <div class="badge">Documentation</div>
+      <h1>Noteweave Skills</h1>
+      <p>
+        Install Noteweave research API context into Cursor, Claude&nbsp;Code,
+        Windsurf, Zed, and other AI coding agents via a single pip command.
+      </p>
+      <a class="redirect-link" href="https://github.com/Sj0605-DataSci/noteweave-skills">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
+        </svg>
+        View on GitHub
+      </a>
+      <div class="progress-bar"><div class="progress-fill"></div></div>
+      <p class="counter">Redirecting in <span id="n">2</span>s&hellip;</p>
+    </div>
+  </main>
+
+  <script>
+    let t = 2;
+    const el = document.getElementById('n');
+    const iv = setInterval(() => {
+      t--;
+      el.textContent = t;
+      if (t <= 0) {
+        clearInterval(iv);
+        window.location.replace('https://github.com/Sj0605-DataSci/noteweave-skills');
+      }
+    }, 1000);
+  </script>
+</body>
+</html>

@@ -35,6 +35,7 @@ class RateWindow:
 _LIMITS: dict[str, tuple[RateWindow, RateWindow]] = {
     "search_papers":       (RateWindow(20,   60), RateWindow(200,  3600)),
     "fetch_paper_pdf":     (RateWindow(10,   60), RateWindow(100,  3600)),
+    "download_paper":      (RateWindow(10,   60), RateWindow(100,  3600)),
     "deep_analyze_paper":  (RateWindow(5,    60), RateWindow(50,   3600)),
     "deep_analyze_batch":  (RateWindow(2,    60), RateWindow(20,   3600)),
     "search_datasets":     (RateWindow(20,   60), RateWindow(200,  3600)),
