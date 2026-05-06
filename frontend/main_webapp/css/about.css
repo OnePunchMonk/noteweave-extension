@@ -131,24 +131,6 @@
       line-height: 1;
       white-space: nowrap;
       cursor: pointer;
-      transition: background-color 200ms ease, color 200ms ease;
-    }
-    .btn-dark {
-      background: var(--c-1);
-      color: var(--c-7);
-    }
-    .btn-dark:hover {
-      background: var(--c-2);
-      color: var(--c-7);
-    }
-    .btn-light {
-      background: var(--c-5);
-      color: var(--c-1);
-      border: 0;
-    }
-    .btn-light:hover {
-      background: #C7C7C8;
-      color: var(--c-1);
     }
 
     .hero {
@@ -627,8 +609,9 @@
         --fs-content-small: 18px;
         --section-pad: 72px;
       }
-      .wrap { padding: 0 24px; }
-      .footer-content { padding: 0 24px; }
+      /* Horizontal padding > guide-line inset (matches home.css / index.html) */
+      .wrap { padding: 0 32px; }
+      .footer-content { padding: 0 32px; }
       body::before { left: 24px; }
       body::after  { right: 24px; }
       .footer-divider { margin: 0 max(24px, calc(50% - (var(--container) / 2))); }
@@ -653,8 +636,8 @@
         --fs-content-small: 16px;
         --section-pad: 56px;
       }
-      .wrap { padding: 0 20px; }
-      .footer-content { padding: 0 20px; }
+      .wrap { padding: 0 28px; }
+      .footer-content { padding: 0 28px; }
       body::before { left: 16px; }
       body::after  { right: 16px; }
       .footer-divider { margin: 0 16px; }
@@ -753,8 +736,8 @@
         --fs-content-small: 15px;
         --section-pad: 48px;
       }
-      .wrap { padding: 0 16px; }
-      .footer-content { padding: 0 16px; }
+      .wrap { padding: 0 24px; }
+      .footer-content { padding: 0 24px; }
       .nav-logo img { height: 14px; }
       .copy-card { padding: 24px; }
       .copy-card blockquote { font-size: 24px; }
