@@ -88,6 +88,10 @@ def _to_uniform(work: dict) -> UniformPaper:
 
     host_url = primary.get("landing_page_url") or work.get("id")
 
+    # Venue name from the hosting source (journal or conference proceedings)
+    primary_source = primary.get("source") or {}
+    venue = primary_source.get("display_name") or None
+
     # Category from primary concept (if present)
     concepts = work.get("concepts") or []
     category = concepts[0].get("display_name") if concepts else None
@@ -104,6 +108,7 @@ def _to_uniform(work: dict) -> UniformPaper:
         "pdf_url": pdf_url,
         "citation_count": work.get("cited_by_count") or 0,
         "category": category,
+        "venue": venue,
     })
     return p
 

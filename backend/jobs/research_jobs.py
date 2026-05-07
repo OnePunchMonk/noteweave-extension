@@ -1,0 +1,447 @@
+"""
+jobs/research_jobs.py — RQ job functions for the external research API.
+
+Each function runs in an RQ worker (sync entry point, creates its own event
+loop). Results are written back to Redis under a job-specific key so the
+HTTP handler can poll and return them.
+
+Result schema stored at  research:result:{job_id}  (Redis string, JSON, TTL 10 min):
+    {
+        "status": "ok" | "error",
+        "data": <tool-specific dict>,   # on success
+        "error": <str>                  # on failure
+    }
+"""
+from __future__ import annotations
+
+import asyncio
+import functools
+import json
+import logging
+import traceback
+import uuid
+from typing import Any
+
+from core.config import apply_env
+from core.logger import configure_logging
+
+log = logging.getLogger(__name__)
+
+_RESULT_TTL = 600  # 10 minutes
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _result_key(job_id: str) -> str:
+    return f"research:result:{job_id}"
+
+
+def _store_result(r, job_id: str, payload: dict) -> None:
+    r.set(_result_key(job_id), json.dumps(payload), ex=_RESULT_TTL)
+
+
+def _run(coro) -> Any:
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
+
+
+# ---------------------------------------------------------------------------
+# search_papers
+# ---------------------------------------------------------------------------
+
+def job_search_papers(
+    job_id: str,
+    user_id: str,
+    query: str,
+    pill: str = "general",
+    per_provider: int = 10,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    sort: str = "relevance",
+    providers_filter: list[str] | None = None,
+    venue: str | None = None,
+) -> None:
+    apply_env()
+    configure_logging()
+    from core.redis_client import get_redis_sync
+    r = get_redis_sync()
+
+    try:
+        async def _run_search():
+            from services.search.fusion import fusion_search
+            from services.search.fusion.rerank import rerank_papers
+
+            raw = await fusion_search(
+                pill=pill,
+                query=query,
+                per_provider=per_provider,
+                year_from=year_from,
+                year_to=year_to,
+                sort=sort,
+                providers_filter=providers_filter or None,
+                venue=venue or None,
+            )
+            if not raw:
+                return [], {}
+
+            ranked = await rerank_papers(query, raw, pill=pill)
+
+            papers = []
+            providers: dict[str, int] = {}
+            for rank, p in enumerate(ranked, 1):
+                if hasattr(p, "__dict__"):
+                    p = p.__dict__
+                authors = p.get("authors") or []
+                author_names = [
+                    a.get("name") if isinstance(a, dict) else str(a)
+                    for a in authors
+                ]
+                src = p.get("source") or "unknown"
+                providers[src] = providers.get(src, 0) + 1
+                papers.append({
+                    "title": p.get("title", ""),
+                    "authors": [n for n in author_names if n][:10],
+                    "year": p.get("publication_year"),
+                    "abstract": (p.get("abstract") or "")[:800],
+                    "arxiv_id": p.get("arxiv_id"),
+                    "doi": p.get("doi"),
+                    "url": p.get("url"),
+                    "pdf_url": p.get("pdf_url"),
+                    "source": src,
+                    "citation_count": p.get("citation_count") or 0,
+                    "venue": p.get("venue") or None,
+                    "rank": rank,
+                })
+            return papers, providers
+
+        papers, providers = _run(_run_search())
+        _store_result(r, job_id, {
+            "status": "ok",
+            "data": {"papers": papers, "total": len(papers), "providers": providers},
+        })
+
+    except Exception as e:
+        log.error("job_search_papers failed", exc_info=True)
+        _store_result(r, job_id, {"status": "error", "error": f"{type(e).__name__}: {e}"})
+
+
+# ---------------------------------------------------------------------------
+# fetch_paper_pdf
+# ---------------------------------------------------------------------------
+
+def job_fetch_paper_pdf(
+    job_id: str,
+    user_id: str,
+    arxiv_id: str | None = None,
+    doi: str | None = None,
+    pdf_url: str | None = None,
+    title: str | None = None,
+    url: str | None = None,
+) -> None:
+    apply_env()
+    configure_logging()
+    from core.redis_client import get_redis_sync
+    r = get_redis_sync()
+
+    try:
+        async def _run_fetch():
+            from services.search.models import Paper, PaperRecord
+            from services.search.download_manager import DownloadManager
+            from services.search.config import load_config as load_search_config
+            import pymupdf  # type: ignore
+            from pathlib import Path
+
+            paper = Paper(
+                paper_id=arxiv_id or doi or title or "",
+                title=title or "",
+                arxiv_id=arxiv_id,
+                doi=doi,
+                url=url,
+                pdf_url=pdf_url,
+                abstract="",
+                authors=[],
+            )
+
+            cfg = load_search_config()
+            dm = DownloadManager(cfg)
+            slug = PaperRecord.slug_from_title(paper.title) if paper.title else (
+                arxiv_id or (doi or "").replace("/", "_") or "unknown"
+            )
+            cached = dm.is_pdf_downloaded(slug)
+
+            loop = asyncio.get_event_loop()
+            record: PaperRecord = await loop.run_in_executor(
+                None, functools.partial(dm.ensure_paper, paper, "api")
+            )
+
+            text = ""
+            pdf_path = Path(dm.base_dir) / slug / "paper.pdf"
+            if pdf_path.exists():
+                def _extract(path: Path) -> str:
+                    doc = pymupdf.open(str(path))
+                    pages = [page.get_text() for page in doc]
+                    doc.close()
+                    return "\n".join(pages)
+                try:
+                    text = await loop.run_in_executor(None, _extract, pdf_path)
+                except Exception:
+                    text = ""
+
+            if not text:
+                text = record.abstract or ""
+
+            return {
+                "title": record.title or title or "",
+                "text": text,
+                "arxiv_id": record.arxiv_id,
+                "doi": record.doi,
+                "pdf_url": record.pdf_url,
+                "cached": cached,
+                "chars": len(text),
+            }
+
+        result = _run(_run_fetch())
+        _store_result(r, job_id, {"status": "ok", "data": result})
+
+    except Exception as e:
+        log.error("job_fetch_paper_pdf failed", exc_info=True)
+        _store_result(r, job_id, {"status": "error", "error": f"{type(e).__name__}: {e}"})
+
+
+# ---------------------------------------------------------------------------
+# deep_analyze_paper
+# ---------------------------------------------------------------------------
+
+def job_deep_analyze_paper(
+    job_id: str,
+    user_id: str,
+    text: str,
+    title: str = "",
+    domain: str = "auto",
+    pill: str = "",
+) -> None:
+    apply_env()
+    configure_logging()
+    from core.redis_client import get_redis_sync
+    r = get_redis_sync()
+
+    try:
+        async def _run_analyze():
+            from services.agents.tools_e3 import _text_to_sections, _format_review
+            from services.deep_analysis.analyzer import analyze_paper
+
+            persona_override = None
+            if pill:
+                try:
+                    from services.search.fusion.personas import persona_for_pill
+                    persona_override = persona_for_pill(pill)
+                except Exception:
+                    pass
+
+            paper_json = _text_to_sections(text)
+            loop = asyncio.get_event_loop()
+            result = await loop.run_in_executor(
+                None,
+                functools.partial(
+                    analyze_paper,
+                    paper_json,
+                    domain=domain,
+                    persona_override=persona_override,
+                ),
+            )
+            return {
+                "title": title,
+                "review": _format_review(result),
+                "domain": domain,
+                "pill": pill,
+            }
+
+        result = _run(_run_analyze())
+        _store_result(r, job_id, {"status": "ok", "data": result})
+
+    except Exception as e:
+        log.error("job_deep_analyze_paper failed", exc_info=True)
+        _store_result(r, job_id, {"status": "error", "error": f"{type(e).__name__}: {e}"})
+
+
+# ---------------------------------------------------------------------------
+# search_datasets
+# ---------------------------------------------------------------------------
+
+def job_search_datasets(job_id: str, user_id: str, query: str) -> None:
+    apply_env()
+    configure_logging()
+    from core.redis_client import get_redis_sync
+    r = get_redis_sync()
+
+    try:
+        from services.tools.dataset_utils import _tavily_search, _parse_dataset_results
+
+        raw = _tavily_search(f"machine learning dataset {query}", 8)
+        datasets = _parse_dataset_results(raw)
+
+        _store_result(r, job_id, {
+            "status": "ok",
+            "data": {
+                "datasets": datasets,
+                "total": len(datasets),
+            },
+        })
+
+    except Exception as e:
+        log.error("job_search_datasets failed", exc_info=True)
+        _store_result(r, job_id, {"status": "error", "error": f"{type(e).__name__}: {e}"})
+
+
+# ---------------------------------------------------------------------------
+# deep_analyze_batch
+# ---------------------------------------------------------------------------
+
+def job_deep_analyze_batch(
+    job_id: str,
+    user_id: str,
+    papers: list[dict],  # each: {title, text, pill?, domain?}
+) -> None:
+    """Run E3 on multiple papers concurrently. Returns list of {title, review}."""
+    apply_env()
+    configure_logging()
+    from core.redis_client import get_redis_sync
+    r = get_redis_sync()
+
+    try:
+        async def _run_batch():
+            from services.agents.tools_e3 import _text_to_sections, _format_review
+            from services.deep_analysis.analyzer import analyze_paper
+
+            async def _one(paper: dict) -> dict:
+                title = paper.get("title", "")
+                text = paper.get("text", "")
+                domain = paper.get("domain", "auto")
+                pill = paper.get("pill", "")
+
+                if not text:
+                    return {"title": title, "review": "", "error": "no text"}
+
+                persona_override = None
+                if pill:
+                    try:
+                        from services.search.fusion.personas import persona_for_pill
+                        persona_override = persona_for_pill(pill)
+                    except Exception:
+                        pass
+
+                paper_json = _text_to_sections(text)
+                loop = asyncio.get_event_loop()
+                try:
+                    result = await loop.run_in_executor(
+                        None,
+                        functools.partial(
+                            analyze_paper,
+                            paper_json,
+                            domain=domain,
+                            persona_override=persona_override,
+                        ),
+                    )
+                    return {"title": title, "review": _format_review(result)}
+                except Exception as e:
+                    return {"title": title, "review": "", "error": str(e)}
+
+            return await asyncio.gather(*[_one(p) for p in papers])
+
+        results = _run(_run_batch())
+        _store_result(r, job_id, {
+            "status": "ok",
+            "data": {"results": list(results), "total": len(results)},
+        })
+
+    except Exception as e:
+        log.error("job_deep_analyze_batch failed", exc_info=True)
+        _store_result(r, job_id, {"status": "error", "error": f"{type(e).__name__}: {e}"})
+
+
+# ---------------------------------------------------------------------------
+# write_instructions  (stateless: caller passes papers + analyses + brief)
+# ---------------------------------------------------------------------------
+
+def job_write_instructions(
+    job_id: str,
+    user_id: str,
+    brief: dict,
+    papers: list[dict],   # each: {title, abstract, authors, year, citation_count, arxiv_id, url, analysis_text}
+) -> None:
+    apply_env()
+    configure_logging()
+    from core.redis_client import get_redis_sync
+    r = get_redis_sync()
+
+    try:
+        async def _run_instructions():
+            from services.search.models import ResearchBrief, PaperRecord
+            from services.recommender.engine import RecommenderEngine
+            from services.llm.llm_provider import LLMProvider
+            from services.llm.config import load_config as _load_app_config
+
+            # Validate that analyses are present
+            has_analysis = any(p.get("analysis_text") for p in papers)
+            if not has_analysis:
+                raise ValueError("At least one paper must have analysis_text (from deep_analyze_paper).")
+
+            brief_obj = ResearchBrief(
+                system_description=brief.get("system_description", ""),
+                primary_metric=brief.get("primary_metric", "performance"),
+                current_value=float(brief.get("current_value", 0.0)),
+                target_value=float(brief.get("target_value", 0.0)),
+                dataset=brief.get("dataset", ""),
+                tried_so_far=brief.get("tried_so_far", ""),
+                prior_results=brief.get("prior_results", ""),
+                hardware=brief.get("hardware", "1x GPU"),
+                timeline_days=int(brief.get("timeline_days", 14)),
+                failure_condition=brief.get("failure_condition", "No improvement"),
+            )
+            for field in ("current_method", "current_library", "domain", "falsifiable_question"):
+                if brief.get(field):
+                    setattr(brief_obj, field, brief[field])
+
+            brief_text = brief_obj.to_text_block()
+
+            papers_for_rec = [
+                {
+                    "title": p.get("title", ""),
+                    "slug": PaperRecord.slug_from_title(p.get("title", "")),
+                    "authors": p.get("authors", []),
+                    "year": p.get("year"),
+                    "citation_count": p.get("citation_count", 0),
+                    "abstract": p.get("abstract", ""),
+                    "arxiv_id": p.get("arxiv_id", ""),
+                    "url": p.get("url", ""),
+                    "analysis_text": p.get("analysis_text", ""),
+                }
+                for p in papers
+            ]
+
+            app_config = _load_app_config()
+            provider = LLMProvider.from_config(app_config, app_config.recommendation.llm)
+            engine = RecommenderEngine(provider)
+            session_id = str(uuid.uuid4())
+
+            loop = asyncio.get_event_loop()
+            result = await loop.run_in_executor(
+                None,
+                functools.partial(engine.recommend, brief_text, papers_for_rec, session_id),
+            )
+            return result.get("plan_markdown", "")
+
+        instructions_md = _run(_run_instructions())
+        _store_result(r, job_id, {
+            "status": "ok",
+            "data": {"instructions_md": instructions_md},
+        })
+
+    except Exception as e:
+        log.error("job_write_instructions failed", exc_info=True)
+        _store_result(r, job_id, {"status": "error", "error": f"{type(e).__name__}: {e}"})

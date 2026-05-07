@@ -34,5 +34,9 @@ class SearchContext:
     # E.g. for arxiv: ["cs.AI", "cs.LG"]; for biorxiv: ["bioinformatics"].
     hints: list[str] = field(default_factory=list)
 
+    # Venue/conference filter hint (free-text name, e.g. "NeurIPS", "CVPR 2023").
+    # Providers that support venue-biased search (S2) append this to the query.
+    venue: Optional[str] = None
+
     # Extra per-call metadata (caller may stash anything)
     meta: dict[str, Any] = field(default_factory=dict)

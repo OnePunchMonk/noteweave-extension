@@ -55,6 +55,7 @@ def _to_uniform(row: dict) -> UniformPaper:
         "url": f"https://www.semanticscholar.org/paper/{row.get('paperId')}" if row.get("paperId") else None,
         "pdf_url": oa_pdf,
         "citation_count": row.get("citationCount") or 0,
+        "venue": row.get("venue") or None,
     })
     return p
 
@@ -63,6 +64,10 @@ async def search(ctx: SearchContext) -> list[UniformPaper]:
     if not ctx.query.strip() and not ctx.keywords:
         return []
     q = ctx.query.strip() or " ".join(ctx.keywords)
+    # Venue/conference filter: S2 has no native venue param, but appending the
+    # venue name to the query strongly biases results toward that venue.
+    if getattr(ctx, "venue", None):
+        q = f"{q} {ctx.venue}"
     params = {
         "query": q,
         "limit": min(ctx.per_provider, 100),
