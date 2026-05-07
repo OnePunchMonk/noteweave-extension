@@ -2434,3 +2434,152 @@
       .noteweave-box { padding: 20px; }
     }
   
+
+    /* ===== Get Noteweave install widget (hero CTA) ============================
+       Layout matches Anthropic's "Get Claude Code" affordance: a pill toggle on
+       the left, a code snippet on the right, both inside a dark rounded shell
+       with a copy button. The IDE menu pops down from the toggle as a column.
+    ============================================================================ */
+    .get-noteweave {
+      position: relative;
+      display: inline-flex;
+      align-items: stretch;
+      gap: 0;
+      max-width: min(720px, 100%);
+      margin: 0 auto;
+      padding: 6px;
+      border-radius: 12px;
+      background: var(--c-1);
+      border: 1px solid var(--c-2);
+      font-family: var(--font-mono);
+      font-size: 14px;
+      color: var(--c-6);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+    }
+    .get-noteweave-toggle {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--c-7);
+      color: var(--c-1);
+      font: inherit;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    .get-noteweave-toggle:hover { background: var(--c-6); }
+    .get-noteweave-toggle-chevron { transition: transform 0.15s ease; }
+    .get-noteweave-toggle[aria-expanded="true"] .get-noteweave-toggle-chevron { transform: rotate(180deg); }
+    .get-noteweave-cmd {
+      flex: 1 1 auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 12px;
+      min-width: 0;
+    }
+    .get-noteweave-cmd-text {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--c-6);
+      font-family: var(--font-mono);
+      font-size: 14px;
+    }
+    .get-noteweave-cmd-copy {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--c-4);
+      cursor: pointer;
+      position: relative;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .get-noteweave-cmd-copy:hover { background: rgba(255,255,255,0.06); color: var(--c-7); }
+    .get-noteweave-cmd-copy.is-copied { color: #4ade80; }
+    .get-noteweave-cmd-copy-feedback {
+      position: absolute;
+      bottom: -28px; right: 0;
+      padding: 3px 8px;
+      border-radius: 4px;
+      background: var(--c-1);
+      color: var(--c-7);
+      font-family: var(--font-body);
+      font-size: 11px;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(-4px);
+      transition: opacity 0.15s ease, transform 0.15s ease;
+    }
+    .get-noteweave-cmd-copy.is-copied .get-noteweave-cmd-copy-feedback {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .get-noteweave-cmd-copy.is-copied .get-noteweave-cmd-copy-feedback::before { content: "Copied"; }
+    .get-noteweave-menu {
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0;
+      min-width: 220px;
+      margin: 0;
+      padding: 6px;
+      list-style: none;
+      background: var(--c-1);
+      border: 1px solid var(--c-2);
+      border-radius: 10px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+      z-index: 20;
+    }
+    .get-noteweave-menu[hidden] { display: none; }
+    .get-noteweave-menu li { margin: 0; }
+    .get-noteweave-menu button[role="menuitem"] {
+      width: 100%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--c-6);
+      font: inherit;
+      font-family: var(--font-body);
+      text-align: left;
+      cursor: pointer;
+      transition: background 0.12s ease, color 0.12s ease;
+    }
+    .get-noteweave-menu button[role="menuitem"]:hover,
+    .get-noteweave-menu button[role="menuitem"]:focus-visible {
+      background: rgba(255,255,255,0.06);
+      color: var(--c-7);
+      outline: none;
+    }
+    .get-noteweave-menu button[role="menuitem"][aria-current="true"] {
+      background: rgba(255,255,255,0.04);
+      color: var(--c-7);
+    }
+    .get-noteweave-menu svg { color: var(--c-4); flex: 0 0 auto; }
+
+    @media (max-width: 720px) {
+      .get-noteweave {
+        flex-direction: column;
+        gap: 6px;
+      }
+      .get-noteweave-toggle { justify-content: space-between; }
+      .get-noteweave-cmd { padding: 0 4px; }
+      .get-noteweave-menu { left: 6px; right: 6px; }
+    }

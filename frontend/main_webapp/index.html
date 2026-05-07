@@ -95,7 +95,6 @@
         <a class="btn btn-light" href="https://apps.noteweave.io/login">Log in</a>
         <a class="btn btn-light" href="https://apps.noteweave.io/signup">Sign up</a>
         <a class="btn btn-light" href="contact-us.html">Talk to us</a>
-        <a class="btn btn-dark" href="vscode:extension/noteweave.noteweave">Download in VS Code</a>
       </div>
     </div>
   </nav>
@@ -113,8 +112,39 @@
       <h1>Intelligent Research Machines</h1>
       <p>Go from research to executable production plans</p>
       <div class="hero-buttons">
-        <a class="btn btn-dark" href="contact-us.html">Talk to us<svg class="icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
-        <a class="btn btn-light" href="vscode:extension/noteweave.noteweave">Start free</a>
+        <div class="get-noteweave" data-default-cmd="pip install noteweave-skills &amp;&amp; noteweave-skills">
+          <button type="button" class="get-noteweave-toggle" aria-haspopup="menu" aria-expanded="false" aria-controls="get-noteweave-menu">
+            <span class="get-noteweave-toggle-text">Get Noteweave</span>
+            <svg class="get-noteweave-toggle-chevron" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div class="get-noteweave-cmd" role="region" aria-label="Install command">
+            <code class="get-noteweave-cmd-text">pip install noteweave-skills &amp;&amp; noteweave-skills</code>
+            <button type="button" class="get-noteweave-cmd-copy" aria-label="Copy install command">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+              <span class="get-noteweave-cmd-copy-feedback" aria-hidden="true"></span>
+            </button>
+          </div>
+          <ul class="get-noteweave-menu" id="get-noteweave-menu" role="menu" hidden>
+            <li role="none">
+              <button type="button" role="menuitem" data-ide="vscode" data-cmd-display="Open VS Code" data-href="vscode:extension/noteweave.noteweave">
+                <span>VS Code</span>
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+              </button>
+            </li>
+            <li role="none">
+              <button type="button" role="menuitem" data-ide="cursor">Cursor</button>
+            </li>
+            <li role="none">
+              <button type="button" role="menuitem" data-ide="windsurf">Windsurf</button>
+            </li>
+            <li role="none">
+              <button type="button" role="menuitem" data-ide="zed">Zed</button>
+            </li>
+            <li role="none">
+              <button type="button" role="menuitem" data-ide="claude-code">Claude Code</button>
+            </li>
+          </ul>
+        </div>
       </div>
     </div>
   </section>
