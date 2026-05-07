@@ -38,12 +38,17 @@ class OrchestratorAgent(ReACTAgent):
     def __init__(self, session) -> None:
         super().__init__(session)
         # Orchestrator only makes routing decisions — it never writes long
-        # answers, never analyzes papers. Use the cheapest gpt-5 model so
-        # auto-mode routing is near-free. Picker doesn't expose this; it's
-        # internal. If the user already pinned an override (unusual but
-        # possible via a future power-user surface), respect that.
+        # answers, never analyzes papers. We were using gpt-5-nano for
+        # cost, but a real-session log review showed nano misroutes
+        # follow-up turns: it ignores the user's latest message when it
+        # also sees `papers: SET` in state, and reuses the prior turn's
+        # framing. gpt-5-mini follows multi-turn context noticeably
+        # better at ~10x cost, but orchestrator turns are tiny (under 5k
+        # input tokens) so the bill is still negligible.
+        # If the user already pinned an override (unusual but possible
+        # via a future power-user surface), respect that.
         if not self.model_id:
-            self.model_id = "gpt-5-nano"
+            self.model_id = "gpt-5-mini"
             self.llm_provider = "openai"
         self._agent_registry: dict = {}
 
@@ -104,12 +109,51 @@ class OrchestratorAgent(ReACTAgent):
 
     async def run(self, task: str, context: dict | None = None) -> AgentResult:
         state = self.session.state
-        state_summary = "\n".join(
-            f"- {k}: {'SET' if v else 'empty'}"
-            for k, v in state.items()
-            if k not in ("paper_records", "review_raw")  # skip verbose
-        )
+
+        # Build the state summary. For most keys we just say SET/empty —
+        # but for `papers` / `found_papers` we include the actual paper
+        # titles so the orchestrator can tell when the user's latest
+        # message names a NEW paper vs one we already have. Without this,
+        # gpt-5-* sees "papers: SET" and assumes any title-shaped user
+        # message refers to those papers, even when it doesn't.
+        lines: list[str] = []
+        for k, v in state.items():
+            if k in ("paper_records", "review_raw"):
+                continue  # skip verbose
+            if k in ("papers", "found_papers") and isinstance(v, list) and v:
+                titles = []
+                for p in v[:8]:  # cap at 8 titles to keep prompt tight
+                    t = (p.get("title") or "").strip()
+                    if t:
+                        titles.append(f'"{t[:120]}"')
+                if titles:
+                    lines.append(f"- {k} ({len(v)} total): " + "; ".join(titles))
+                else:
+                    lines.append(f"- {k}: SET ({len(v)} items, no titles)")
+            else:
+                lines.append(f"- {k}: {'SET' if v else 'empty'}")
+        state_summary = "\n".join(lines)
+
         full_task = f"User message: {task}\n\nCurrent pipeline state:\n{state_summary}"
+
+        # Persist the prompt for debugging — without this, the LLM input
+        # is invisible after the fact and we can't tell why the model
+        # made a routing decision. Logged to events.jsonl + kept on
+        # session state for the most recent 10 turns.
+        try:
+            preview = full_task if len(full_task) <= 1500 else (full_task[:1500] + "…[truncated]")
+            log.info(
+                "orchestrator.task_built",
+                full_task_preview=preview,
+                full_task_chars=len(full_task),
+                state_keys=list(state.keys()),
+            )
+            history = self.session.state.get("orchestrator_task_history") or []
+            history.append({"task": full_task, "task_chars": len(full_task)})
+            self.session.state["orchestrator_task_history"] = history[-10:]
+        except Exception:
+            pass  # logging must never break the agent
+
         return await super().run(full_task, context)
 
     async def _save_stage_context(self, result: dict) -> None:

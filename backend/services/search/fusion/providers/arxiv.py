@@ -76,12 +76,25 @@ def _build_es_query(ctx: SearchContext) -> dict:
     if not text and ctx.keywords:
         text = " ".join(k for k in ctx.keywords if k)
     if text:
+        # Use a should-bool so the canonical multi_match still runs for
+        # broad recall, but a match_phrase on title gets a heavy boost
+        # when the query happens to be a literal paper title. For random
+        # research queries (e.g. "vision transformer image classification")
+        # the match_phrase clause contributes 0 because no doc has that
+        # exact phrase as a title — so this is a free win for title
+        # lookups and a no-op for everything else.
         must.append({
-            "multi_match": {
-                "query": text,
-                "fields": ["title^3", "abstract"],
-                "type": "best_fields",
-                "operator": "or",
+            "bool": {
+                "should": [
+                    {"match_phrase": {"title": {"query": text, "boost": 10.0}}},
+                    {"multi_match": {
+                        "query": text,
+                        "fields": ["title^3", "abstract"],
+                        "type": "best_fields",
+                        "operator": "or",
+                    }},
+                ],
+                "minimum_should_match": 1,
             }
         })
 
