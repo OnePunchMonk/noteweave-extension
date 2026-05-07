@@ -23,19 +23,7 @@ from utils.llm_utils import SUMMARIZER_MODEL, llm_response
 logger = logging.getLogger(__name__)
 
 
-_SYSTEM_PROMPT = (
-    "You are a context compactor. Given a chat transcript between a "
-    "researcher (user) and an AI research assistant, produce a concise "
-    "TL;DR (~150-300 words) capturing:\n"
-    "- the user's research goal / scoping decisions (pill, depth, etc),\n"
-    "- papers that were found / read / analyzed (titles only),\n"
-    "- key conclusions or decisions reached,\n"
-    "- any open questions the user still has.\n\n"
-    "Write in past tense, third-person about the user. Do NOT echo "
-    "individual messages verbatim. Skip greetings, identity questions, "
-    "and small talk. Output the summary text only — no headings, no "
-    "preamble, no bullet symbols beyond what fits naturally in prose."
-)
+from services.agents.prompts.utils import COMPACTION_SYSTEM_PROMPT as _SYSTEM_PROMPT
 
 
 def _format_turns_for_summarizer(turns: list[dict], max_chars_per: int = 1500) -> str:

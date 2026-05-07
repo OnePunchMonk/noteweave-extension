@@ -25,13 +25,7 @@ _MAX_TURNS = 6          # cap context we pass to the LLM (user + assistant + ...
 _MAX_CHARS_PER_TURN = 1200
 _MAX_TITLE_LEN = 48
 
-_SYSTEM_PROMPT = (
-    "You generate a short title (3-6 words, Title Case, no trailing punctuation) "
-    "for a chat between a researcher and an AI research assistant. "
-    "The title must describe the TOPIC of the conversation. "
-    "Do NOT wrap the title in quotes. Do NOT prefix with 'Title:'. "
-    "Respond with the title only."
-)
+from services.agents.prompts.utils import CHAT_TITLE_SYSTEM_PROMPT as _SYSTEM_PROMPT
 
 
 def _clean_title(raw: str) -> str:
