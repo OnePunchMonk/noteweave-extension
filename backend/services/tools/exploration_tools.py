@@ -68,7 +68,16 @@ def _paper_to_found_dict(p: dict) -> dict:
 
 
 def search_papers_tool(agent_name: str) -> Tool:
-    """Fusion search across 12 providers, routed by pill."""
+    """Routed paper search.
+
+    Three branches inside fusion_search():
+      - Default (no providers, no venue): gemini grounded + native local arXiv
+        (BM25 + MiniLM RRF). Race-with-grace: native lands first (~3s), gemini
+        gets 10s grace before we ship native alone.
+      - venue=... → ES-cached venue filter, falls back to live S2 on miss.
+      - providers=... → explicit provider list (s2, openalex, pubmed, ...).
+        Honors user intent literally; gemini/native skipped.
+    """
 
     async def _search_papers(
         session,
@@ -79,6 +88,7 @@ def search_papers_tool(agent_name: str) -> Tool:
         year_to: int | None = None,
         sort: str = "relevance",
         providers: str = "",
+        venue: str = "",
     ) -> str:
         if not query:
             return "Error: query is required."
@@ -100,11 +110,17 @@ def search_papers_tool(agent_name: str) -> Tool:
             if isinstance(preferred, list) and preferred:
                 providers_filter = list(preferred)
 
+        # Resolve venue similarly: explicit arg wins, else session default
+        # set by scoping. Empty string = no venue filter.
+        venue_arg = venue.strip() or None
+        if not venue_arg:
+            preferred_venue = session.state.get("preferred_venue")
+            if preferred_venue:
+                venue_arg = str(preferred_venue).strip() or None
+
         # Status line shown to the user. Internal routing details (pill, query)
         # stay out of the chat surface — they show up in logs and the
-        # tool-call card already conveys what's happening visually. The
-        # earlier "Searching papers (pill=artificial_intelligence): "..."..."
-        # leaked an internal taxonomy term into the UX.
+        # tool-call card already conveys what's happening visually.
         await session.send_stream(agent_name, "\nSearching papers...\n")
 
         from services.search.fusion import fusion_search
@@ -119,6 +135,7 @@ def search_papers_tool(agent_name: str) -> Tool:
                 year_to=year_to,
                 sort=sort,
                 providers_filter=providers_filter,
+                venue=venue_arg,
             )
         except Exception as e:
             logger.exception("fusion_search failed")
@@ -175,11 +192,16 @@ def search_papers_tool(agent_name: str) -> Tool:
     return Tool(
         name="search_papers",
         description=(
-            "Search for academic papers via fusion (arXiv + S2 + OpenAlex + PubMed + "
-            "EuropePMC + bioRxiv + medRxiv + ChemRxiv + HuggingFace + ClinicalTrials + "
-            "ISRCTN + PubChem, pill-routed). Returns a ranked, deduped list. Call "
-            "multiple times with different queries for broader coverage. "
-            "Results are accumulated in session state; use download_and_read to fetch PDFs."
+            "Search academic papers. Default behavior: gemini grounded search "
+            "(authoritative web-grounded results) + native local arXiv hybrid "
+            "(BM25 + MiniLM vector RRF), merged via Reciprocal Rank Fusion. "
+            "Native always returns within ~3s; gemini gets a 10s grace window "
+            "after native, then we ship — so paper search is fast even when "
+            "gemini is slow or down. "
+            "Override the default by setting `venue` (e.g. 'NeurIPS') or "
+            "`providers` (e.g. 'arxiv,s2,openalex'). Call multiple times with "
+            "different queries for broader coverage. Results accumulate in "
+            "session state; use download_and_read to fetch PDFs."
         ),
         parameters={
             "type": "object",
@@ -191,19 +213,20 @@ def search_papers_tool(agent_name: str) -> Tool:
                 "pill": {
                     "type": "string",
                     "description": (
-                        "Research domain pill (routes the search). Known keys include: "
-                        "general, artificial_intelligence, computer_science, data_science, "
+                        "Research domain pill. Known keys: general, "
+                        "artificial_intelligence, computer_science, data_science, "
                         "molecular_cellular_biology, systems_biology, neuroscience_cognition, "
                         "cancer_oncology, clinical_medicine, mental_health, public_health, "
                         "pharmacology_drug_development, physics, astronomy_astrophysics, "
                         "chemistry, materials_science, mathematics, statistics, "
-                        "economics_finance, social_sciences, psychology_behavior, and more. "
-                        "Defaults to the session's current_pill, then to 'general'."
+                        "economics_finance, social_sciences, psychology_behavior. "
+                        "Defaults to session current_pill, then 'general'. "
+                        "Mainly affects category hints when explicit providers are used."
                     ),
                 },
                 "per_provider": {
                     "type": "integer",
-                    "description": "Max papers per provider (default 10). Fusion dedupes across.",
+                    "description": "Max papers per retriever (default 10). Final list is RRF-merged + deduped.",
                 },
                 "year_from": {"type": "integer", "description": "Inclusive lower bound."},
                 "year_to": {"type": "integer", "description": "Inclusive upper bound."},
@@ -214,8 +237,19 @@ def search_papers_tool(agent_name: str) -> Tool:
                 "providers": {
                     "type": "string",
                     "description": (
-                        "Comma-separated provider whitelist. Leave empty to use all "
-                        "providers selected by the pill. E.g. 'arxiv,s2,openalex'."
+                        "Comma-separated provider whitelist (e.g. 'arxiv,s2,openalex'). "
+                        "When set, search uses ONLY those providers — gemini and native "
+                        "are skipped. Use this only if the user explicitly named sources. "
+                        "Leave empty for the default gemini + native hybrid."
+                    ),
+                },
+                "venue": {
+                    "type": "string",
+                    "description": (
+                        "Conference or journal name when the user wants papers from a "
+                        "specific venue (e.g. 'NeurIPS', 'CVPR 2023', 'Nature Medicine'). "
+                        "Filters the local enriched ES index by venue, falling back to "
+                        "live S2 on cache miss. Defaults to session preferred_venue."
                     ),
                 },
             },

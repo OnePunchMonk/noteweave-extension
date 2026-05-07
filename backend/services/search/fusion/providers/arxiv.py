@@ -1,174 +1,203 @@
 """
-Provider: arXiv — uses the arXiv Export API directly (not the `arxiv`
-Python library) so we can pass the exact `search_query` + `sortBy` +
-category filters fusion needs.
+Provider: arXiv — queries local Elasticsearch `arxiv_papers` index.
 
-API docs: https://info.arxiv.org/help/api/user-manual.html
+Originally hit the public arXiv Export API at export.arxiv.org. Switched
+to local ES because the public API rate-limits aggressively (429s under
+agent fan-out load) and we already have the full corpus indexed locally
+with a synonym-aware BM25 analyzer.
 
-We're polite about rate limits: 3s between requests (arXiv ToS).
+Index expected at:
+  - ES_HOST (default http://localhost:9200)
+  - index "arxiv_papers" with fields: arxiv_id, title, abstract, authors,
+    categories, doi, journal_ref, updated.
+
+If ES is unreachable, returns [] silently — fusion handles missing
+providers gracefully.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
-import xml.etree.ElementTree as ET
-from urllib.parse import urlencode
+import os
+from typing import Any
 
-import httpx
-
-from services.search.fusion.normalizer import UniformPaper, _authors_from_list, empty_uniform
+from services.search.fusion.normalizer import UniformPaper, empty_uniform
 from services.search.fusion.providers.base import SearchContext
 
 logger = logging.getLogger(__name__)
 
-_ENDPOINT = "https://export.arxiv.org/api/query"
-_NS = {
-    "a": "http://www.w3.org/2005/Atom",
-    "arxiv": "http://arxiv.org/schemas/atom",
-}
-# arXiv ToS: 3s between requests. We don't enforce strictly here because
-# each user session makes few calls; enforce at the fusion-level if needed.
-_TIMEOUT = 25.0
+_ES_HOST = os.environ.get("NW_ARXIV_ES_HOST", "http://localhost:9200")
+_ES_INDEX = os.environ.get("NW_ARXIV_ES_INDEX", "arxiv_papers")
+_ES_TIMEOUT = 10.0
 
 
-def _build_query(ctx: SearchContext) -> str:
-    """Build the arXiv `search_query` param.
+# ── Lazy ES client (singleton) ────────────────────────────────────────────────
+_CLIENT: Any = None
 
-    Strategy:
-      - If hints (category codes) present: cat:X OR cat:Y
-      - If query/keywords present: AND all:"query"
-      - Year filter: AND submittedDate:[YYYYMMDD0000 TO YYYYMMDD2359]
+
+def _get_client():
+    global _CLIENT
+    if _CLIENT is not None:
+        return _CLIENT
+    try:
+        from elasticsearch import Elasticsearch
+    except ImportError:
+        logger.warning("[arxiv] elasticsearch package not installed; provider disabled")
+        _CLIENT = False
+        return _CLIENT
+    try:
+        _CLIENT = Elasticsearch(_ES_HOST, request_timeout=_ES_TIMEOUT)
+        # Lightweight sanity check
+        if not _CLIENT.ping():
+            logger.warning("[arxiv] ES ping failed at %s; provider disabled", _ES_HOST)
+            _CLIENT = False
+    except Exception as e:
+        logger.warning("[arxiv] ES connect failed: %s; provider disabled", e)
+        _CLIENT = False
+    return _CLIENT
+
+
+# ── Query construction ────────────────────────────────────────────────────────
+
+def _build_es_query(ctx: SearchContext) -> dict:
     """
-    parts: list[str] = []
+    Build an ES bool query from the SearchContext.
 
-    # Category filter from pill hints
-    if ctx.hints:
-        cat_clauses = [f"cat:{c}" for c in ctx.hints if c]
-        if cat_clauses:
-            parts.append("(" + " OR ".join(cat_clauses) + ")")
+    Match strategy:
+      - multi_match across title^3 + abstract on the query/keywords
+      - filter by categories (from pill hints)
+      - filter by submittedDate range
+    """
+    must: list[dict] = []
+    filt: list[dict] = []
 
-    # Free-text: prefer keywords if given (OR'd), else query.
-    # Sanitize each phrase — the LLM agent tends to send long OR-chained
-    # queries with venue names like "NeurIPS ACL" appended; arXiv's `all:`
-    # field treats that as one literal phrase and either returns nothing or
-    # 429s after a slow scan.
-    from services.search.fusion.utils import sanitize_query_for_fulltext
-    phrases = ctx.keywords if ctx.keywords else ([ctx.query] if ctx.query.strip() else [])
-    phrase_clauses = []
-    for p in phrases:
-        if not p or not p.strip():
-            continue
-        clean = sanitize_query_for_fulltext(p, max_chars=80)
-        if clean:
-            phrase_clauses.append(f'all:"{clean}"')
-    if phrase_clauses:
-        parts.append("(" + " OR ".join(phrase_clauses) + ")")
-
-    # Year filter
-    if ctx.year_from is not None or ctx.year_to is not None:
-        frm = f"{ctx.year_from}01010000" if ctx.year_from else "190001010000"
-        to = f"{ctx.year_to}12312359" if ctx.year_to else "210012312359"
-        parts.append(f"submittedDate:[{frm} TO {to}]")
-
-    if not parts:
-        return ""
-    return " AND ".join(parts)
-
-
-def _sort_for(ctx: SearchContext) -> tuple[str, str]:
-    """Return (sortBy, sortOrder) matching the requested fusion sort."""
-    if ctx.sort in ("latest", "new"):
-        return ("submittedDate", "descending")
-    # relevance/top_cited — arxiv has no citation sort, fall back to relevance
-    return ("relevance", "descending")
-
-
-async def _fetch_xml(params: dict) -> str:
-    qs = urlencode(params, quote_via=lambda s, *_: s)
-    url = f"{_ENDPOINT}?{qs}"
-    async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=True) as client:
-        r = await client.get(url, headers={"User-Agent": "Noteweave/0.3 (+mailto:contact@noteweave.io)"})
-        r.raise_for_status()
-        return r.text
-
-
-def _parse_feed(xml_text: str) -> list[UniformPaper]:
-    root = ET.fromstring(xml_text)
-    papers: list[UniformPaper] = []
-    for entry in root.findall("a:entry", _NS):
-        title = (entry.findtext("a:title", default="", namespaces=_NS) or "").strip()
-        summary = (entry.findtext("a:summary", default="", namespaces=_NS) or "").strip()
-        published = entry.findtext("a:published", default="", namespaces=_NS)
-        entry_id = (entry.findtext("a:id", default="", namespaces=_NS) or "").strip()
-        arxiv_id = None
-        if "arxiv.org/abs/" in entry_id:
-            arxiv_id = entry_id.split("arxiv.org/abs/")[-1].split("v")[0]
-
-        # Authors
-        authors = []
-        for a in entry.findall("a:author", _NS):
-            n = a.findtext("a:name", default="", namespaces=_NS)
-            if n:
-                authors.append({"name": n.strip()})
-
-        # PDF link
-        pdf_url = None
-        for link in entry.findall("a:link", _NS):
-            if link.attrib.get("title") == "pdf":
-                pdf_url = link.attrib.get("href")
-                break
-        if not pdf_url and arxiv_id:
-            pdf_url = f"https://arxiv.org/pdf/{arxiv_id}.pdf"
-
-        # DOI
-        doi = entry.findtext("arxiv:doi", default=None, namespaces=_NS)
-
-        pub_year = None
-        if published and len(published) >= 4:
-            try:
-                pub_year = int(published[:4])
-            except ValueError:
-                pass
-
-        # Primary category
-        cat = None
-        prim = entry.find("arxiv:primary_category", _NS)
-        if prim is not None:
-            cat = prim.attrib.get("term")
-
-        p = empty_uniform("arxiv")
-        p.update({
-            "title": title,
-            "abstract": summary,
-            "authors": authors,
-            "published": published or None,
-            "publication_year": pub_year,
-            "doi": doi,
-            "arxiv_id": arxiv_id,
-            "url": entry_id or None,
-            "pdf_url": pdf_url,
-            "category": cat,
+    # Free-text search
+    text = (ctx.query or "").strip()
+    if not text and ctx.keywords:
+        text = " ".join(k for k in ctx.keywords if k)
+    if text:
+        must.append({
+            "multi_match": {
+                "query": text,
+                "fields": ["title^3", "abstract"],
+                "type": "best_fields",
+                "operator": "or",
+            }
         })
-        papers.append(p)
-    return papers
+
+    # Categories: pill hints map to arxiv category codes (cs.AI, cs.LG, etc.)
+    if ctx.hints:
+        cats = [c for c in ctx.hints if c]
+        if cats:
+            filt.append({"terms": {"categories": cats}})
+
+    # Year range — `updated` is the most useful date field on the index
+    if ctx.year_from is not None or ctx.year_to is not None:
+        rng: dict[str, str] = {}
+        if ctx.year_from is not None:
+            rng["gte"] = f"{ctx.year_from}-01-01"
+        if ctx.year_to is not None:
+            rng["lte"] = f"{ctx.year_to}-12-31"
+        filt.append({"range": {"updated": rng}})
+
+    if not must and not filt:
+        return {"match_all": {}}
+
+    return {
+        "bool": {
+            "must": must or [{"match_all": {}}],
+            "filter": filt,
+        }
+    }
+
+
+def _sort_for(ctx: SearchContext) -> list:
+    """Map fusion sort modes to ES sort clauses."""
+    if ctx.sort in ("latest", "new"):
+        return [{"updated": {"order": "desc", "missing": "_last"}}, "_score"]
+    # relevance / top_cited (no citation field on this index, fall back to relevance)
+    return ["_score", {"updated": {"order": "desc", "missing": "_last"}}]
+
+
+# ── Result mapping ────────────────────────────────────────────────────────────
+
+def _to_uniform(hit: dict) -> UniformPaper:
+    src = hit.get("_source", {}) or {}
+    arxiv_id = src.get("arxiv_id")
+    doi = src.get("doi") or None
+    if doi == "NULL":
+        doi = None
+
+    authors_raw = src.get("authors") or []
+    if authors_raw and isinstance(authors_raw[0], str):
+        authors = [{"name": a} for a in authors_raw if a]
+    else:
+        authors = [a for a in authors_raw if isinstance(a, dict) and a.get("name")]
+
+    updated = src.get("updated") or ""
+    pub_year = None
+    if updated and len(updated) >= 4:
+        try:
+            pub_year = int(updated[:4])
+        except ValueError:
+            pass
+
+    cats = src.get("categories") or []
+    primary_cat = cats[0] if cats else None
+
+    # Venue + citation_count come from the s2_enrich cron when present.
+    # Fall back to journal_ref (the original arxiv-source venue field).
+    venue = src.get("venue") or src.get("journal_ref") or None
+    citation_count = src.get("citation_count") or 0
+
+    p = empty_uniform("arxiv")
+    p.update({
+        "title": (src.get("title") or "").strip(),
+        "abstract": (src.get("abstract") or "").strip(),
+        "authors": authors,
+        "published": updated or None,
+        "publication_year": pub_year,
+        "doi": doi,
+        "arxiv_id": arxiv_id,
+        "url": f"https://arxiv.org/abs/{arxiv_id}" if arxiv_id else None,
+        "pdf_url": f"https://arxiv.org/pdf/{arxiv_id}.pdf" if arxiv_id else None,
+        "category": primary_cat,
+        "venue": venue,
+        "citation_count": citation_count,
+    })
+    return p
+
+
+# ── Public search ─────────────────────────────────────────────────────────────
+
+def _search_sync(ctx: SearchContext) -> list[UniformPaper]:
+    es = _get_client()
+    if not es:
+        return []
+
+    query = _build_es_query(ctx)
+    body = {
+        "query": query,
+        "sort": _sort_for(ctx),
+        "size": min(max(ctx.per_provider, 1), 100),
+        "from": max((ctx.page - 1) * ctx.per_provider, 0),
+        "_source": [
+            "arxiv_id", "title", "abstract", "authors",
+            "categories", "doi", "journal_ref", "updated",
+            "venue", "citation_count",
+        ],
+    }
+    try:
+        resp = es.search(index=_ES_INDEX, body=body)
+    except Exception as e:
+        logger.warning("[arxiv] ES search failed: %s", e)
+        return []
+
+    hits = (resp.get("hits") or {}).get("hits") or []
+    return [_to_uniform(h) for h in hits][: ctx.per_provider]
 
 
 async def search(ctx: SearchContext) -> list[UniformPaper]:
-    q = _build_query(ctx)
-    if not q:
-        return []
-    sort_by, sort_order = _sort_for(ctx)
-    start = (ctx.page - 1) * ctx.per_provider
-    params = {
-        "search_query": q,
-        "sortBy": sort_by,
-        "sortOrder": sort_order,
-        "start": str(start),
-        "max_results": str(ctx.per_provider),
-    }
-    try:
-        xml_text = await _fetch_xml(params)
-        return _parse_feed(xml_text)[: ctx.per_provider]
-    except Exception as e:
-        logger.warning("[arxiv] search failed: %s", e)
-        return []
+    """Async-friendly wrapper — runs ES search in a thread to keep the
+    asyncio event loop unblocked. ES client is sync-only by default."""
+    return await asyncio.to_thread(_search_sync, ctx)

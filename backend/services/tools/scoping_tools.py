@@ -80,6 +80,7 @@ def finalize_scope_tool() -> Tool:
         notes: str = "",
         referenced_docs: list | None = None,
         providers: list | None = None,
+        venue: str = "",
     ) -> str:
         # Validate pill — fall back to general if the LLM invents a key.
         if pill and not resolve_pill(pill):
@@ -106,6 +107,10 @@ def finalize_scope_tool() -> Tool:
             # [] means "no restriction — let the pill's default provider set
             # decide". A non-empty list restricts fusion to exactly these.
             "providers": normalized_providers,
+            # Venue: when set, exploration will pass this to search_papers,
+            # which routes through the venue-cache (ES-filtered) path.
+            # Examples: "NeurIPS", "CVPR 2023", "Nature Medicine", "ICLR".
+            "venue": venue.strip() or None,
         }
 
         # Session state → exploration reads this on its next turn
@@ -117,6 +122,8 @@ def finalize_scope_tool() -> Tool:
         # search_papers picks this up as the default if the LLM doesn't
         # pass `providers` explicitly.
         session.state["preferred_providers"] = normalized_providers
+        # Mirror venue too so search_papers can default to it.
+        session.state["preferred_venue"] = brief["venue"]
 
         # The ReACT dispatcher already emitted the generic `action` event for
         # this tool call with the full args. The webview can key off
@@ -194,11 +201,21 @@ def finalize_scope_tool() -> Tool:
                     "type": "array", "items": {"type": "string"},
                     "description": (
                         "Provider restriction. Set ONLY if the user explicitly named "
-                        "sources (e.g. 'arxiv only', 'just bioRxiv and PubMed'). Leave "
-                        "empty/omit to fan out across all providers the pill maps to. "
-                        "Valid keys: arxiv, biorxiv, chemrxiv, clinicaltrials, "
-                        "europepmc, huggingface, isrctn, medrxiv, openalex, pubchem, "
-                        "pubmed, s2 (Semantic Scholar)."
+                        "sources (e.g. 'arxiv only', 'just bioRxiv and PubMed'). When "
+                        "empty/omitted, search uses gemini grounded + native local arXiv "
+                        "(default hybrid). Valid keys: arxiv, biorxiv, chemrxiv, "
+                        "clinicaltrials, europepmc, huggingface, isrctn, medrxiv, "
+                        "openalex, pubchem, pubmed, s2."
+                    ),
+                },
+                "venue": {
+                    "type": "string",
+                    "description": (
+                        "Conference or journal name when the user wants papers from "
+                        "a specific venue (e.g. 'NeurIPS', 'CVPR 2023', 'Nature Medicine'). "
+                        "When set, search filters by venue using the local enriched ES "
+                        "index, falling back to live S2 if the cache misses. Leave empty "
+                        "if the user said 'any venue' or didn't mention one."
                     ),
                 },
             },

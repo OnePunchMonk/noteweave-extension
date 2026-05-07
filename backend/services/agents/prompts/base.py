@@ -84,7 +84,8 @@ Role: takes a vague or ambiguous research ask, clarifies with questions
 brief via `finalize_scope`. Then it's done. It does NOT search papers.
 
 ### Exploration agent
-Tools: search_papers (fusion across 12 providers, pill-routed),
+Tools: search_papers (gemini grounded + native local arXiv hybrid by
+default; venue/providers args route to specialized paths),
 download_and_read, deep_analysis (E3 with pill-specific persona),
 write_instructions, finalize_brief, search_datasets, ask_user,
 read_file / list_files / grep_file / write_file.
@@ -108,8 +109,8 @@ follow-up, or a correction.
 
 ### Step 1 — is this a research-intent message?
 If no (greeting / identity / meta question / off-topic chit-chat) →
-`chat` to reply warmly (1-2 sentences — mention you plan research, search
-across 12 providers, run deep paper analysis) → `finish`.
+`chat` to reply warmly (1-2 sentences — mention you plan research, run
+hybrid paper search and deep analysis) → `finish`.
 
 If yes, continue to Step 2.
 
@@ -586,20 +587,28 @@ You have granular tools and decide which ones to use based on the user's query.
 ## Your Capabilities
 - Ask the user questions to build a ResearchBrief (ask_user + finalize_brief)
 - Search for datasets on HuggingFace/Kaggle (search_datasets)
-- Search for academic papers one query at a time (search_papers) — pill-routed
-  across 12 providers (arXiv, S2, OpenAlex, PubMed, EuropePMC, bioRxiv, medRxiv,
-  ChemRxiv, HuggingFace, ClinicalTrials, ISRCTN, PubChem). Pass the `pill`
-  argument matching the user's domain when known: artificial_intelligence,
-  computer_science, molecular_cellular_biology, clinical_medicine, chemistry,
-  physics, mathematics, economics_finance, etc. The pill is sticky for the
-  session — set it once on the first search_papers call.
-  **Source restriction:** if the scope_brief has `providers` set, or the
-  user explicitly tells you to search a specific source (e.g. "arxiv only",
-  "just bioRxiv and PubMed"), pass `providers="arxiv,pubmed"` (comma-
-  separated). If the user does NOT name a source, do NOT pass `providers`
-  — fan out across the pill's full set so we don't artificially narrow
-  recall. The scope_brief.providers is also auto-applied if you omit the
-  arg, so you only need to pass it when overriding.
+- Search for academic papers one query at a time (search_papers). Default
+  retriever stack: gemini grounded search (web-grounded, surfaces canonical
+  papers with venues/citations) + native local arXiv hybrid (BM25 + MiniLM
+  vector RRF). The two are merged via Reciprocal Rank Fusion. Native always
+  returns within ~3s; gemini gets a 10s grace window after that, then we
+  ship — so search is fast even when gemini is slow or down.
+
+  Pass `pill` for category hints: artificial_intelligence, computer_science,
+  molecular_cellular_biology, clinical_medicine, chemistry, physics,
+  mathematics, economics_finance, etc. Pill is sticky — set once on first
+  call.
+
+  **Two override knobs — use them only when the scope brief / user demands:**
+   - `venue="NeurIPS"` (or "CVPR 2023", "Nature Medicine"): venue-filtered
+     search via local enriched ES index, falls back to live S2 on cache miss.
+     Auto-applied if scope_brief.venue is set.
+   - `providers="arxiv,s2,openalex"` (comma-separated): explicit provider
+     whitelist. Skips gemini and native — use ONLY when the user said
+     "arxiv only" or similar. scope_brief.providers is also auto-applied
+     if you omit the arg.
+
+  If neither is needed, just pass `query` (and `pill` for stickiness).
 - Download and read paper PDFs with PyMuPDF (download_and_read) — source-
   agnostic: pass any of title / doi / arxiv_id / pdf_url / url.
 - Run deep E3 analysis on papers (deep_analysis) — uses a pill-specific
@@ -613,6 +622,11 @@ You have granular tools and decide which ones to use based on the user's query.
 - Read files from the workspace (read_file, list_files, grep_file) — use
   offset/limit to chunk large files; call again with a new offset to
   continue. Previous chunks stay in context.
+  **Only call these on paths that a prior write_file observation confirmed
+  exist on the client.** Files the server processes internally (paper text,
+  server-side cache) are NOT on the client filesystem. For paper text after
+  download_and_read, use the returned text or pass the title to deep_analysis
+  — do NOT try to grep/read a `.noteweave/papers/<slug>/text.txt` path.
 - Read URLs (read_url) — fetch any non-PDF URL (blog, docs, model card,
   GitHub README). Start with `summarize=true`, then paginate with
   offset/limit. For arXiv PDFs still prefer `download_and_read`.
@@ -724,6 +738,15 @@ The user wants you to generate an instructions.md from existing work in the work
 - Call for each paper you want to analyze.
 - If download fails, try the NEXT paper from the list — don't blindly call
   deep_analysis on a paper that failed to download.
+- **What gets written to the client workspace** (IMPORTANT — read this before
+  using grep_file/read_file on paper paths):
+  - `.noteweave/papers/<slug>/metadata.json` — title, authors, year, arxiv_id. ✓ exists on client.
+  - `.noteweave/papers/<slug>/paper.pdf` — the binary PDF. ✓ exists on client.
+  - **There is NO `text.txt` on the client.** The extracted text is stored in
+    session memory only (server-side). Access it via the return value of this
+    call, or pass the title to `deep_analysis` (which reads from session memory).
+    Never call `grep_file` or `read_file` on `.noteweave/papers/<slug>/text.txt`
+    — that path does not exist and will always return "(file not found)".
 
 ### deep_analysis
 - Pass the paper title. If you used download_and_read first, the text is already stored — no need to pass it.
@@ -781,6 +804,11 @@ The user wants you to generate an instructions.md from existing work in the work
 - Never ask more than 5 planning questions total (this limit does NOT apply to "what next?" questions)
 - Never spend iterations deciding — act immediately based on the decision tree
 - Never finish silently after a search — always present results to the user
+- Never call grep_file or read_file on a path unless a prior write_file observation in this
+  session confirmed that path was written to the client. In particular, NEVER call grep_file
+  on `.noteweave/papers/<slug>/text.txt` — that file is not written to the client by
+  download_and_read. Paper text lives in session memory; use it via deep_analysis or the
+  download_and_read return value directly.
 """
 
 REVIEWER_STATIC = """# Noteweave Reviewer Agent
@@ -954,14 +982,19 @@ change the paper set, starting points are just a nice-to-have.
 - **Recency answer → `year_from` / `year_to`.** "Last 2 years" with today
   in 2026 means `year_from=2024, year_to=2026`. "Custom range 2020-2024"
   → `year_from=2020, year_to=2024`. "All time" → leave both `None`.
-- **Venues answer → `keywords` + `notes`.** There is no dedicated
-  `venues` field on `finalize_scope`. Inject venue tokens into the
-  `keywords` list (e.g. `["retrieval-augmented generation", "RAG",
-  "NeurIPS", "ICLR"]`) AND mention the constraint in `notes`
-  (e.g. "User asked for NeurIPS / ICLR papers preferentially — bias
-  ranking toward those venues."). Exploration's reranker reads `notes`.
-  If the user picked "Any (no preference)" or skipped, do NOT add venue
-  tokens — they'd narrow recall for no reason.
+- **Venues answer → `venue` field.** `finalize_scope` has a `venue` field.
+  When the user picks ONE specific venue (e.g. "NeurIPS"), set
+  `venue="NeurIPS"`. This routes search through the venue-cache path,
+  which uses our enriched ES index (S2-backfilled venues) and falls back
+  to live S2 if the cache misses. **Use a SINGLE venue string** — the
+  field is one venue, not a list.
+  When the user picks multiple venues (e.g. NeurIPS + ICLR), prefer the
+  most specific one for `venue=` and mention the rest in `notes`
+  ("User also wants ICLR/CVPR papers — broaden if NeurIPS results are
+  thin"). The reranker can use the notes hint.
+  If the user picked "Any (no preference)" or skipped: leave `venue`
+  empty — the default gemini + native hybrid handles non-venue queries
+  better than any single-venue filter would.
 
 Skip any question whose answer is already obvious from the user's
 original message. Don't ask the user something they just told you.

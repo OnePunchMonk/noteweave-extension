@@ -17,7 +17,12 @@ async def _noop(session, **kw):
 def list_files_tool() -> Tool:
     return Tool(
         name="list_files",
-        description="List files in a directory on the user's machine.",
+        description=(
+            "List files in a directory on the user's machine. "
+            "Only files that were previously written by write_file or write_file_binary exist here. "
+            "Do NOT assume a file exists unless a prior write_file/write_file_binary observation "
+            "confirmed it was written to that exact path."
+        ),
         parameters={
             "type": "object",
             "properties": {
@@ -33,7 +38,15 @@ def list_files_tool() -> Tool:
 def read_file_tool() -> Tool:
     return Tool(
         name="read_file",
-        description="Read a file (or a chunk of it) from the user's machine.",
+        description=(
+            "Read a file (or a chunk of it) from the user's machine. "
+            "IMPORTANT: only call this for paths that a prior write_file or write_file_binary "
+            "observation confirmed were written. Files that exist on the server (e.g. paper text "
+            "extracted by download_and_read) are NOT automatically present on the client — only "
+            "metadata.json and paper.pdf are written to .noteweave/papers/<slug>/ by download_and_read. "
+            "There is no text.txt on the client. Use the text returned directly from download_and_read "
+            "instead of trying to re-read it from disk."
+        ),
         parameters={
             "type": "object",
             "properties": {
@@ -51,7 +64,13 @@ def read_file_tool() -> Tool:
 def grep_file_tool() -> Tool:
     return Tool(
         name="grep_file",
-        description="Search for a pattern in a file. Returns matching lines with line numbers.",
+        description=(
+            "Search for a pattern in a file on the user's machine. Returns matching lines with line numbers. "
+            "IMPORTANT: only call this for paths confirmed by a prior write_file observation. "
+            "download_and_read writes only metadata.json and paper.pdf to .noteweave/papers/<slug>/ — "
+            "there is NO text.txt on the client. Paper text lives in session memory; use it directly. "
+            "Calling grep_file on a path that was never written will always return '(file not found)'."
+        ),
         parameters={
             "type": "object",
             "properties": {
@@ -68,7 +87,10 @@ def grep_file_tool() -> Tool:
 def write_file_tool() -> Tool:
     return Tool(
         name="write_file",
-        description="Write content to a file on the user's machine. Creates parent dirs automatically.",
+        description=(
+            "Write content to a file on the user's machine. Creates parent dirs automatically. "
+            "After a successful write, the path is valid for subsequent read_file/grep_file calls."
+        ),
         parameters={
             "type": "object",
             "properties": {

@@ -62,3 +62,7 @@ docs/full-architecture.excalidraw
 # Per-run LLM usage logs (generated under backend/runs/ext_*/) — never tracked.
 backend/runs/
 **/llm_usage.jsonl
+
+# Local eval harness — fusion vs native_search baseline
+eval_fusion_vs_native/
+

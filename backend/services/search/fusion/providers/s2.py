@@ -9,6 +9,7 @@ query params. No pagination here — one call returns up to 100 results.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 
@@ -84,14 +85,39 @@ async def search(ctx: SearchContext) -> list[UniformPaper]:
     if api_key:
         headers["x-api-key"] = api_key
 
+    # Retry on 429 with exponential backoff. S2's rate limit is 1 req/s with
+    # an API key, and bursty agent activity routinely trips it. Without a
+    # retry, fusion silently loses S2's citation/venue enrichment for every
+    # collided query — which makes downstream dedupe think arXiv is the only
+    # source. 4 attempts with backoff 0.5/1.5/3.5/7.5s = ~13s worst case.
+    backoffs = [0.5, 1.5, 3.5, 7.5]
+    last_error: Exception | None = None
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            r = await client.get(_ENDPOINT, params=params, headers=headers)
-            r.raise_for_status()
-            data = r.json()
+            for attempt, wait in enumerate(backoffs):
+                try:
+                    r = await client.get(_ENDPOINT, params=params, headers=headers)
+                except Exception as e:
+                    last_error = e
+                    break  # network errors aren't worth retrying within one search
+                if r.status_code == 429:
+                    if attempt < len(backoffs) - 1:
+                        logger.info("[s2] 429 on attempt %d, sleeping %.1fs", attempt + 1, wait)
+                        await asyncio.sleep(wait)
+                        continue
+                    logger.warning("[s2] still 429 after %d attempts; giving up", len(backoffs))
+                    return []
+                try:
+                    r.raise_for_status()
+                except Exception as e:
+                    last_error = e
+                    break
+                data = r.json()
+                items = data.get("data") or []
+                return [_to_uniform(x) for x in items][: ctx.per_provider]
     except Exception as e:
-        logger.warning("[s2] search failed: %s", e)
-        return []
+        last_error = e
 
-    items = data.get("data") or []
-    return [_to_uniform(x) for x in items][: ctx.per_provider]
+    if last_error is not None:
+        logger.warning("[s2] search failed: %s", last_error)
+    return []

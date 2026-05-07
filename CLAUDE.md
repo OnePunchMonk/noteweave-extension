@@ -79,27 +79,57 @@ Never just `tmux kill-session` and restart — uvicorn + RQ workers can outlive 
 > - **Prod**: 4 uvicorn workers (async WS), 8 RQ workers, queue `noteweave`.
 > - Redis config (4GB, allkeys-lru, RDB every 15min) applied automatically on startup via `core/redis_setup.py`.
 
-### Papers Crawler (bioRxiv + medRxiv)
+### arXiv Index Sync (ES + Qdrant for hybrid fusion)
 
-Incrementally ingests new preprints into `papers.biorxiv` / `papers.medrxiv` (same `noteweave` DB, `papers` schema). Reads cursor from `papers.crawl_state`.
+Keeps the local Elasticsearch + Qdrant indices used by `fusion_search`'s
+hybrid mode (gemini grounded + native arXiv RRF) up to date. Pulls new
+papers from arXiv via OAI-PMH (`~/arxiv_harvest/harvest.py`) since the
+last cursor, then ingests them into ES (BM25) and Qdrant (MiniLM vectors).
+
+Containers expected at `localhost:9200` (ES) and `localhost:6333` (Qdrant).
+Script auto-starts the docker containers if they're stopped.
 
 **Manual run:**
 ```bash
-cd backend && ./scripts/crawl_papers.sh
+cd backend && ./scripts/sync_arxiv_index.sh
 ```
 
-**Scheduled (recommended — every 6 hours via tmux loop):**
+**Scheduled (recommended — weekly via tmux loop):**
 ```bash
-tmux new-session -d -s nw-crawler -c /home/yashwardhan/code/sanyam-noteweave-extension/backend \
-  'source .venv/bin/activate && while true; do python -m services.search.fusion.crawler; sleep 21600; done'
+tmux new-session -d -s nw-arxiv-sync -c /home/yashwardhan/code/sanyam-noteweave-extension/backend \
+  'while true; do bash scripts/sync_arxiv_index.sh; sleep 604800; done'
 ```
 
-Or as an RQ job (one-shot or via scheduler):
-```python
-from redis import Redis; from rq import Queue; from core.config import get_settings
-q = Queue("noteweave", connection=Redis.from_url(get_settings().redis_url))
-q.enqueue("jobs.papers_crawl_job.run_papers_crawl", job_timeout=3600)
+604800s = 7 days. Logs land in `backend/logs/arxiv_sync.log`. Each cycle
+takes ~5-30min depending on how many new papers arXiv emitted that week.
+The Qdrant embedding step is GPU-accelerated when CUDA is available
+(falls back to CPU otherwise).
+
+### S2 Enrichment (citation_count + venue for arxiv index)
+
+Backfills `venue` + `citation_count` fields on the local ES `arxiv_papers`
+index using Semantic Scholar's `/paper/batch` endpoint. Without this, the
+arxiv index has no citation or venue data — only what came from the
+OAI-PMH harvest (mostly empty `journal_ref`). With this, `venue="NeurIPS"`
+queries hit the local cache instead of needing a live S2 call per request.
+
+Rate-limited to 1 req/s with `S2_API_KEY` (set in `backend/.env`). Each
+cycle processes ~3000 papers per hour. Full corpus (~3M) converges over
+~6 weeks of continuous running, then maintains steady state.
+
+**Manual run:**
+```bash
+backend/.venv/bin/python backend/scripts/s2_enrich_arxiv.py --max 3000
 ```
+
+**Scheduled (recommended — every 4 hours via tmux loop):**
+```bash
+tmux new-session -d -s nw-s2-enrich -c /home/yashwardhan/code/sanyam-noteweave-extension \
+  'while true; do backend/.venv/bin/python backend/scripts/s2_enrich_arxiv.py --max 3000; sleep 14400; done'
+```
+
+`--max 3000` caps each cycle so it always finishes within the 14400s
+(4h) window. Logs go to stdout (visible via `tmux attach -t nw-s2-enrich`).
 
 ### Frontend Webapp
 
