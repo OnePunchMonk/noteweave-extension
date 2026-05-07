@@ -120,7 +120,12 @@ button { font-family: inherit; cursor: pointer; border: none; }
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color 200ms ease, color 200ms ease;
 }
+.btn-dark { background: var(--c-1); color: var(--c-7); }
+.btn-dark:hover { background: var(--c-2); }
+.btn-light { background: var(--c-5); color: var(--c-1); }
+.btn-light:hover { background: #C7C7C8; }
 
 /* ===== HERO ===== */
 .hero { padding: 80px 0 32px; text-align: center; }

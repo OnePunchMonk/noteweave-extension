@@ -167,6 +167,28 @@
       line-height: 1;
       white-space: nowrap;
       cursor: pointer;
+      transition: background-color 200ms ease, color 200ms ease;
+    }
+    .btn-dark {
+      background: var(--c-1);
+      color: var(--c-7);
+    }
+    .btn-dark:hover {
+      background: var(--c-2);
+      color: var(--c-7);
+    }
+    .btn-light {
+      background: var(--c-5);
+      color: var(--c-1);
+      border: 0;
+    }
+    .btn-light:hover {
+      background: #C7C7C8;
+      color: var(--c-1);
+    }
+    .btn-muted {
+      background: var(--c-3);
+      color: var(--c-7);
     }
 
     /* ===== HERO ===== */
