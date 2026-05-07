@@ -196,6 +196,11 @@
       background: var(--c-6);
       padding: 96px 0 80px;
       text-align: center;
+      /* Establish a stacking context above .hero-image-section so the
+         Get Noteweave dropdown menu can paint over the rose-noise band
+         when it overflows the hero. */
+      position: relative;
+      z-index: 5;
     }
     .hero-badge {
       display: inline-flex;
@@ -2442,6 +2447,11 @@
     ============================================================================ */
     .get-noteweave {
       position: relative;
+      /* Force a high stacking context so the dropdown menu paints above
+         the .hero-image-section that follows the hero. Without this the
+         menu items (Cursor / Windsurf / Zed / Claude Code) get clipped
+         by the next section's positioned children. */
+      z-index: 50;
       display: inline-flex;
       align-items: stretch;
       gap: 0;
@@ -2541,7 +2551,9 @@
       border: 1px solid var(--c-2);
       border-radius: 10px;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
-      z-index: 20;
+      /* Inherits the .get-noteweave stacking context (z-index: 50) so the
+         menu paints above the .hero-image-section below the hero. */
+      z-index: 1;
     }
     .get-noteweave-menu[hidden] { display: none; }
     .get-noteweave-menu li { margin: 0; }
