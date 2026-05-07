@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     s2_api_key: str = ""
     tavily_api_key: str = ""
+    gemini_api_key: str = ""
 
     # JWT
     jwt_secret: str = "noteweave-dev-secret-change-in-prod"
@@ -81,3 +82,5 @@ def apply_env() -> None:
         os.environ.setdefault("S2_API_KEY", s.s2_api_key)
     if s.tavily_api_key:
         os.environ.setdefault("TAVILY_API_KEY", s.tavily_api_key)
+    if s.gemini_api_key:
+        os.environ.setdefault("GEMINI_API_KEY", s.gemini_api_key)

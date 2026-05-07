@@ -11,7 +11,7 @@ from __future__ import annotations
 import sys
 
 from redis import Redis
-from rq import Worker, Queue
+from rq import Queue, SimpleWorker
 
 from core.config import apply_env, get_settings
 from core.logger import configure_logging, bind_context, get_logger
@@ -49,7 +49,15 @@ def main():
     if os.environ.get("NW_SKIP_EMBED_PRELOAD", "").lower() not in ("1", "true", "yes"):
         _preload_embedding_model(worker_id)
 
-    worker = Worker(queues, connection=conn)
+    # SimpleWorker (not Worker) so jobs run in-process without forking.
+    # PyTorch's CUDA context can't survive os.fork() — the default Worker
+    # forks per job, then native_search.embedder.get_model() raises
+    # "Cannot re-initialize CUDA in forked subprocess." With SimpleWorker
+    # the preloaded MiniLM model stays warm and CUDA is never re-init'd.
+    # Tradeoff: a job that crashes hard (segfault) takes down the worker;
+    # but main.py supervises and the tmux loop is the floor — workers
+    # restart on segfault, just slower than Worker's fork-per-job recovery.
+    worker = SimpleWorker(queues, connection=conn)
     worker.work(burst=burst)
 
 
