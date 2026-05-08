@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+.dspy_cache/
+runs/
+*.jsonl
+.env

@@ -202,6 +202,16 @@
       position: relative;
       z-index: 5;
     }
+    .hero-badge-ph {
+      display: inline-block;
+      margin: 0 0 20px;
+      line-height: 0;
+    }
+    .hero-badge-ph img {
+      display: block;
+      width: 250px;
+      height: 54px;
+    }
     .hero-badge {
       display: inline-flex;
       align-items: center;
