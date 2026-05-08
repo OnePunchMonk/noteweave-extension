@@ -529,6 +529,9 @@ async def _venue_search(
     Strategy:
       1. Query local ES `arxiv_papers` index, filtering by venue field.
          The s2_enrich cron populates this field for papers it's seen.
+         Venue input goes through `expand_venue()` so users can pass
+         "NeurIPS" or "ICML" and we'll also try the long-form S2 uses
+         ("Neural Information Processing Systems", etc).
       2. If we get 0 hits (venue not yet enriched), fall back to a live
          S2 call which has venue support natively.
 
@@ -539,9 +542,11 @@ async def _venue_search(
     # venue-filtered query. We construct the ES body directly here because
     # native_search.search() doesn't expose venue filters.
     from services.search.fusion.providers.arxiv import _get_client, _ES_INDEX
+    from services.search.fusion.venue_aliases import expand_venue
 
     es = _get_client()
     venue_filter = venue.strip()
+    venue_phrases = expand_venue(venue_filter)
 
     pooled: list[UniformPaper] = []
     if es:
@@ -554,12 +559,23 @@ async def _venue_search(
         else:
             must.append({"match_all": {}})
 
+        # Venue filter: try EVERY known phrase for this venue via OR. The
+        # default ES `match` analyzer treats "NeurIPS" as one token and
+        # never finds the 15k+ "Neural Information Processing Systems"
+        # papers in the index — match_phrase with the alias list does.
+        venue_clause = {
+            "bool": {
+                "should": [
+                    {"match_phrase": {"venue": p}} for p in venue_phrases
+                ],
+                "minimum_should_match": 1,
+            }
+        }
+
         body: dict = {
             "query": {"bool": {
                 "must": must,
-                "filter": [
-                    {"match": {"venue": venue_filter}},
-                ],
+                "filter": [venue_clause],
             }},
             "size": min(per_provider, 50),
             "_source": [
