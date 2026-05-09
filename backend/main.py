@@ -98,6 +98,7 @@ async def basic_auth_for_browser(request: Request, call_next):
 _ALLOWED_ORIGINS = [
     "https://noteweave.io",
     "https://www.noteweave.io",
+    "https://apps.noteweave.io",
     "https://api.noteweave.io",
     "http://localhost:3000",
     "http://localhost:3001",
