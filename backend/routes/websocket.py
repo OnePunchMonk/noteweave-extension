@@ -36,6 +36,7 @@ import asyncio
 import json
 import logging
 import time
+import uuid
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
 
@@ -46,6 +47,7 @@ from rq.job import Job
 from core.auth import verify_token, AuthError
 from core.config import get_settings
 from core.session import WebSocketBridge
+from core.session_store import state_key
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -86,8 +88,37 @@ async def websocket_endpoint(
         if session_id == "current":
             mapped = await probe.store.resolve_instance_session(
                 user.get("user_id", ""), instance_id)
-            resolved_id = mapped or f"ext_{int(time.time() * 1000)}"
+            # Unguessable per-session id. Previously fell back to a
+            # millisecond timestamp, which let any authed user brute-force
+            # other users' session ids and hijack their stream.
+            resolved_id = mapped or f"ext_{uuid.uuid4().hex}"
             logger.info("[ws] Instance %s resolved to session %s", instance_id, resolved_id)
+
+    # ── Ownership check ──
+    # A session is bound to the first user who connected to it. Any other
+    # caller — even with a valid token — must be rejected, otherwise they
+    # can read another user's chat history, runtime state, and live events
+    # by guessing/learning a session_id.
+    try:
+        from core.redis_client import get_redis as _get_redis_client
+        _r = await _get_redis_client()
+        existing_owner = await _r.hget(state_key(resolved_id), "user_id")
+        if isinstance(existing_owner, bytes):
+            existing_owner = existing_owner.decode()
+        caller_id = user.get("user_id", "")
+        if existing_owner and caller_id and existing_owner != caller_id:
+            logger.warning(
+                "[ws:%s] Ownership mismatch: session owner=%s caller=%s — rejecting",
+                resolved_id, existing_owner, caller_id)
+            await websocket.close(code=4003, reason="Forbidden")
+            return
+    except Exception as e:
+        logger.warning("[ws:%s] Ownership check failed (%s) — closing", resolved_id, e)
+        try:
+            await websocket.close(code=1011, reason="Internal error")
+        except Exception:
+            pass
+        return
 
     # ── Accept ──
     logger.info("[ws:%s] Accepting (instance=%s)", resolved_id, instance_id)

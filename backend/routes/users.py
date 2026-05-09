@@ -243,6 +243,11 @@ async def delete_my_account(user: dict = Depends(require_auth)):
         raise HTTPException(status_code=404, detail="User not found")
 
     redis_purge = await purge_user_redis_data(user["user_id"])
+    # Invalidate every outstanding JWT for this user. Without this, a stolen
+    # token (or a still-cached one on the user's other device) keeps working
+    # against the now-orphaned user_id until natural expiry.
+    from core.auth import revoke_all_user_tokens
+    await revoke_all_user_tokens(user["user_id"])
     # CASCADE deletes ext_tokens + token_usage via FK
     await delete_user(user["user_id"])
     return {"message": "Account deleted.", "redis_purge": redis_purge}

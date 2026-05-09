@@ -35,20 +35,35 @@ class AuthError(Exception):
 # ── JWT helpers ──────────────────────────────────────────────────────────────
 
 def create_jwt(user_id: str, email: str, plan: str = "free") -> str:
-    """Issue a self-signed JWT for a verified user."""
+    """Issue a self-signed JWT for a verified user. Includes a `jti` so the
+    token can be individually revoked (logout) and an `iat` so a per-user
+    revoke-all (account deletion) can invalidate every outstanding token."""
     s = get_settings()
+    now = datetime.now(timezone.utc)
     payload = {
         "sub": user_id,
         "email": email,
         "plan": plan,
-        "iat": datetime.now(timezone.utc),
-        "exp": datetime.now(timezone.utc) + timedelta(days=JWT_EXPIRY_DAYS),
+        "jti": secrets.token_urlsafe(16),
+        "iat": now,
+        "exp": now + timedelta(days=JWT_EXPIRY_DAYS),
     }
     return pyjwt.encode(payload, s.jwt_secret, algorithm=JWT_ALGORITHM)
 
 
+# Redis key shapes — kept here to avoid circular-imports between auth/database/session_store.
+def _revoked_jti_key(jti: str) -> str:
+    return f"jwt:revoked:jti:{jti}"
+
+
+def _user_revoke_floor_key(user_id: str) -> str:
+    return f"jwt:revoke_floor:user:{user_id}"
+
+
 def decode_jwt(token: str) -> dict:
-    """Decode and verify a self-issued JWT. Returns {user_id, email, plan}."""
+    """Decode and verify a self-issued JWT (signature + expiry + shape only).
+    Revocation is checked separately in `verify_token` because it needs Redis.
+    Returns {user_id, email, plan, jti, iat}."""
     s = get_settings()
     try:
         payload = pyjwt.decode(token, s.jwt_secret, algorithms=[JWT_ALGORITHM])
@@ -61,11 +76,62 @@ def decode_jwt(token: str) -> dict:
             "user_id": payload["sub"],
             "email": payload["email"],
             "plan": payload.get("plan", "free"),
+            "jti": payload.get("jti", ""),
+            "iat": int(payload.get("iat", 0)),
         }
     except pyjwt.ExpiredSignatureError:
         raise AuthError("Token expired")
     except pyjwt.InvalidTokenError as e:
         raise AuthError(f"Invalid token: {e}")
+
+
+async def revoke_jti(jti: str, ttl_seconds: int = JWT_EXPIRY_DAYS * 86400) -> None:
+    """Mark a single JWT as revoked. Set TTL >= remaining token lifetime so
+    the entry self-cleans once the token would have expired anyway."""
+    if not jti:
+        return
+    from core.redis_client import get_redis
+    r = await get_redis()
+    await r.set(_revoked_jti_key(jti), "1", ex=ttl_seconds)
+
+
+async def revoke_all_user_tokens(user_id: str) -> None:
+    """Revoke every JWT issued to this user before "now" (used on account
+    deletion). Implemented as a per-user issued-at floor: tokens with
+    iat < floor are rejected."""
+    if not user_id:
+        return
+    from core.redis_client import get_redis
+    r = await get_redis()
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    # Keep the floor for the JWT lifetime — after that any pre-floor token
+    # has expired naturally and the floor is no longer needed.
+    await r.set(
+        _user_revoke_floor_key(user_id), str(now_ts),
+        ex=JWT_EXPIRY_DAYS * 86400,
+    )
+
+
+async def _check_jwt_not_revoked(payload: dict) -> None:
+    """Raise AuthError if this JWT was individually revoked or falls below
+    its user's revoke-all floor."""
+    from core.redis_client import get_redis
+    r = await get_redis()
+    jti = payload.get("jti", "")
+    if jti:
+        if await r.exists(_revoked_jti_key(jti)):
+            raise AuthError("Token revoked")
+    user_id = payload.get("user_id") or payload.get("sub", "")
+    iat = int(payload.get("iat", 0))
+    if user_id and iat:
+        floor_raw = await r.get(_user_revoke_floor_key(user_id))
+        if floor_raw is not None:
+            try:
+                floor = int(floor_raw if isinstance(floor_raw, str) else floor_raw.decode())
+            except Exception:
+                floor = 0
+            if iat < floor:
+                raise AuthError("Token revoked")
 
 
 # ── Password helpers ─────────────────────────────────────────────────────────
@@ -320,4 +386,13 @@ async def verify_token(token: str) -> dict:
             raise AuthError("Invalid or revoked extension token")
         return {"user_id": user["id"], "email": user["email"], "plan": user["plan"]}
     else:
-        return decode_jwt(token)
+        decoded = decode_jwt(token)
+        await _check_jwt_not_revoked(decoded)
+        return {
+            "user_id": decoded["user_id"],
+            "email": decoded["email"],
+            "plan": decoded["plan"],
+            # Surface the jti so /auth/logout can revoke the exact token
+            # that authenticated the call without re-decoding the header.
+            "jti": decoded.get("jti", ""),
+        }

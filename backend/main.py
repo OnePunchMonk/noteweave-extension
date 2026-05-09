@@ -90,10 +90,25 @@ async def basic_auth_for_browser(request: Request, call_next):
     return await call_next(request)
 
 
+# Locked-down CORS. We previously used ["*"], which lets any browser origin
+# call the API with a stolen Authorization header. The webapp + extension are
+# the only legitimate browser callers; the extension uses vscode-webview://
+# scheme which we match by regex. Non-browser clients (CLI, RQ workers,
+# server-to-server) don't go through CORS.
+_ALLOWED_ORIGINS = [
+    "https://noteweave.io",
+    "https://www.noteweave.io",
+    "https://api.noteweave.io",
+    "http://localhost:3000",
+    "http://localhost:3001",
+    "http://127.0.0.1:3000",
+    "http://127.0.0.1:3001",
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
+    allow_origins=_ALLOWED_ORIGINS,
+    allow_origin_regex=r"^vscode-webview://.*$",
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 

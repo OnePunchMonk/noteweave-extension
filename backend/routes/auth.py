@@ -21,6 +21,7 @@ from core.auth import (
     generate_email_code,
     google_exchange_code,
     hash_password,
+    revoke_jti,
     send_verification_email,
     verify_password,
     verify_token,
@@ -32,8 +33,29 @@ from core.database import (
     get_user_by_id,
     update_user,
 )
+from core.rate_limit import RateLimitExceeded, check_rate_limit_by_ip
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def _client_ip(request: Request) -> str:
+    """Best-effort caller IP. Trusts X-Forwarded-For's leftmost entry when
+    present (set by our reverse proxy); falls back to the socket peer."""
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else ""
+
+
+async def _enforce_auth_rate_limit(request: Request, endpoint: str) -> None:
+    try:
+        await check_rate_limit_by_ip(_client_ip(request), endpoint)
+    except RateLimitExceeded as e:
+        raise HTTPException(
+            status_code=429,
+            detail=str(e),
+            headers={"Retry-After": str(e.retry_after)},
+        )
 
 
 # ── Schemas ──────────────────────────────────────────────────────────────────
@@ -62,11 +84,22 @@ class ResendCodeRequest(BaseModel):
 # ── Email/Password Signup ────────────────────────────────────────────────────
 
 @router.post("/signup")
-async def signup(req: SignupRequest):
+async def signup(req: SignupRequest, request: Request):
     """Register with email + password. Sends a 6-digit verification code."""
+    await _enforce_auth_rate_limit(request, "auth_signup")
     existing = await get_user_by_email(req.email)
-    if existing and existing.get("email_verified"):
-        raise HTTPException(status_code=409, detail="Email already registered")
+    # Reject re-signup regardless of verified status. Allowing re-signup on
+    # an unverified record overwrote the bcrypt hash, which let an attacker
+    # who knows a victim's email prepare a takeover (race the victim's
+    # verification with their own password). Existing users hit /resend-code
+    # if they lost their code; password reset flow handles forgotten passwords.
+    if existing:
+        if existing.get("email_verified"):
+            raise HTTPException(status_code=409, detail="Email already registered")
+        raise HTTPException(
+            status_code=409,
+            detail="Signup already in progress for this email. Use resend-code to get a new verification code.",
+        )
 
     if len(req.password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
@@ -75,27 +108,17 @@ async def signup(req: SignupRequest):
     code = generate_email_code()
     code_expires = datetime.now(timezone.utc) + timedelta(minutes=10)
 
-    if existing:
-        # User started signup but never verified — update their record
-        await update_user(
-            existing["id"],
-            password_hash=pw_hash,
-            name=req.name or existing.get("name", ""),
-            email_code=code,
-            email_code_expires=code_expires,
+    from core.database import get_pool
+    import uuid
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """INSERT INTO users (id, email, password_hash, name, auth_provider,
+                                  email_code, email_code_expires, plan, tokens_used, tokens_limit)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)""",
+            uuid.UUID(str(uuid.uuid4())), req.email, pw_hash, req.name, "email",
+            code, code_expires, "free", 0, 100_000,
         )
-    else:
-        from core.database import get_pool
-        import uuid
-        pool = await get_pool()
-        async with pool.acquire() as conn:
-            await conn.execute(
-                """INSERT INTO users (id, email, password_hash, name, auth_provider,
-                                      email_code, email_code_expires, plan, tokens_used, tokens_limit)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)""",
-                uuid.UUID(str(uuid.uuid4())), req.email, pw_hash, req.name, "email",
-                code, code_expires, "free", 0, 100_000,
-            )
 
     await send_verification_email(req.email, code)
     return {"message": "Verification code sent to your email", "email": req.email}
@@ -104,8 +127,9 @@ async def signup(req: SignupRequest):
 # ── Email Verification ───────────────────────────────────────────────────────
 
 @router.post("/verify-email")
-async def verify_email(req: VerifyEmailRequest):
+async def verify_email(req: VerifyEmailRequest, request: Request):
     """Verify the 6-digit code. Returns JWT on success."""
+    await _enforce_auth_rate_limit(request, "auth_verify_email")
     user = await get_user_by_email(req.email)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -113,7 +137,31 @@ async def verify_email(req: VerifyEmailRequest):
     stored_code = user.get("email_code")
     expires = user.get("email_code_expires")
 
+    # Per-email attempt counter (Redis). 6 digits = 900k codes; without a
+    # counter an attacker can brute-force within the 10-minute window.
+    # Lock after 5 failed attempts; counter resets when a fresh code is
+    # issued via /resend-code (see below).
+    from core.redis_client import get_redis as _get_redis
+    _r = await _get_redis()
+    _attempt_key = f"verify_email_attempts:{req.email.lower()}"
+    _MAX_ATTEMPTS = 5
+    try:
+        _attempts = int(await _r.get(_attempt_key) or 0)
+    except Exception:
+        _attempts = 0
+    if _attempts >= _MAX_ATTEMPTS:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many invalid attempts. Request a new code via resend-code.",
+        )
+
     if not stored_code or stored_code != req.code:
+        try:
+            new_count = await _r.incr(_attempt_key)
+            if new_count == 1:
+                await _r.expire(_attempt_key, 900)  # 15 min window
+        except Exception:
+            pass
         raise HTTPException(status_code=400, detail="Invalid verification code")
 
     if expires and isinstance(expires, str):
@@ -121,13 +169,17 @@ async def verify_email(req: VerifyEmailRequest):
     if expires and expires < datetime.now(timezone.utc):
         raise HTTPException(status_code=400, detail="Verification code expired")
 
-    # Mark as verified, clear code
+    # Mark as verified, clear code, reset attempt counter.
     await update_user(
         user["id"],
         email_verified=True,
         email_code=None,
         email_code_expires=None,
     )
+    try:
+        await _r.delete(_attempt_key)
+    except Exception:
+        pass
 
     token = create_jwt(user["id"], user["email"], user.get("plan", "free"))
     return {
@@ -142,8 +194,9 @@ async def verify_email(req: VerifyEmailRequest):
 # ── Resend Code ──────────────────────────────────────────────────────────────
 
 @router.post("/resend-code")
-async def resend_code(req: ResendCodeRequest):
+async def resend_code(req: ResendCodeRequest, request: Request):
     """Resend verification code to email."""
+    await _enforce_auth_rate_limit(request, "auth_resend_code")
     user = await get_user_by_email(req.email)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -153,6 +206,13 @@ async def resend_code(req: ResendCodeRequest):
     code = generate_email_code()
     code_expires = datetime.now(timezone.utc) + timedelta(minutes=10)
     await update_user(user["id"], email_code=code, email_code_expires=code_expires)
+    # Reset the brute-force counter for this email — fresh code, fresh budget.
+    try:
+        from core.redis_client import get_redis as _get_redis
+        _r = await _get_redis()
+        await _r.delete(f"verify_email_attempts:{req.email.lower()}")
+    except Exception:
+        pass
     await send_verification_email(req.email, code)
     return {"message": "Verification code resent"}
 
@@ -160,8 +220,9 @@ async def resend_code(req: ResendCodeRequest):
 # ── Email/Password Login ─────────────────────────────────────────────────────
 
 @router.post("/login")
-async def login(req: LoginRequest):
+async def login(req: LoginRequest, request: Request):
     """Login with email + password. Returns JWT."""
+    await _enforce_auth_rate_limit(request, "auth_login")
     user = await get_user_by_email(req.email)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid email or password")
@@ -333,3 +394,28 @@ async def verify_token_endpoint(request: Request):
         except Exception:
             pass
         raise HTTPException(status_code=401, detail=str(e))
+
+
+# ── Logout ───────────────────────────────────────────────────────────────────
+
+@router.post("/logout")
+async def logout(request: Request):
+    """Revoke the JWT used to authenticate this request. After this, the
+    same token will be rejected by /verify-token and every authed route.
+    Extension tokens (nw_ext_*) are managed via /users/me/tokens — not here."""
+    auth_header = request.headers.get("authorization", "")
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing Bearer token")
+    token = auth_header.removeprefix("Bearer ").strip()
+    if token.startswith("nw_ext_"):
+        # No-op for extension tokens: those are revoked via DELETE /users/me/tokens/{id}.
+        return {"message": "Use /users/me/tokens to revoke extension tokens."}
+    try:
+        decoded = decode_jwt(token)
+    except AuthError:
+        # Already invalid — treat as success so logout is idempotent.
+        return {"message": "Logged out."}
+    jti = decoded.get("jti", "")
+    if jti:
+        await revoke_jti(jti)
+    return {"message": "Logged out."}

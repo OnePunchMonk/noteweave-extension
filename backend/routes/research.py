@@ -25,8 +25,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import uuid
+
+logger = logging.getLogger(__name__)
 from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -333,6 +336,48 @@ async def download_paper(
     from services.search.download_manager import DownloadManager
     from services.search.config import load_config as load_search_config
 
+    # SSRF guard. The user-supplied pdf_url/url is fetched server-side, so
+    # without an allowlist any authed user can probe localhost services
+    # (Redis, ES, Qdrant), cloud metadata (169.254.169.254), or other
+    # internal hosts. Restrict to known paper hosts; reject private IPs.
+    _PAPER_HOST_ALLOWLIST = (
+        "arxiv.org", "export.arxiv.org",
+        "openreview.net",
+        "aclanthology.org",
+        "proceedings.neurips.cc", "proceedings.mlr.press",
+        "papers.nips.cc",
+        "biorxiv.org", "www.biorxiv.org",
+        "medrxiv.org", "www.medrxiv.org",
+        "pubmed.ncbi.nlm.nih.gov", "www.ncbi.nlm.nih.gov",
+        "semanticscholar.org", "www.semanticscholar.org", "api.semanticscholar.org",
+        "doi.org", "dx.doi.org",
+    )
+
+    def _is_safe_url(u: str) -> bool:
+        from urllib.parse import urlparse
+        import ipaddress, socket
+        try:
+            p = urlparse(u)
+        except Exception:
+            return False
+        if p.scheme not in ("http", "https"):
+            return False
+        host = (p.hostname or "").lower()
+        if not host:
+            return False
+        # Allowlist match (exact or subdomain).
+        if not any(host == h or host.endswith("." + h) for h in _PAPER_HOST_ALLOWLIST):
+            return False
+        # Block private/link-local/loopback even if the hostname resolves there.
+        try:
+            for info in socket.getaddrinfo(host, None):
+                ip = ipaddress.ip_address(info[4][0])
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                    return False
+        except Exception:
+            return False
+        return True
+
     def _ensure_pdf() -> Path:
         paper = Paper(
             paper_id=arxiv_id or doi or title or "",
@@ -365,10 +410,13 @@ async def download_paper(
 
             pdf_path.parent.mkdir(parents=True, exist_ok=True)
             for u in candidates:
+                if not _is_safe_url(u):
+                    logger.warning("[download_paper] Rejecting non-allowlisted url: %s", u)
+                    continue
                 try:
                     resp = _req.get(u, stream=True, timeout=120,
                                     headers={"User-Agent": "ResXiv-Bot/1.0"},
-                                    allow_redirects=True)
+                                    allow_redirects=False)
                     if resp.status_code == 200:
                         first = b""
                         with pdf_path.open("wb") as f:

@@ -40,6 +40,13 @@ _LIMITS: dict[str, tuple[RateWindow, RateWindow]] = {
     "deep_analyze_batch":  (RateWindow(2,    60), RateWindow(20,   3600)),
     "search_datasets":     (RateWindow(20,   60), RateWindow(200,  3600)),
     "write_instructions":  (RateWindow(5,    60), RateWindow(30,   3600)),
+    # Auth endpoints — keyed by IP since callers are unauthenticated.
+    # Tighter than research endpoints because the cost of brute-force /
+    # email-bombing is high.
+    "auth_login":          (RateWindow(10,   60), RateWindow(60,   3600)),
+    "auth_signup":         (RateWindow(5,    60), RateWindow(20,   3600)),
+    "auth_resend_code":    (RateWindow(3,    60), RateWindow(10,   3600)),
+    "auth_verify_email":   (RateWindow(10,   60), RateWindow(50,   3600)),
 }
 
 
@@ -74,6 +81,16 @@ async def _check_window(
             limit=window.limit,
             retry_after=max(ttl, 1),
         )
+
+
+async def check_rate_limit_by_ip(ip: str, endpoint: str) -> None:
+    """Like check_rate_limit but keyed by client IP — for unauthenticated
+    endpoints (login/signup/resend-code) where we have no user_id yet.
+    Falls back to "unknown" when ip is empty so missing X-Forwarded-For
+    headers can't bypass the limit; that bucket caps all such callers at
+    a shared budget.
+    """
+    return await check_rate_limit(f"ip:{ip or 'unknown'}", endpoint)
 
 
 async def check_rate_limit(user_id: str, endpoint: str) -> None:
