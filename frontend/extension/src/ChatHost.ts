@@ -1531,7 +1531,7 @@ export class ChatHost {
                 return null;
             }
             vscode.window.showInformationMessage(`Connected as ${info.email} (${info.plan} plan)`);
-            identify({ id: info.user_id, email: info.email, plan: info.plan });
+            identify(this.context, { id: info.user_id, email: info.email, plan: info.plan, name: info.name });
             track(this.context, 'login_success', { plan: info.plan });
             return token;
         } else {
@@ -1574,7 +1574,7 @@ export class ChatHost {
             vscode.window.showWarningMessage('Session expired. Please log in again.');
             return;
         }
-        identify({ id: info.user_id, email: info.email, plan: info.plan });
+        identify(this.context, { id: info.user_id, email: info.email, plan: info.plan, name: info.name });
         this._postAuthState(true);
         // Convert to HTTP for REST calls
         const httpUrl = serverUrl.replace('ws://', 'http://').replace('wss://', 'https://');

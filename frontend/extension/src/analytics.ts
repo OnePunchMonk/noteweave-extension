@@ -13,7 +13,7 @@ const UMAMI_WEBSITE_ID = 'c7b77948-fee9-4a45-9984-e20cff184bfb';
 const UMAMI_HOSTNAME = 'extension.noteweave.io';
 
 let anonymousId: string | undefined;
-let identifiedUser: { id: string; email?: string; plan?: string } | undefined;
+let identifiedUser: { id: string; email?: string; plan?: string; name?: string } | undefined;
 
 function isProd(): boolean {
     const serverUrl = vscode.workspace
@@ -35,23 +35,49 @@ function getAnonymousId(context: vscode.ExtensionContext): string {
     return stored;
 }
 
-async function send(payload: Record<string, unknown>): Promise<void> {
+async function send(
+    payload: Record<string, unknown>,
+    type: 'event' | 'identify' = 'event',
+): Promise<void> {
     try {
+        // Umami's bot filter rejects non-browser User-Agent strings (returns
+        // {"beep":"boop"} and drops the event). Send a browser-shaped UA so
+        // events land; the real provenance is carried in payload.data.client
+        // and payload.hostname (= extension.noteweave.io).
         await fetch(`${UMAMI_HOST}/api/send`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'User-Agent': `NoteweaveExtension/${vscode.version}`,
+                'User-Agent': `Mozilla/5.0 (compatible; NoteweaveExtension/${vscode.version})`,
             },
-            body: JSON.stringify({ type: 'event', payload }),
+            body: JSON.stringify({ type, payload }),
         });
     } catch {
         // Swallow — analytics failures must not affect UX.
     }
 }
 
-export function identify(user: { id: string; email?: string; plan?: string }): void {
+export function identify(
+    context: vscode.ExtensionContext,
+    user: { id: string; email?: string; plan?: string; name?: string },
+): void {
     identifiedUser = user;
+    if (!isProd()) { return; }
+    // Push identity to umami so the session resolves in the dashboard's
+    // "Profiles" view with name/email/plan, not just an anon UUID.
+    void send({
+        website: UMAMI_WEBSITE_ID,
+        hostname: UMAMI_HOSTNAME,
+        // Top-level `id` becomes session.distinct_id; `data` keys land in
+        // session_data so the dashboard's Profiles view shows name/email/plan.
+        id: user.id,
+        data: {
+            client: 'vscode_extension',
+            ...(user.email ? { email: user.email } : {}),
+            ...(user.name ? { name: user.name } : {}),
+            ...(user.plan ? { plan: user.plan } : {}),
+        },
+    }, 'identify');
 }
 
 export function clearIdentity(): void {
@@ -73,10 +99,16 @@ export function track(
         language: vscode.env.language || 'en-US',
         url: `/${event}`,
         name: event,
+        // Top-level `id` becomes session.distinct_id in umami so the event
+        // is attributable to a real person (post-login) or a stable anon
+        // install id.
+        id,
         data: {
             ...(data || {}),
+            client: 'vscode_extension',
             user_id: id,
             ...(identifiedUser?.email ? { email: identifiedUser.email } : {}),
+            ...(identifiedUser?.name ? { name: identifiedUser.name } : {}),
             ...(identifiedUser?.plan ? { plan: identifiedUser.plan } : {}),
             vscode_version: vscode.version,
         },
