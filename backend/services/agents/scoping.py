@@ -21,6 +21,7 @@ import logging
 
 from services.agents.base import ReACTAgent, AgentResult
 from services.agents.prompts.base import SCOPING_STATIC
+from services.agents.prompts.utils import scoping_handoff_brief
 from services.tools.common import ask_user_batch_tool
 from services.tools.scoping_tools import finalize_scope_tool, read_doc_tool
 
@@ -81,7 +82,10 @@ class ScopingAgent(ReACTAgent):
                 )
             except Exception:
                 pass
-            return AgentResult(output={"scope_brief": existing})
+            return AgentResult(
+                output={"scope_brief": existing},
+                handoff_brief=scoping_handoff_brief(existing),
+            )
 
         if is_direct and isinstance(existing, dict) and existing.get("pill"):
             logger.info(
@@ -95,6 +99,11 @@ class ScopingAgent(ReACTAgent):
         scope_brief = self.session.state.get("scope_brief", {})
         out["scope_brief"] = scope_brief
         result.output = out
+        # Purpose-written handoff for the next agent (orchestrator forwards
+        # this to whichever specialist runs after scoping — usually
+        # exploration). See prompts/utils.scoping_handoff_brief.
+        if isinstance(scope_brief, dict) and scope_brief.get("pill"):
+            result.handoff_brief = scoping_handoff_brief(scope_brief)
 
         # Direct mode = user invoked scoping from the chat input bar (e.g.
         # `[DIRECT:scoping] ...`). They drove this manually, so they need a

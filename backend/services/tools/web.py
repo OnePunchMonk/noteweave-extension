@@ -103,6 +103,10 @@ def read_url_tool() -> Tool:
             "required": ["url"],
         },
         execute=_read_url,
+        # read_url already does its own offset/limit chunking with a 16K
+        # internal cap; trust the chunk size the LLM picked. Above the cap
+        # we still trim for safety.
+        obs_chars=16500,
     )
 
 

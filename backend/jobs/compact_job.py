@@ -37,7 +37,7 @@ def run_compact_job(session_id: str, user: dict) -> None:
     from core.session import RedisSession
     from core.redis_client import get_redis_sync
     from utils.compaction import compact_history
-    from utils.llm_utils import context_limit_for_model, GENERAL_MODEL
+    from utils.llm_utils import effective_context_limit_for_model, GENERAL_MODEL
 
     r = get_redis_sync()
     store = SyncSessionStore(r, session_id)
@@ -64,7 +64,7 @@ def run_compact_job(session_id: str, user: dict) -> None:
             # an estimated post-compaction value. Without this the ring
             # would stay pegged at the pre-compaction percent until the
             # next real LLM call updates it.
-            limit = context_limit_for_model(GENERAL_MODEL)
+            limit = effective_context_limit_for_model(GENERAL_MODEL)
             est_used = max(2_000, len(summary) // 4 + 4_000)
             loop.run_until_complete(session.send_context_usage(
                 tokens_used=est_used, tokens_limit=limit, compacting=False,
@@ -85,7 +85,7 @@ def run_compact_job(session_id: str, user: dict) -> None:
                 "Nothing to compact yet — the chat is still short.\n",
             ))
             # Re-emit the previous usage so the ring un-pulses.
-            limit = context_limit_for_model(GENERAL_MODEL)
+            limit = effective_context_limit_for_model(GENERAL_MODEL)
             prior_used = int(session.state.get("history_summary_at_tokens", 0) or 0)
             loop.run_until_complete(session.send_context_usage(
                 tokens_used=prior_used, tokens_limit=limit, compacting=False,

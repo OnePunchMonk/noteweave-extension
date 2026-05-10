@@ -170,12 +170,49 @@ class SyncSessionStore:
         """Load recent conversation turns from msg_buffer for context.
 
         Returns list of {role: "user"|"assistant", content: str} dicts,
-        most recent last. Only includes user messages and agent responses
-        (thoughts/streams), not actions/tool calls/system messages. Used by
-        the chat-title generator which wants a clean prose summary.
+        most recent last. Only includes user messages and the agent's
+        final user-visible answer per turn — not every `thought` chunk
+        and not the full streamed running commentary.
+
+        Why: a single research turn can emit tens of thousands of chars
+        of `thought` + `stream` events. Concatenating all of them and
+        replaying as the "assistant turn" on the NEXT user message
+        floods the prompt with stale deliberation, drowning out the new
+        user instruction. We keep only the tail of the last assistant
+        segment per turn, capped per-turn, which preserves enough
+        grounding for follow-ups without burying recency.
         """
         raw = self.redis.lrange(buffer_key(self.session_id), 0, -1)
+
+        PER_TURN_CAP = 1200  # max chars of assistant text retained per turn
+
         turns: list[dict] = []
+        # Buffer for the in-progress assistant turn. We collect stream/thought
+        # chunks here and, on `done`, flush only the tail.
+        pending_stream = ""   # `stream` events — user-facing answer chunks
+        pending_thought = ""  # `thought` events — internal deliberation
+
+        def _flush_assistant() -> None:
+            nonlocal pending_stream, pending_thought
+            # Prefer the streamed answer (what the user actually saw) over
+            # raw thoughts. Fall back to thoughts only if no stream existed.
+            text = pending_stream or pending_thought
+            text = text.strip()
+            pending_stream = ""
+            pending_thought = ""
+            if not text:
+                return
+            if len(text) > PER_TURN_CAP:
+                text = "…" + text[-PER_TURN_CAP:].lstrip()
+            if turns and turns[-1]["role"] == "assistant":
+                # Same logical turn (no `done` separator yet) — merge tail.
+                merged = (turns[-1]["content"] + " " + text).strip()
+                if len(merged) > PER_TURN_CAP:
+                    merged = "…" + merged[-PER_TURN_CAP:].lstrip()
+                turns[-1]["content"] = merged
+            else:
+                turns.append({"role": "assistant", "content": text})
+
         for item in raw:
             try:
                 msg = json.loads(item)
@@ -183,18 +220,20 @@ class SyncSessionStore:
                 continue
             t = msg.get("type")
             if t == "user_message":
+                # Boundary — flush any pending assistant content first.
+                _flush_assistant()
                 turns.append({"role": "user", "content": msg.get("text", "")})
-            elif t in ("thought", "stream") and msg.get("text"):
-                # Collapse consecutive assistant messages
-                if turns and turns[-1]["role"] == "assistant":
-                    turns[-1]["content"] += msg["text"]
-                else:
-                    turns.append({"role": "assistant", "content": msg["text"]})
+            elif t == "stream" and msg.get("text"):
+                pending_stream += msg["text"]
+            elif t == "thought" and msg.get("text"):
+                pending_thought += msg["text"]
             elif t == "done":
-                # Mark end of a turn — next message is a new exchange
-                pass
+                _flush_assistant()
 
-        # Return only the last N turns to keep context manageable
+        # Trailing assistant content (no `done` yet) — still flush so the
+        # most recent in-flight answer is visible.
+        _flush_assistant()
+
         return turns[-max_turns:]
 
     def load_full_transcript(self, max_events: int = 500) -> list[dict]:

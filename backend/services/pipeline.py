@@ -55,54 +55,61 @@ def _make_direct_agent(name: str, session: Session):
     raise KeyError(name)
 
 
-def _build_task_with_history(session: Session, message: str) -> str:
-    """Prepend conversation history to the user's message so the agent
-    has context from prior turns in this chat thread.
+def _build_history_context(session: Session, message: str) -> dict:
+    """Return prior turns + compaction summary for the agent loops to seed
+    `messages` with proper multi-turn alternation.
 
-    If the session has been compacted (session.state['history_summary'] is
-    set), the summary replaces older turns at the START of the history
-    block, then we include only the most recent literal turns. This keeps
-    the prompt small after long conversations.
+    Returns a dict with:
+      - "current_message": the user's literal current message (unchanged)
+      - "prior_turns":     list[{role, content}] of earlier turns (capped/truncated)
+      - "summary":         compaction summary text (may be "")
+
+    The agent loops (`_run_openai`, `_run_anthropic`) consume this via the
+    `context` kwarg passed to `agent.run()` so prior turns become real
+    user/assistant messages instead of one big user blob.
     """
     history = session.store.load_chat_history(max_turns=20)
     summary = (session.state.get("history_summary") or "").strip()
 
-    if not history and not summary:
-        return message
+    # Skip the last user message — it's the current one we're about to send.
+    # Match on (role=user) AND a normalized content compare, so trailing
+    # whitespace or newline differences from rehydrate paths don't cause
+    # the current turn to be duplicated in history.
+    prior = history
+    if history:
+        last = history[-1]
+        if last.get("role") == "user":
+            last_content = (last.get("content") or "").strip()
+            if last_content == message.strip():
+                prior = history[:-1]
 
-    # Skip the last user message (it's the current one we're about to send)
-    prior = history[:-1] if history and history[-1].get("content") == message else history
-
-    # Post-compaction shape: summary at top + a small tail of recent turns.
-    # Pre-compaction shape: full prior history block (existing behavior).
+    # Post-compaction: keep more recent turns verbatim (8 instead of 2). The
+    # summary covers the deep tail; recent intent must NOT get smeared into
+    # 3rd-person prose, so we keep it as actual turns.
     if summary:
-        recent = prior[-2:] if len(prior) >= 2 else prior
-        lines = ["<conversation_history>"]
-        lines.append(f"[summary of earlier turns]: {summary}")
-        for turn in recent:
-            role = turn["role"]
-            content = (turn["content"] or "").strip()
-            if content:
-                lines.append(f"[{role}]: {content[:2000]}")
-        lines.append("</conversation_history>")
-        lines.append("")
-        lines.append(f"[user]: {message}")
-        return "\n".join(lines)
+        prior = prior[-8:] if len(prior) > 8 else prior
 
-    if not prior:
-        return message
+    # Truncate per-turn content. Older turns get harder caps; the most recent
+    # turn keeps more of its assistant answer for grounding.
+    PER_TURN_CAP_RECENT = 1500
+    PER_TURN_CAP_OLD = 600
+    cleaned: list[dict] = []
+    for i, turn in enumerate(prior):
+        role = turn.get("role") or "user"
+        content = (turn.get("content") or "").strip()
+        if not content:
+            continue
+        # Last 2 turns get the larger cap; earlier kept turns get the smaller cap.
+        cap = PER_TURN_CAP_RECENT if i >= len(prior) - 2 else PER_TURN_CAP_OLD
+        if len(content) > cap:
+            content = content[:cap].rstrip() + "…"
+        cleaned.append({"role": role, "content": content})
 
-    lines = ["<conversation_history>"]
-    for turn in prior:
-        role = turn["role"]
-        content = turn["content"].strip()
-        if content:
-            lines.append(f"[{role}]: {content[:2000]}")
-    lines.append("</conversation_history>")
-    lines.append("")
-    lines.append(f"[user]: {message}")
-
-    return "\n".join(lines)
+    return {
+        "current_message": message,
+        "prior_turns": cleaned,
+        "summary": summary,
+    }
 
 
 async def run_pipeline(session: Session, first_message: str) -> None:
@@ -115,7 +122,7 @@ async def run_pipeline(session: Session, first_message: str) -> None:
         if direct_match:
             agent_name = direct_match.group(1)
             task = direct_match.group(2).strip()
-            task = _build_task_with_history(session, task)
+            history_ctx = _build_history_context(session, task)
             log.info("pipeline.route", mode="direct", agent=agent_name)
 
             if agent_name not in _DIRECT_AGENT_NAMES:
@@ -136,11 +143,24 @@ async def run_pipeline(session: Session, first_message: str) -> None:
                 agent_name = fallback
 
             agent = _make_direct_agent(agent_name, session)
-            result = await agent.run(task, context={"direct": True})
+            result = await agent.run(task, context={
+                "direct": True,
+                "_history_turns": history_ctx["prior_turns"],
+                "_history_summary": history_ctx["summary"],
+                "_user_instruction": history_ctx["current_message"],
+            })
 
         else:
             # auto → orchestrator decides
-            task = _build_task_with_history(session, first_message)
+            history_ctx = _build_history_context(session, first_message)
+            # Stash the literal user message on session.state so the
+            # orchestrator's `_route_to_agent` can forward it to specialists
+            # (otherwise the specialist only sees the LLM's paraphrase).
+            session.state["_last_user_message"] = first_message
+            # Clear any stale handoff_brief left over from a previous turn —
+            # it's a per-turn relay between consecutive _route_to_agent calls,
+            # not a session-wide value.
+            session.state.pop("_last_handoff_brief", None)
             orchestrator = OrchestratorAgent(session)
             orchestrator.set_agents({
                 "scoping": ScopingAgent(session),
@@ -148,7 +168,11 @@ async def run_pipeline(session: Session, first_message: str) -> None:
             })
 
             log.info("pipeline.route", mode="orchestrator", preview=first_message[:120])
-            result = await orchestrator.run(task)
+            result = await orchestrator.run(first_message, context={
+                "_history_turns": history_ctx["prior_turns"],
+                "_history_summary": history_ctx["summary"],
+                "_user_instruction": history_ctx["current_message"],
+            })
 
         if result.error:
             # Log the real agent error for ops; show the user only the

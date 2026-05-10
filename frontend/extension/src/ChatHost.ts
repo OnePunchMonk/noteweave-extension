@@ -2052,6 +2052,10 @@ export class ChatHost {
                   <span class="ctx-meter-tooltip-sep">/</span>
                   <span class="ctx-meter-tooltip-limit">— tokens</span>
                 </div>
+                <div class="ctx-meter-tooltip-suggest hidden" id="ctx-meter-suggest">
+                  <span class="ctx-meter-tooltip-suggest-text">Context is filling up. Compact older turns now to free room?</span>
+                  <button type="button" id="ctx-meter-compact-btn" class="ctx-meter-compact-btn">Compact now</button>
+                </div>
               </div>
             </div>
           </div>

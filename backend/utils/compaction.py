@@ -43,7 +43,7 @@ def _format_turns_for_summarizer(turns: list[dict], max_chars_per: int = 1500) -
 async def compact_history(
     session,
     *,
-    keep_recent: int = 2,
+    keep_recent: int = 8,
 ) -> str | None:
     """Summarize all but the last `keep_recent` turns.
 

@@ -3744,6 +3744,41 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
 }
 .ctx-meter.warn .ctx-meter-tooltip-status { color: var(--nw-3); }
 .ctx-meter.crit .ctx-meter-tooltip-status { color: var(--nw-2); }
+
+/* ── "Compact now?" suggestion row in the meter panel (55-74% band) ─── */
+.ctx-meter-tooltip-suggest {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 10px;
+    border-radius: 8px;
+    background: var(--surface-2, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+}
+.ctx-meter-tooltip-suggest.hidden { display: none; }
+.ctx-meter-tooltip-suggest-text {
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.4;
+}
+.ctx-meter-compact-btn {
+    align-self: flex-start;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 500;
+    border-radius: 6px;
+    border: 1px solid var(--palette-primary-500, #6b8afd);
+    background: var(--palette-primary-500, #6b8afd);
+    color: #fff;
+    cursor: pointer;
+}
+.ctx-meter-compact-btn:hover {
+    filter: brightness(1.1);
+}
+.ctx-meter-compact-btn:active {
+    filter: brightness(0.95);
+}
 /* ── Selected file chips ─────────────────────────────────────────────────────── */
 #file-chips {
     display: flex;

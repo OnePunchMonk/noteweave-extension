@@ -256,6 +256,10 @@ def search_papers_tool(agent_name: str) -> Tool:
             "required": ["query"],
         },
         execute=_search_papers,
+        # Paper list is the most useful skim signal in the loop — let it
+        # keep up to 4K chars (~1K tokens) so the model sees titles,
+        # years, citations, and a 150-char abstract preview for ~15 papers.
+        obs_chars=4000,
     )
 
 
@@ -454,16 +458,22 @@ def download_and_read_tool(agent_name: str) -> Tool:
             f"  Read {num_pages} pages, {char_count} chars extracted.\n",
         )
 
-        # Return truncated text (observation limit is 8000 chars in base.py)
-        preview = full_text[:6000]
-        if len(full_text) > 6000:
-            preview += f"\n\n... (truncated, {char_count} chars total. Full text stored in session.)"
-
+        # Do NOT echo the paper body back into the agent's message history.
+        # The full text is already in session.state["paper_texts"][slug] and
+        # `deep_analysis` reads it from there. The model doesn't need 6K chars
+        # of paper PDF in its context — it just needs to know the download
+        # succeeded and which slug to reference next. Keeping the body inline
+        # was costing ~1.5K tokens per paper × 5 papers per turn = 7.5K
+        # tokens of dead weight in `thorough` mode.
+        abstract = (record.abstract or "").strip()
+        abstract_preview = (abstract[:400] + "…") if len(abstract) > 400 else abstract
         return (
-            f"Paper: {title}\n"
-            f"Pages: {num_pages} | Characters: {char_count}\n"
-            f"Slug: {record.slug}\n\n"
-            f"{preview}"
+            f"Downloaded: {record.title}\n"
+            f"Slug: {record.slug} | Pages: {num_pages} | Chars: {char_count}\n"
+            f"{f'Abstract: {abstract_preview}' if abstract_preview else ''}\n\n"
+            f"Full text stored in session under slug `{record.slug}`. "
+            f"Call `deep_analysis(title=\"{record.title}\")` (or pass the slug) "
+            f"to run the critic — it will load the text from session state."
         )
 
     return Tool(
@@ -487,6 +497,8 @@ def download_and_read_tool(agent_name: str) -> Tool:
             "required": [],
         },
         execute=_download_and_read,
+        # Pointer + abstract preview only — full text is in session state.
+        obs_chars=1500,
     )
 
 
@@ -621,10 +633,31 @@ def deep_analysis_tool(agent_name: str) -> Tool:
     async def _deep_analysis(
         session, title: str = "", domain: str = "auto", text: str = "", pill: str = "",
     ) -> str:
-        return await _run_deep_analysis_for_paper(
+        review_text = await _run_deep_analysis_for_paper(
             session, agent_name,
             title=title, text=text, domain=domain, pill=pill,
             suppress_token_stream=False,
+        )
+        # If the helper short-circuited with an "Error: …" string, propagate
+        # it verbatim — the LLM needs to see why and adjust.
+        if review_text.startswith("Error:"):
+            return review_text
+
+        # The review was already streamed live to the user (chat panel) and
+        # written to .noteweave/papers/<slug>/analysis.md. We do NOT need to
+        # echo all 5-15K chars back into the agent's message history — by
+        # the time the LLM iterates again, it's looking at this observation,
+        # not re-reading the analysis. Return a compact pointer instead.
+        from services.search.models import PaperRecord
+        slug = PaperRecord.slug_from_title(title)
+        head = (review_text or "").strip()[:600]
+        if len(review_text) > 600:
+            head = head.rstrip() + "…"
+        return (
+            f"Deep analysis complete: {title}\n"
+            f"Review: {len(review_text)} chars, written to "
+            f".noteweave/papers/{slug}/analysis.md and stored in session.\n\n"
+            f"--- excerpt (first 600 chars) ---\n{head}"
         )
 
     return Tool(
@@ -664,6 +697,8 @@ def deep_analysis_tool(agent_name: str) -> Tool:
             "required": ["title"],
         },
         execute=_deep_analysis,
+        # Pointer + 600-char excerpt — full review is on disk + in session state.
+        obs_chars=1500,
     )
 
 

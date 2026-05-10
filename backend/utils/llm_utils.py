@@ -50,12 +50,57 @@ MODEL_CONTEXT_LIMITS: dict[str, int] = {
 }
 # Fallback when we encounter an unfamiliar model id.
 DEFAULT_CONTEXT_LIMIT = int(os.environ.get("NW_CONTEXT_WINDOW", "200000"))
-# Compaction kicks in when running input usage crosses this fraction.
-COMPACT_AT_FRACTION = float(os.environ.get("NW_COMPACT_AT", "0.75"))
+
+# ── Effective-context ceiling (the number that drives compaction) ──────────
+#
+# The advertised window (e.g. 1M tokens for Sonnet 4.6) is NOT the right
+# denominator for "is the prompt getting too big to reason over". Long-context
+# benchmarks (Lost-in-the-Middle, RULER, NoLiMa, Chroma "Context Rot") all
+# show that real reasoning quality drops well before the advertised max:
+#
+#   - Claude Sonnet 4.x — useful reasoning to ~150-200K, even at 1M ceiling
+#   - GPT-5 family       — useful to ~120-160K despite 272K standard cap
+#   - Haiku 4.5          — useful to ~100K of its 200K window
+#
+# So we track TWO numbers per model:
+#   - context_limit_for_model(model)       → real API-enforced max (for safety)
+#   - effective_context_limit_for_model(m) → reasoning-quality ceiling (for UI / compaction)
+#
+# The meter, the user "compact now?" prompt, and the auto-compact trigger
+# all use the EFFECTIVE number. The actual API call is still bounded by
+# the real limit. This keeps us out of the lost-in-the-middle zone where
+# instruction-following degrades and hallucinations creep in.
+EFFECTIVE_CONTEXT_LIMITS: dict[str, int] = {
+    # OpenAI: research suggests reliable to ~120-160K; pick 140K as the
+    # conservative "above this, expect drift" line. Mini/nano are smaller
+    # models and degrade earlier in proportion — use 100K.
+    "gpt-5.5":     140_000,
+    "gpt-5.4":     140_000,
+    "gpt-5":       140_000,
+    "gpt-5-mini":  100_000,
+    "gpt-5-nano":  100_000,
+    # Anthropic: Sonnet/Opus 4.x stay coherent further than GPT-5 in
+    # community testing (Anthropic also published better RULER results),
+    # but past 200K reasoning quality still drops noticeably. Pick 180K.
+    "claude-sonnet-4-6":         180_000,
+    "claude-opus-4-7":           180_000,
+    "claude-haiku-4-5":          100_000,
+    "claude-haiku-4-5-20251001": 100_000,
+}
+# Override-able via env if a future model needs different tuning without code change.
+DEFAULT_EFFECTIVE_CONTEXT_LIMIT = int(
+    os.environ.get("NW_EFFECTIVE_CONTEXT_WINDOW", "150000")
+)
+
+# Compaction triggers when running input usage crosses this fraction OF THE
+# EFFECTIVE LIMIT (not the advertised max). 0.60 puts us at ~108K for Sonnet
+# and ~84K for GPT-5 — comfortably inside the "still reasoning well" band.
+COMPACT_AT_FRACTION = float(os.environ.get("NW_COMPACT_AT", "0.60"))
 
 
 def context_limit_for_model(model: str) -> int:
-    """Return the input-context window (in tokens) for a given model id.
+    """Return the API-enforced input-context window (in tokens) for a given
+    model id. Used for safety/headroom — NOT for compaction decisions.
 
     Tries exact match first, then prefix match (so 'claude-sonnet-4-6-…'
     falls back to 'claude-sonnet-4-6'). Falls back to DEFAULT_CONTEXT_LIMIT
@@ -65,11 +110,28 @@ def context_limit_for_model(model: str) -> int:
         return DEFAULT_CONTEXT_LIMIT
     if model in MODEL_CONTEXT_LIMITS:
         return MODEL_CONTEXT_LIMITS[model]
-    # Prefix match — e.g. dated model ids like 'claude-sonnet-4-6-20260101'
     for known, limit in MODEL_CONTEXT_LIMITS.items():
         if model.startswith(known):
             return limit
     return DEFAULT_CONTEXT_LIMIT
+
+
+def effective_context_limit_for_model(model: str) -> int:
+    """Return the reasoning-quality ceiling for a model id.
+
+    This is the denominator used by the context-usage meter, the "compact
+    now?" suggestion, and the auto-compaction trigger. It's intentionally
+    smaller than the advertised max — past this point long-context
+    benchmarks show measurable drops in instruction-following.
+    """
+    if not model:
+        return DEFAULT_EFFECTIVE_CONTEXT_LIMIT
+    if model in EFFECTIVE_CONTEXT_LIMITS:
+        return EFFECTIVE_CONTEXT_LIMITS[model]
+    for known, limit in EFFECTIVE_CONTEXT_LIMITS.items():
+        if model.startswith(known):
+            return limit
+    return DEFAULT_EFFECTIVE_CONTEXT_LIMIT
 
 
 # Models that REJECT a custom `temperature` value. The OpenAI API for these

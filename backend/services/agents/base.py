@@ -14,6 +14,7 @@ from typing import Any
 from core.logger import get_logger
 from services.agents.types import Tool, AgentResult  # noqa: F401 — re-exported
 from services.agents.prompts.base import build_system_prompt
+from services.agents.prompts.utils import current_user_instruction_block
 from services.tools.common import plan_tool, plan_update_tool
 from services.tools.filesystem import file_tools, write_file_tool, bash_tool, finish_tool
 from services.tools.memory import read_memory_tool, write_memory_tool
@@ -85,6 +86,12 @@ class ReACTAgent:
     def __init__(self, session) -> None:
         self.session = session
         self._tools: dict[str, Tool] = {}
+
+        # Multi-turn context (set in run() if pipeline passed it; defaults
+        # here so sub-agents called without context still work).
+        self._history_turns: list[dict] = []
+        self._history_summary: str = ""
+        self._user_instruction: str = ""
 
         # Per-agent model override. The frontend settings panel writes
         # `model_overrides: {scoping: "gpt-5.4", exploration: "gpt-5.5", ...}`
@@ -207,6 +214,12 @@ class ReACTAgent:
             )
         if plan_text:
             runtime_block_parts.append(f"\n### Current plan\n{plan_text}")
+
+        # Recency anchor: surface the user's most recent literal instruction
+        # so the model doesn't drift toward older history.
+        instr_block = current_user_instruction_block(self._user_instruction)
+        if instr_block:
+            runtime_block_parts.append(instr_block)
         static_prefix = (static_prefix or "") + "".join(runtime_block_parts)
 
         return build_system_prompt(
@@ -352,9 +365,17 @@ class ReACTAgent:
         except Exception:
             pass
 
-        MAX_OBS_CHARS = 8000
-        if len(observation) > MAX_OBS_CHARS:
-            observation = observation[:MAX_OBS_CHARS] + f"\n\n... (truncated, {len(observation)} chars total)"
+        # Per-tool observation cap. The previous flat 8000-char limit kept
+        # ~2K tokens of EVERY tool result in the agent's message history;
+        # for tools like download_and_read (paper bodies) and deep_analysis
+        # (full reviews) that's pure dead weight — the full text already
+        # lives in session.state / on disk and the LLM doesn't re-read it
+        # from context anyway. Tools that benefit from the model "skimming"
+        # (search_papers result list, web reads) opt into a larger cap.
+        DEFAULT_OBS_CHARS = 2500
+        cap = tool.obs_chars or DEFAULT_OBS_CHARS
+        if len(observation) > cap:
+            observation = observation[:cap] + f"\n\n... (truncated, {len(observation)} chars total — full result on disk / in session state)"
 
         nudge = await self._check_plan_consistency(tool_name)
         if nudge:
@@ -371,17 +392,23 @@ class ReACTAgent:
         threshold. Called from both the OpenAI and Anthropic paths after
         every LLM call. Fire-and-forget — never raises.
 
-        `model` is the exact model id we just called; the per-model
-        context limit comes from MODEL_CONTEXT_LIMITS so the ring shows
-        the right denominator for whichever provider this agent uses.
+        Denominator is the EFFECTIVE context ceiling (research-backed
+        reasoning-quality limit), not the advertised max. The advertised
+        max would put the auto-compact line at ~750K for Sonnet 4.6, well
+        inside the lost-in-the-middle / context-rot zone — by then the
+        model has already started ignoring earlier instructions. Using the
+        effective limit keeps us in the band where reasoning still works.
         """
-        from utils.llm_utils import COMPACT_AT_FRACTION, context_limit_for_model
+        from utils.llm_utils import (
+            COMPACT_AT_FRACTION,
+            effective_context_limit_for_model,
+        )
 
         used = int(input_tokens or 0)
         if used <= 0:
             return
 
-        limit = context_limit_for_model(model)
+        limit = effective_context_limit_for_model(model)
 
         # Track session-level rolling input usage. Per-call input counts are
         # not cumulative — each LLM call sees only the prompt sent for that
@@ -438,6 +465,20 @@ class ReACTAgent:
         messages: list[dict] = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
+        # Seed multi-turn history so the model sees real user/assistant
+        # alternation. If pipeline passed a compaction summary, fold it in
+        # as a system note before the prior turns.
+        if self._history_summary:
+            messages.append({
+                "role": "system",
+                "content": f"Summary of earlier turns: {self._history_summary}",
+            })
+        for turn in self._history_turns:
+            role = turn.get("role")
+            content = (turn.get("content") or "").strip()
+            if not content or role not in ("user", "assistant"):
+                continue
+            messages.append({"role": role, "content": content})
         messages.append({"role": "user", "content": task})
 
         api_key = _resolve_key("OPENAI_API_KEY")
@@ -448,6 +489,24 @@ class ReACTAgent:
             if self.session.store.is_cancelled():
                 log.info("agent.cancelled", agent=self.name)
                 return AgentResult(output="Pipeline stopped by user.", error="")
+
+            # Intra-agent compaction (OpenAI variant). We can't drop middle
+            # messages — OpenAI rejects orphan tool_call/tool_result pairs —
+            # but we CAN shrink any oversized observations in place. With the
+            # new per-tool obs_chars caps most observations are already small,
+            # so this is mostly a backstop for the rare 5-10K-char result
+            # that slipped through.
+            if i > 0 and i % self.compaction_interval == 0:
+                shrunk = self._truncate_observations_in_place(
+                    messages, self.compaction_obs_limit,
+                )
+                if shrunk:
+                    log.info(
+                        "agent.shrunk_obs",
+                        agent=self.name,
+                        iteration=i,
+                        msgs_shrunk=shrunk,
+                    )
 
             # Plan-mode: force the first turn to call `plan` until a plan exists.
             try:
@@ -755,7 +814,19 @@ class ReACTAgent:
 
     @staticmethod
     def _truncate_tool_results(msg: dict, limit: int) -> dict:
-        """Return a copy of a tool_results user-message with observations truncated."""
+        """Return a copy of a tool_results user-message with observations truncated.
+
+        Handles both message shapes:
+          - Anthropic: user-role with content=[{"type":"tool_result", ...}, ...]
+          - OpenAI:    role="tool" with content=str
+        """
+        # OpenAI shape: role="tool" with a plain string content.
+        if msg.get("role") == "tool" and isinstance(msg.get("content"), str):
+            obs = msg["content"]
+            if len(obs) > limit:
+                return {**msg, "content": obs[:limit] + f"\n…[truncated, {len(obs)} chars]"}
+            return msg
+        # Anthropic shape: content is a list of blocks.
         content = msg.get("content")
         if not isinstance(content, list):
             return msg
@@ -771,6 +842,8 @@ class ReACTAgent:
     def _compact_messages(self, messages: list[dict], window: int) -> list[dict]:
         """Drop middle turns, keep messages[0] + last `window` messages.
 
+        Anthropic-only: this rewrites messages[0] (the original task) +
+        a synthetic [N earlier messages compacted] block + the tail.
         Within the kept window, tool observations are also truncated to
         `compaction_obs_limit` chars so large bash/log reads don't persist
         at full size across many iterations.
@@ -795,6 +868,23 @@ class ReACTAgent:
         ]
         return [messages[0]] + trimmed_tail
 
+    def _truncate_observations_in_place(self, messages: list[dict], limit: int) -> int:
+        """Walk the messages list and shrink any oversized tool observations
+        in place. Returns the number of messages that got truncated.
+
+        Used by the OpenAI loop, where dropping middle messages risks
+        orphaning tool_call/tool_result pairs (OpenAI rejects either side
+        without its match). Truncating in-place is safe — message count
+        and pairing are preserved, only the observation strings shrink.
+        """
+        n_truncated = 0
+        for i, m in enumerate(messages):
+            new = self._truncate_tool_results(m, limit)
+            if new is not m:
+                messages[i] = new
+                n_truncated += 1
+        return n_truncated
+
     async def _run_anthropic(self, task: str) -> AgentResult:
         import asyncio
         import anthropic
@@ -805,7 +895,49 @@ class ReACTAgent:
         system_prompt = self._build_system_prompt()
         tools_schema = self._anthropic_tools()
 
-        messages: list[dict] = [{"role": "user", "content": task}]
+        # Seed messages with prior turns for true multi-turn alternation.
+        # Anthropic requires alternating user/assistant; the pipeline's
+        # _build_history_context already preserves that order. If we have
+        # a compaction summary, prepend it as a synthetic user note so the
+        # earliest preserved role is still `user`.
+        messages: list[dict] = []
+        if self._history_summary:
+            messages.append({
+                "role": "user",
+                "content": [{
+                    "type": "text",
+                    "text": f"[summary of earlier turns]: {self._history_summary}",
+                }],
+            })
+            messages.append({
+                "role": "assistant",
+                "content": [{"type": "text", "text": "Understood — continuing from there."}],
+            })
+        for turn in self._history_turns:
+            role = turn.get("role")
+            content = (turn.get("content") or "").strip()
+            if not content or role not in ("user", "assistant"):
+                continue
+            # If the last seeded message has the same role as this turn,
+            # collapse — Anthropic rejects consecutive same-role messages.
+            if messages and messages[-1]["role"] == role:
+                last_text = messages[-1]["content"][0]["text"]
+                messages[-1]["content"][0]["text"] = last_text + "\n\n" + content
+                continue
+            messages.append({
+                "role": role,
+                "content": [{"type": "text", "text": content}],
+            })
+        # Append the current task as a plain string (matches the existing
+        # pattern; the iteration loop appends string-content user messages
+        # for tool rejections too). If the last seeded message is also user,
+        # collapse to keep alternation valid.
+        if messages and messages[-1]["role"] == "user":
+            last = messages[-1]
+            last_text = last["content"][0]["text"] if isinstance(last["content"], list) else last["content"]
+            messages[-1] = {"role": "user", "content": last_text + "\n\n" + task}
+        else:
+            messages.append({"role": "user", "content": task})
 
         api_key = _resolve_key("ANTHROPIC_API_KEY")
         client = anthropic.AsyncAnthropic(api_key=api_key)
@@ -1038,6 +1170,17 @@ class ReACTAgent:
         await self.session.send_agent_switch(self.name, f"Starting {self.name}...")
         log.info("agent.start", agent=self.name, provider=self.llm_provider, task_chars=len(task or ""))
         started = time.monotonic()
+
+        # Multi-turn context, set by pipeline._build_history_context. Read by
+        # _build_system_prompt (current-instruction anchor) and by the
+        # provider loops (seed messages with real user/assistant alternation
+        # instead of one big user blob). All optional — direct sub-agent
+        # calls (e.g. orchestrator → exploration) may pass nothing and the
+        # loops fall back to a single-user-message prompt.
+        ctx = context or {}
+        self._history_turns: list[dict] = ctx.get("_history_turns") or []
+        self._history_summary: str = (ctx.get("_history_summary") or "").strip()
+        self._user_instruction: str = (ctx.get("_user_instruction") or "").strip()
 
         try:
             if self.llm_provider == "anthropic":

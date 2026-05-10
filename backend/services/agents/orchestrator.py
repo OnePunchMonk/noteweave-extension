@@ -11,6 +11,7 @@ import json
 from core.logger import get_logger
 from services.agents.base import ReACTAgent, AgentResult
 from services.agents.prompts.base import ORCHESTRATOR_STATIC
+from services.agents.prompts.utils import ORCHESTRATOR_STATE_RECENCY_NOTE
 from services.tools.common import chat_tool
 from services.tools.routing import route_to_agent_tool
 
@@ -98,7 +99,48 @@ class OrchestratorAgent(ReACTAgent):
             agent = fallback
 
         specialist = self._agent_registry[agent]
-        result = await specialist.run(task, context=session.state)
+
+        # Prepend the literal user message to the orchestrator's paraphrase.
+        # Without this, specialists only see the routing LLM's reframing of
+        # the user's intent, which loses recency and lets old session-state
+        # (e.g. `papers: SET`) override the new ask. _last_user_message is
+        # set in pipeline.run_pipeline before orchestrator.run().
+        user_msg = (session.state.get("_last_user_message") or "").strip()
+
+        # Pull any prior agent's handoff_brief written into session.state
+        # by an earlier _route_to_agent call this same turn (scoping →
+        # exploration is the canonical chain). This is the multi-agent
+        # handoff pattern from Anthropic's research-agent blog: structured
+        # result + purpose-written summary + disk artifact pointer. We
+        # prepend it to the specialist's task so they don't have to read
+        # session.state to know what the previous agent already did.
+        prior_brief = (session.state.get("_last_handoff_brief") or "").strip()
+
+        parts: list[str] = []
+        if user_msg:
+            parts.append(f"User said: {user_msg}")
+        if prior_brief:
+            parts.append(prior_brief)
+        if task.strip():
+            parts.append(f"Orchestrator routing note: {task}")
+
+        specialist_task = "\n\n".join(parts) if parts else task
+
+        # Forward the multi-turn context bundle attached to this orchestrator
+        # so the specialist's loop can seed messages with prior turns too.
+        forward_ctx = dict(session.state)
+        forward_ctx["_history_turns"] = self._history_turns
+        forward_ctx["_history_summary"] = self._history_summary
+        forward_ctx["_user_instruction"] = user_msg or self._user_instruction
+
+        result = await specialist.run(specialist_task, context=forward_ctx)
+
+        # Stash this specialist's handoff_brief so the NEXT specialist routed
+        # to in the same orchestrator turn picks it up. Cleared at the start
+        # of each pipeline run (pipeline.py wipes _last_handoff_brief on the
+        # first orchestrator.run of a turn).
+        if getattr(result, "handoff_brief", "").strip():
+            session.state["_last_handoff_brief"] = result.handoff_brief
 
         if result.error:
             return f"Agent {agent} failed: {result.error}"
@@ -120,6 +162,8 @@ class OrchestratorAgent(ReACTAgent):
         for k, v in state.items():
             if k in ("paper_records", "review_raw"):
                 continue  # skip verbose
+            if k.startswith("_"):
+                continue  # internal plumbing (e.g. _last_user_message)
             if k in ("papers", "found_papers") and isinstance(v, list) and v:
                 titles = []
                 for p in v[:8]:  # cap at 8 titles to keep prompt tight
@@ -134,7 +178,11 @@ class OrchestratorAgent(ReACTAgent):
                 lines.append(f"- {k}: {'SET' if v else 'empty'}")
         state_summary = "\n".join(lines)
 
-        full_task = f"User message: {task}\n\nCurrent pipeline state:\n{state_summary}"
+        full_task = (
+            f"User message: {task}\n\n"
+            f"Current pipeline state:\n{state_summary}\n\n"
+            f"{ORCHESTRATOR_STATE_RECENCY_NOTE}"
+        )
 
         # Persist the prompt for debugging — without this, the LLM input
         # is invisible after the fact and we can't tell why the model

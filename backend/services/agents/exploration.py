@@ -18,6 +18,7 @@ import logging
 
 from services.agents.base import ReACTAgent, AgentResult
 from services.agents.prompts.base import EXPLORATION_STATIC
+from services.agents.prompts.utils import exploration_handoff_brief
 from services.tools.common import ask_user_tool
 from services.tools.datasets import search_datasets_tool
 from services.tools.brief import finalize_brief_tool
@@ -44,6 +45,18 @@ class ExplorationAgent(ReACTAgent):
                         # the prior crash where plan-mode prompts a `plan(...)`
                         # function call that wasn't registered.
     llm_provider = "openai"
+
+    # Intra-agent compaction: this agent tends to do 8-15 iterations across
+    # search_papers / download_and_read / deep_analysis_batch / write_instructions,
+    # each with its own observation. Most are capped per-tool already (see
+    # `obs_chars` on each Tool), but if a deep_analysis review or a paper
+    # body slips through, this is the backstop. Run every 6 iterations
+    # instead of the default 10 — that's ~halfway through the typical run.
+    compaction_interval = 6
+    # Once compaction kicks in, hold per-observation length to ~2K chars
+    # (matches the new default per-tool obs cap; keeps this from FIGHTING
+    # the per-tool caps when both apply).
+    compaction_obs_limit = 2000
 
     def __init__(self, session) -> None:
         super().__init__(session)
@@ -146,15 +159,19 @@ class ExplorationAgent(ReACTAgent):
 
         result = await super().run(task, context)
 
-        return AgentResult(output={
-            "brief": self.session.state.get("brief", {}),
-            "scope_brief": self.session.state.get("scope_brief", {}),
-            "requirements": self.session.state.get("requirements", ""),
-            "papers": self.session.state.get("papers", []),
-            "paper_records": self.session.state.get("paper_records", []),
-            "instructions_md": self.session.state.get("instructions_md", ""),
-            "query_session_id": self.session.state.get("query_session_id", ""),
-        })
+        return AgentResult(
+            output={
+                "brief": self.session.state.get("brief", {}),
+                "scope_brief": self.session.state.get("scope_brief", {}),
+                "requirements": self.session.state.get("requirements", ""),
+                "papers": self.session.state.get("papers", []),
+                "paper_records": self.session.state.get("paper_records", []),
+                "instructions_md": self.session.state.get("instructions_md", ""),
+                "query_session_id": self.session.state.get("query_session_id", ""),
+            },
+            error=result.error,
+            handoff_brief=exploration_handoff_brief(self.session.state),
+        )
 
     async def _save_stage_context(self, result: dict) -> None:
         """Write context files (also writes planner/hypothesis context for future execution agent)."""

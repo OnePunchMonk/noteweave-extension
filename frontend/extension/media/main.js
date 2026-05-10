@@ -4456,6 +4456,16 @@
         if (n >= 1000) { return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K`; }
         return String(n);
     }
+    // User-prompt threshold: at this fill we surface a soft "Compact now?"
+    // suggestion in the meter panel. The backend's auto-compact line is at
+    // 60% of the EFFECTIVE context ceiling (the research-backed reasoning
+    // ceiling, not the advertised max — see utils/llm_utils.py). Long-context
+    // benchmarks (Lost-in-the-Middle, RULER, NoLiMa) all show measurable
+    // reasoning drops well before the model's claimed 1M / 400K window.
+    // We surface the soft prompt at 45% so the user can compact at a logical
+    // task boundary BEFORE we cross into the degraded-reasoning zone.
+    const _CTX_PROMPT_AT = 45;
+    const _CTX_PROMPT_UNTIL = 60;
     function _updateCtxTooltip(pct, used, limit, compacting, isIdle) {
         const root = document.getElementById('ctx-meter');
         if (!root) { return; }
@@ -4463,6 +4473,7 @@
         const tipUsed = root.querySelector('.ctx-meter-tooltip-used');
         const tipLimit = root.querySelector('.ctx-meter-tooltip-limit');
         const tipStatus = root.querySelector('.ctx-meter-tooltip-status');
+        const suggest = document.getElementById('ctx-meter-suggest');
         if (tipBar) { tipBar.style.width = `${pct}%`; }
         if (tipUsed) { tipUsed.textContent = _formatTokens(used); }
         if (tipLimit) {
@@ -4473,11 +4484,25 @@
                 tipStatus.textContent = 'Send a message to start tracking context usage.';
             } else if (compacting) {
                 tipStatus.textContent = 'Summarizing older turns…';
+            } else if (pct >= _CTX_PROMPT_UNTIL) {
+                tipStatus.textContent = 'At the auto-compact line — older turns will be summarized on the next LLM call.';
+            } else if (pct >= _CTX_PROMPT_AT) {
+                tipStatus.textContent = 'Context is filling up — consider compacting at a natural break.';
             } else {
-                const remaining = Math.max(0, 100 - pct);
+                const remaining = Math.max(0, _CTX_PROMPT_UNTIL - pct);
                 tipStatus.textContent =
                     `${remaining}% remaining until auto-compact.`;
             }
+        }
+        // Show the soft "Compact now?" suggestion in the 55–74% band.
+        // Hidden while compacting, while idle, or after the user dismissed
+        // it for this session (state lives in the suggest element itself).
+        if (suggest) {
+            const dismissed = suggest.dataset.dismissed === '1';
+            const shouldShow =
+                !isIdle && !compacting && !dismissed
+                && pct >= _CTX_PROMPT_AT && pct < _CTX_PROMPT_UNTIL;
+            suggest.classList.toggle('hidden', !shouldShow);
         }
     }
     function handleContextUsage(msg) {
@@ -4495,8 +4520,11 @@
         const offset = _CTX_RING_CIRCUMFERENCE * (1 - pct / 100);
         ring.style.strokeDashoffset = String(offset);
         pctEl.textContent = `${pct}%`;
-        root.classList.toggle('warn', pct >= 75 && pct < 90);
-        root.classList.toggle('crit', pct >= 90);
+        // Thresholds align with the backend's effective-ceiling logic:
+        // 45-60% is the "user nudge" band; ≥60% triggers auto-compact;
+        // ≥80% means even with auto-compact the prompt is degraded.
+        root.classList.toggle('warn', pct >= 45 && pct < 60);
+        root.classList.toggle('crit', pct >= 60);
         root.classList.toggle('compacting', compacting);
         _updateCtxTooltip(pct, used, limit, compacting, false);
     }
@@ -4512,6 +4540,10 @@
         const pctEl = root.querySelector('.ctx-meter-pct');
         if (ring) { ring.style.strokeDashoffset = String(_CTX_RING_CIRCUMFERENCE); }
         if (pctEl) { pctEl.textContent = '0%'; }
+        // New chat → reset the "user dismissed" suggestion flag so the
+        // 55% prompt fires again for this fresh thread.
+        const suggest = document.getElementById('ctx-meter-suggest');
+        if (suggest) { suggest.dataset.dismissed = ''; suggest.classList.add('hidden'); }
         _updateCtxTooltip(0, 0, 0, false, true);
     }
     // First paint: prime the tooltip in idle state so a hover before any
@@ -4555,6 +4587,29 @@
         _ctxMeterPanelClose.addEventListener('click', (e) => {
             e.stopPropagation();
             _closeCtxMeterPanel();
+        });
+    }
+    // ── "Compact now" button (shown in the 55-74% band) ─────────────────
+    // Posts request_compact → ChatHost → WS {type:'compact'} → backend
+    // enqueues jobs.compact_job. Backend then re-emits context_usage with
+    // compacting:true (pulse ring) and a final post-compaction value.
+    const _ctxCompactBtn = document.getElementById('ctx-meter-compact-btn');
+    if (_ctxCompactBtn) {
+        _ctxCompactBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            try { vscode.postMessage({ command: 'request_compact' }); } catch (_) {}
+            // Optimistic UI: hide the suggest row + show a transient
+            // "Summarizing…" status while the backend job runs. The next
+            // context_usage event from the backend will overwrite this.
+            const suggest = document.getElementById('ctx-meter-suggest');
+            if (suggest) {
+                suggest.dataset.dismissed = '1';
+                suggest.classList.add('hidden');
+            }
+            const root = document.getElementById('ctx-meter');
+            if (root) { root.classList.add('compacting'); }
+            const tipStatus = root && root.querySelector('.ctx-meter-tooltip-status');
+            if (tipStatus) { tipStatus.textContent = 'Summarizing older turns…'; }
         });
     }
     // Close the panel on any click outside the meter.

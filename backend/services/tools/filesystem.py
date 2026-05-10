@@ -58,6 +58,9 @@ def read_file_tool() -> Tool:
         },
         execute=_noop,
         runs_on_client=True,
+        # read_file's own `limit` arg defaults to 4000; allow headroom for
+        # the path/offset header line the client adds.
+        obs_chars=5000,
     )
 
 
@@ -117,6 +120,9 @@ def bash_tool() -> Tool:
         },
         execute=_noop,
         runs_on_client=True,
+        # Keep bash output bounded — long log dumps belong on disk; the LLM
+        # only needs the tail to decide what to do next.
+        obs_chars=4000,
     )
 
 
