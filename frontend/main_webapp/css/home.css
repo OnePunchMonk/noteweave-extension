@@ -299,10 +299,11 @@
     }
     .hero p {
       margin-top: 16px;
-      font-family: var(--font-body);
-      font-weight: 700;
+      font-family: var(--font-head);
+      font-weight: 600;
       font-size: var(--fs-content-small);
-      color: var(--c-3);
+      letter-spacing: -0.04em;
+      color: var(--c-1);
       max-width: 640px;
       margin-left: auto;
       margin-right: auto;

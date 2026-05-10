@@ -277,6 +277,16 @@
       display: block;
       stroke: currentColor;
     }
+    a.copy-icon-link {
+      text-decoration: none;
+      color: #515151;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    a.copy-icon-link:hover,
+    a.copy-icon-link:focus-visible {
+      background: #f1f1f1;
+      color: #111;
+    }
     .copy-icon.nature-logo {
       width: 132px;
       height: auto;
