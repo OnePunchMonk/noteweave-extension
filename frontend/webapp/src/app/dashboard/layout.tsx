@@ -203,15 +203,26 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
                       <Download className="mr-2 h-4 w-4" />
                       Download Noteweave
                     </DropdownMenuItem>
-                    <DropdownMenuItem disabled>
+                    <DropdownMenuItem
+                      render={(props) => (
+                        <a
+                          {...props}
+                          href="https://github.com/Sj0605-DataSci/noteweave-skills"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        />
+                      )}
+                    >
                       <BookOpen className="mr-2 h-4 w-4" />
-                      Noteweave docs
+                      Noteweave-skills
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       render={(props) => (
                         <a
                           {...props}
-                          href={`mailto:${SUPPORT_EMAILS}?subject=Noteweave%20support`}
+                          href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(SUPPORT_EMAILS)}&su=${encodeURIComponent("Noteweave support")}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
                         />
                       )}
                     >

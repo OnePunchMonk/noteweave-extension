@@ -236,18 +236,42 @@ async def revoke_my_token(token_id: str, user: dict = Depends(require_auth)):
 @router.delete("/me")
 async def delete_my_account(user: dict = Depends(require_auth)):
     """Permanently delete user account, all tokens, usage, and session state."""
-    from core.database import delete_user, purge_user_redis_data
+    import uuid as _uuid
+    from core.database import delete_user, purge_user_redis_data, get_pool
+    from core.auth import revoke_all_user_tokens, user_kill_channel
+    from core.redis_client import get_redis
 
     user_full = await get_user_by_id(user["user_id"])
     if not user_full:
         raise HTTPException(status_code=404, detail="User not found")
 
+    # Revoke ext_tokens explicitly BEFORE deleting the user. The FK has
+    # ON DELETE CASCADE, but cascading happens on the user-row delete (last
+    # step), so any concurrent verify_ext_token between Redis purge and that
+    # delete would still succeed. Setting revoked=true now closes that window.
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE ext_tokens SET revoked = true WHERE user_id = $1",
+            _uuid.UUID(user["user_id"]),
+        )
+
     redis_purge = await purge_user_redis_data(user["user_id"])
     # Invalidate every outstanding JWT for this user. Without this, a stolen
     # token (or a still-cached one on the user's other device) keeps working
     # against the now-orphaned user_id until natural expiry.
-    from core.auth import revoke_all_user_tokens
     await revoke_all_user_tokens(user["user_id"])
+
+    # Force-disconnect any live WebSockets owned by this user. The handler
+    # subscribes to this channel and closes its socket on any message — without
+    # this, an already-open extension keeps streaming after delete because WS
+    # auth is checked once at connect, never re-validated.
+    try:
+        r = await get_redis()
+        await r.publish(user_kill_channel(user["user_id"]), "deleted")
+    except Exception:
+        pass
+
     # CASCADE deletes ext_tokens + token_usage via FK
     await delete_user(user["user_id"])
     return {"message": "Account deleted.", "redis_purge": redis_purge}

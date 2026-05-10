@@ -340,7 +340,7 @@ async def verify_ext_token(token: str) -> dict | None:
     pool = await get_pool()
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            """SELECT id, user_id, revoked, expires_at
+            """SELECT id, user_id, revoked, expires_at, created_at
                FROM ext_tokens
                WHERE token_hash = $1""",
             token_hash,
@@ -351,6 +351,15 @@ async def verify_ext_token(token: str) -> dict | None:
             import datetime as _dt
             if row["expires_at"] < _dt.datetime.now(_dt.timezone.utc):
                 return None
+
+        # Per-user revoke floor (set on account-deletion). Rejects any token
+        # created before the floor even if its DB row still exists — defense
+        # against stale caches and against a re-registered user reusing a
+        # stolen pre-deletion token.
+        from core.auth import is_ext_token_below_floor
+        created_ts = int(row["created_at"].timestamp()) if row["created_at"] else 0
+        if await is_ext_token_below_floor(str(row["user_id"]), created_ts):
+            return None
 
         # Update last_used_at
         await conn.execute(

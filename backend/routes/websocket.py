@@ -44,7 +44,7 @@ from redis import Redis
 from rq import Queue
 from rq.job import Job
 
-from core.auth import verify_token, AuthError
+from core.auth import verify_token, AuthError, user_kill_channel
 from core.config import get_settings
 from core.session import WebSocketBridge
 from core.session_store import state_key
@@ -161,6 +161,58 @@ async def websocket_endpoint(
     relay_task = asyncio.create_task(
         bridge.relay_from_pubsub(pubsub, skip_until_buffer_index=replayed_up_to))
     heartbeat_task = asyncio.create_task(bridge.heartbeat(interval=25))
+
+    # ── Account-deletion kill listener ──
+    # Subscribed alongside the session pubsub so a deleted user's live
+    # extension is force-disconnected (auth is checked once at connect; without
+    # this the socket keeps streaming until the user closes VS Code).
+    kill_pubsub = r.pubsub()
+    await kill_pubsub.subscribe(user_kill_channel(user.get("user_id", "")))
+
+    async def _kill_listener():
+        try:
+            async for raw in kill_pubsub.listen():
+                if raw is None or raw.get("type") != "message":
+                    continue
+                logger.info("[ws:%s] Kill signal received — closing socket", resolved_id)
+                try:
+                    await websocket.close(code=4001, reason="Account deleted")
+                except Exception:
+                    pass
+                return
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning("[ws:%s] Kill listener error: %s", resolved_id, e)
+
+    kill_task = asyncio.create_task(_kill_listener())
+
+    # ── Periodic re-verify ──
+    # Cheap insurance against stale auth: every 5 minutes, re-run verify_token
+    # against the same token used at connect. Catches deletions that somehow
+    # missed the kill-pubsub (e.g. publisher crashed, redis restart, cross-host
+    # race), expired ext_tokens on long-lived sockets, and revoked-floor hits.
+    REVERIFY_INTERVAL_SECONDS = 300
+
+    async def _reverify_watchdog():
+        while True:
+            try:
+                await asyncio.sleep(REVERIFY_INTERVAL_SECONDS)
+                try:
+                    await verify_token(token)
+                except AuthError as e:
+                    logger.info("[ws:%s] Re-verify failed (%s) — closing", resolved_id, e)
+                    try:
+                        await websocket.close(code=4001, reason="Token revoked")
+                    except Exception:
+                        pass
+                    return
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.warning("[ws:%s] Re-verify watchdog error: %s", resolved_id, e)
+
+    reverify_task = asyncio.create_task(_reverify_watchdog())
 
     # ── Recover job ID if pipeline is already running (reconnect) ──
     current_job_id: str | None = None
@@ -348,9 +400,16 @@ async def websocket_endpoint(
         logger.exception("[ws:%s] Unexpected error: %s", resolved_id, e)
     finally:
         # Cancel all background tasks silently
-        for task in (relay_task, heartbeat_task, idle_task):
+        for task in (relay_task, heartbeat_task, idle_task, kill_task, reverify_task):
             task.cancel()
-        await asyncio.gather(relay_task, heartbeat_task, idle_task, return_exceptions=True)
+        await asyncio.gather(
+            relay_task, heartbeat_task, idle_task, kill_task, reverify_task,
+            return_exceptions=True)
+        try:
+            await kill_pubsub.unsubscribe()
+            await kill_pubsub.close()
+        except Exception:
+            pass
 
         # Mark client disconnected but keep all state for reconnect
         try:

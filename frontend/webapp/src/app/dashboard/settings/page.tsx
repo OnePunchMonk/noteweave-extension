@@ -82,7 +82,7 @@ export default function SettingsPage() {
     try {
       await deleteAccount(token);
       logout();
-      router.push("/");
+      window.location.href = "https://noteweave.io";
     } catch {
       setDeleting(false);
     }

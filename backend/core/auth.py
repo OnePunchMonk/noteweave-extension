@@ -60,6 +60,20 @@ def _user_revoke_floor_key(user_id: str) -> str:
     return f"jwt:revoke_floor:user:{user_id}"
 
 
+def _user_ext_revoke_floor_key(user_id: str) -> str:
+    """Mirror of the JWT floor for ext_tokens. Any ext_token with a
+    last_used_at / created_at < this floor is rejected even if its DB row
+    still exists, so a token issued before account-deletion can't be
+    resurrected by reinserting the row or by a stale cache."""
+    return f"ext:revoke_floor:user:{user_id}"
+
+
+def user_kill_channel(user_id: str) -> str:
+    """Pubsub channel used to force-disconnect every live WS owned by a user.
+    Subscribed by routes/websocket.py; published by account-deletion paths."""
+    return f"user:{user_id}:kill"
+
+
 def decode_jwt(token: str) -> dict:
     """Decode and verify a self-issued JWT (signature + expiry + shape only).
     Revocation is checked separately in `verify_token` because it needs Redis.
@@ -96,20 +110,38 @@ async def revoke_jti(jti: str, ttl_seconds: int = JWT_EXPIRY_DAYS * 86400) -> No
 
 
 async def revoke_all_user_tokens(user_id: str) -> None:
-    """Revoke every JWT issued to this user before "now" (used on account
-    deletion). Implemented as a per-user issued-at floor: tokens with
-    iat < floor are rejected."""
+    """Revoke every JWT *and* ext_token issued to this user before "now"
+    (used on account deletion). Implemented as a per-user issued-at floor:
+    tokens with iat/created_at < floor are rejected."""
     if not user_id:
         return
     from core.redis_client import get_redis
     r = await get_redis()
     now_ts = int(datetime.now(timezone.utc).timestamp())
-    # Keep the floor for the JWT lifetime — after that any pre-floor token
-    # has expired naturally and the floor is no longer needed.
-    await r.set(
-        _user_revoke_floor_key(user_id), str(now_ts),
-        ex=JWT_EXPIRY_DAYS * 86400,
-    )
+    # Keep both floors for the JWT lifetime — after that any pre-floor token
+    # has expired naturally and the floor is no longer needed. The ext-token
+    # floor reuses the same TTL: ext_tokens have a 90-day expires_at, well
+    # under JWT_EXPIRY_DAYS, so the floor outlives every issued ext token.
+    ttl = JWT_EXPIRY_DAYS * 86400
+    await r.set(_user_revoke_floor_key(user_id), str(now_ts), ex=ttl)
+    await r.set(_user_ext_revoke_floor_key(user_id), str(now_ts), ex=ttl)
+
+
+async def is_ext_token_below_floor(user_id: str, created_ts: int) -> bool:
+    """True if an ext_token (created at created_ts) was issued before the
+    user's revoke floor. Called from verify_token / WS re-verify path."""
+    if not user_id or created_ts <= 0:
+        return False
+    from core.redis_client import get_redis
+    r = await get_redis()
+    floor_raw = await r.get(_user_ext_revoke_floor_key(user_id))
+    if floor_raw is None:
+        return False
+    try:
+        floor = int(floor_raw if isinstance(floor_raw, str) else floor_raw.decode())
+    except Exception:
+        return False
+    return created_ts < floor
 
 
 async def _check_jwt_not_revoked(payload: dict) -> None:
