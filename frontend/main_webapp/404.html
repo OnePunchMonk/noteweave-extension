@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Page not found — Noteweave</title>
+  <meta name="robots" content="noindex, follow" />
+  <meta name="description" content="The page you're looking for doesn't exist. We'll suggest the closest matches." />
+  <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=42dot+Sans:wght@400;500;600;700&family=Atkinson+Hyperlegible+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700,900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/home.css" />
+  <style>
+    .nf-wrap {
+      min-height: 70vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 96px 24px;
+    }
+    .nf-card {
+      max-width: 520px;
+      width: 100%;
+      text-align: center;
+      font-family: var(--font-body, "Satoshi", sans-serif);
+    }
+    .nf-code {
+      font-family: var(--font-head, "42dot Sans", sans-serif);
+      font-size: 64px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1;
+      color: #111;
+    }
+    .nf-title {
+      margin-top: 12px;
+      font-size: 20px;
+      font-weight: 600;
+      color: #111;
+    }
+    .nf-path {
+      margin-top: 8px;
+      font-size: 14px;
+      color: #555;
+      word-break: break-all;
+    }
+    .nf-path code {
+      font-family: var(--font-mono, ui-monospace, Menlo, monospace);
+      background: #f3f3f3;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 13px;
+    }
+    .nf-section-label {
+      margin-top: 28px;
+      margin-bottom: 8px;
+      text-align: left;
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #777;
+    }
+    .nf-suggestions {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      text-align: left;
+    }
+    .nf-suggestions li a {
+      display: block;
+      padding: 10px 12px;
+      border-radius: 8px;
+      text-decoration: none;
+      color: inherit;
+      transition: background 0.12s ease;
+    }
+    .nf-suggestions li a:hover {
+      background: #f3f3f3;
+    }
+    .nf-suggestions .nf-label {
+      font-weight: 600;
+      color: #111;
+    }
+    .nf-suggestions .nf-href {
+      color: #666;
+      margin-left: 6px;
+      font-size: 13px;
+    }
+    .nf-actions {
+      margin-top: 32px;
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+    }
+    .nf-actions .btn {
+      padding: 8px 16px;
+      font-size: 14px;
+    }
+    .nf-redirect-note {
+      margin-top: 24px;
+      font-size: 14px;
+      color: #333;
+    }
+    .nf-redirect-note a { color: #111; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <!-- ===== NAV ===== -->
+  <nav class="nav intersect-bottom">
+    <div class="wrap nav-inner">
+      <a class="nav-logo" href="/index.html" aria-label="Noteweave home">
+        <img src="/assets/svgs/noteweave-logo.svg" alt="Noteweave" />
+      </a>
+      <ul class="nav-links">
+        <li><a href="/about.html">About</a></li>
+        <li><a href="/blog.html">Blog</a></li>
+        <li><a href="/contact-us.html">Contact</a></li>
+      </ul>
+      <div class="nav-cta">
+        <a class="btn btn-light" href="https://apps.noteweave.io/login">Log in</a>
+        <a class="btn btn-light" href="https://apps.noteweave.io/signup">Sign up</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="nf-wrap">
+    <div class="nf-card">
+      <div class="nf-code">404</div>
+      <div class="nf-title">Page not found</div>
+      <div class="nf-path">
+        <code id="nf-bad-path">/</code> doesn&rsquo;t exist on noteweave.io.
+      </div>
+
+      <div id="nf-redirect" class="nf-redirect-note" style="display:none">
+        Redirecting you to <a id="nf-redirect-link" href="/">/</a>&hellip;
+      </div>
+
+      <div id="nf-suggest-block">
+        <div class="nf-section-label">Did you mean?</div>
+        <ul class="nf-suggestions" id="nf-suggestions"></ul>
+      </div>
+
+      <div class="nf-actions">
+        <a class="btn btn-light" href="/index.html">Home</a>
+        <a class="btn btn-light" href="https://apps.noteweave.io/dashboard">Dashboard</a>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      // Routes on noteweave.io (this static site) + apps.noteweave.io (webapp).
+      // For apps.* routes we redirect cross-origin.
+      var routes = [
+        { path: "/", label: "Home" },
+        { path: "/about.html", label: "About" },
+        { path: "/blog.html", label: "Blog" },
+        { path: "/contact-us.html", label: "Contact" },
+        { path: "/privacy.html", label: "Privacy" },
+        { path: "/terms.html", label: "Terms" },
+        { path: "/docs/skills.html", label: "Skills docs" },
+        { path: "https://apps.noteweave.io/login", label: "Log in" },
+        { path: "https://apps.noteweave.io/signup", label: "Sign up" },
+        { path: "https://apps.noteweave.io/dashboard", label: "Dashboard" },
+        { path: "https://apps.noteweave.io/dashboard/tokens", label: "Tokens" },
+        { path: "https://apps.noteweave.io/dashboard/usage", label: "Usage" },
+        { path: "https://apps.noteweave.io/dashboard/billing", label: "Billing" },
+        { path: "https://apps.noteweave.io/dashboard/settings", label: "Settings" },
+        { path: "https://apps.noteweave.io/download", label: "Download" }
+      ];
+
+      function lev(a, b) {
+        if (a === b) return 0;
+        if (!a.length) return b.length;
+        if (!b.length) return a.length;
+        var prev = [];
+        for (var i = 0; i <= b.length; i++) prev[i] = i;
+        for (var i2 = 1; i2 <= a.length; i2++) {
+          var curr = i2;
+          for (var j = 1; j <= b.length; j++) {
+            var cost = a[i2 - 1] === b[j - 1] ? 0 : 1;
+            var next = Math.min(curr + 1, prev[j] + 1, prev[j - 1] + cost);
+            prev[j - 1] = curr;
+            curr = next;
+          }
+          prev[b.length] = curr;
+        }
+        return prev[b.length];
+      }
+
+      // The path the user actually tried to hit. Static hosts typically
+      // serve 404.html with the original URL intact, so location.pathname
+      // is the bad path itself.
+      var badPath = (location.pathname || "/").toLowerCase().replace(/\/+$/, "") || "/";
+      document.getElementById("nf-bad-path").textContent = location.pathname || "/";
+
+      // Compare bad path vs each route's path-only portion (strip origin
+      // for cross-origin entries so distance is fair).
+      function routePathOnly(r) {
+        try {
+          if (r.path.indexOf("http") === 0) return new URL(r.path).pathname;
+          return r.path;
+        } catch (e) { return r.path; }
+      }
+
+      var scored = routes.map(function (r) {
+        var rp = routePathOnly(r).toLowerCase().replace(/\/+$/, "") || "/";
+        var distance = lev(badPath, rp);
+        var badSeg = badPath.split("/").pop() || "";
+        var routeSeg = rp.split("/").pop() || "";
+        var segDistance = lev(badSeg, routeSeg);
+        return {
+          path: r.path,
+          label: r.label,
+          score: Math.min(distance, segDistance)
+        };
+      }).sort(function (a, b) { return a.score - b.score; });
+
+      var AUTO_REDIRECT_THRESHOLD = 2;
+      var best = scored[0];
+
+      if (best && best.score <= AUTO_REDIRECT_THRESHOLD) {
+        document.getElementById("nf-suggest-block").style.display = "none";
+        var note = document.getElementById("nf-redirect");
+        var link = document.getElementById("nf-redirect-link");
+        link.href = best.path;
+        link.textContent = best.path;
+        note.style.display = "block";
+        setTimeout(function () { location.replace(best.path); }, 1500);
+        return;
+      }
+
+      var ul = document.getElementById("nf-suggestions");
+      scored.slice(0, 5).forEach(function (r) {
+        var li = document.createElement("li");
+        var a = document.createElement("a");
+        a.href = r.path;
+        a.innerHTML = '<span class="nf-label"></span><span class="nf-href"></span>';
+        a.querySelector(".nf-label").textContent = r.label;
+        a.querySelector(".nf-href").textContent = r.path;
+        li.appendChild(a);
+        ul.appendChild(li);
+      });
+    })();
+  </script>
+</body>
+</html>

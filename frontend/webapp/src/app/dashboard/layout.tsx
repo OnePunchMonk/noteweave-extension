@@ -270,22 +270,34 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
 
           <div className="flex-1" />
 
-          {/* Upgrade button */}
+          {/* Feedback card */}
           {!collapsed && (
-            <div className="p-3">
-              <Button
-                className="w-full h-10"
-                size="lg"
-                render={
-                  <a
-                    href={`mailto:${SUPPORT_EMAILS}?subject=Interested%20in%20Noteweave%20Pro%2B`}
-                  />
-                }
-              >
-                Upgrade to Pro+
-              </Button>
+            <div className="px-3 pt-3">
+              <div className="rounded-xl bg-[#FBF6EF] ring-1 ring-foreground/10 p-3">
+                <div className="text-sm font-semibold text-neutral-900">
+                  Got feedback? Got queries?
+                </div>
+                <div className="mt-1 text-xs text-neutral-500">
+                  Help us improve Noteweave for you.
+                </div>
+                <Button
+                  className="mt-3 w-full h-9"
+                  size="sm"
+                  render={
+                    <a
+                      href="https://noteweave.io/contact-us.html#contact-form"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    />
+                  }
+                >
+                  Drop us a message ↗
+                </Button>
+              </div>
             </div>
           )}
+
+          {!collapsed && <div className="h-3" />}
         </aside>
 
         {/* Main */}

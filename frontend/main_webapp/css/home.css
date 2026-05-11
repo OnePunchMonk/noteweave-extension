@@ -1967,6 +1967,23 @@
     }
     .footer-nav a:hover { color: #252526; }
 
+    .footer-socials a.footer-slack-pill {
+      width: auto;
+      gap: 8px;
+      padding: 0 14px;
+      font-family: var(--font-body);
+      font-weight: 700;
+      font-size: 13px;
+      line-height: 1;
+      text-decoration: none;
+    }
+    .footer-socials a.footer-slack-pill svg.ph-slack-icon {
+      width: 17px;
+      height: 17px;
+      display: block;
+    }
+    .footer-socials a.footer-slack-pill span { display: inline-block; }
+
     .footer-socials {
       justify-self: end;
       display: flex;

@@ -77,3 +77,13 @@
 /* Single-card variant: centered, capped width. Used when the cal.com card is removed. */
 .contact-grid.contact-grid--single{grid-template-columns:minmax(0,640px);justify-content:center;border:1px solid var(--c-4)}
 @media(max-width:768px){.contact-grid.contact-grid--single{grid-template-columns:1fr}}
+
+/* Slack CTA card — mirrors the .contact-card layout but centered with a Slack badge. */
+.contact-slack-block{margin-top:24px}
+.contact-slack-card{align-items:center;text-align:center;gap:16px}
+.slack-card-icon{width:64px;height:64px;border-radius:9999px;display:flex;align-items:center;justify-content:center;border:1px solid var(--c-4);background:var(--c-7)}
+.slack-card-icon svg{width:34px;height:34px;display:block}
+.contact-slack-card h3{margin-top:4px}
+.contact-slack-card p{max-width:420px}
+.slack-card-cta{width:100%;justify-content:center;display:inline-flex;align-items:center;gap:10px;padding:16px 32px}
+.slack-cta-icon{width:18px;height:18px;flex-shrink:0}
