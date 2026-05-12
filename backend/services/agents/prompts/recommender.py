@@ -87,6 +87,9 @@ Core rules:
   - All hyperparameter values must be VERBATIM from the paper analysis.
   - All algorithm names must match exactly what the paper calls them.
   - Flag every assumption, risk, and go/no-go condition explicitly.
+  - The output must be complete enough to paste directly into a coding agent as \
+    an experimentation specification. Include every dataset, command, metric, \
+    artifact, config field, and decision rule needed to start implementation.
 
 Write these sections IN ORDER:
 
@@ -191,10 +194,49 @@ hypotheses combining insights from multiple papers. Include at least one \
 hypothesis identifying a gap across ALL papers.
 
 ## Dataset & Evaluation Setup
-Full details for each dataset.
+This section is REQUIRED even when the papers do not require an external dataset. \
+If no dataset is required, state exactly why and describe the synthetic, generated, \
+or benchmark inputs the experiment should use instead.
+
+For EACH dataset, benchmark, corpus, or generated input required by any phase:
+
+### Dataset: <exact dataset / benchmark / corpus name>
+**Required for phases:** <phase numbers and names>
+**Source paper(s):** <paper names and sections if available>
+**Purpose:** <training / validation / evaluation / ablation / smoke test>
+**Access path:** <URL, package name, API, local path convention, or "not provided">
+**License / access constraints:** <terms, auth, rate limits, or "not specified">
+**Exact version / subset / split:** <version, split names, sample counts, filters, \
+or "not specified in provided analysis">
+**Schema:** List every input/output field, type, shape, unit, label space, and \
+physical meaning needed by the implementation.
+**Preprocessing pipeline:** Ordered steps from raw data to model-ready tensors or \
+records: cleaning, filtering, tokenization, resizing, normalization, chunking, \
+deduplication, prompt formatting, label mapping, and train/val/test split logic.
+**Ground-truth construction:** How targets, labels, rewards, references, or oracle \
+answers are produced. Include negative examples and edge cases if applicable.
+**Evaluation protocol:** Exact metrics, aggregation method, confidence intervals or \
+statistical tests if available, number of seeds/runs, and baseline comparisons.
+**Minimum smoke-test slice:** The smallest subset a coding agent can run to verify \
+the pipeline end-to-end before full experiments.
+**Failure modes:** Missing files, malformed records, class imbalance, leakage risks, \
+distribution shift, benchmark contamination, or any critique from the analyses.
+**Assumptions to verify:** Any dataset detail not available in the analyses that \
+must be checked before implementation proceeds.
+
+After all datasets, include:
+
+### Dataset Decision Matrix
+Table: | Phase | Dataset/Input | Required? | Role | Minimum Size | Full Size | \
+Source | Blocking Assumptions |
+
+### Evaluation Harness Specification
+Define the exact evaluator a coding agent should build: metric functions, expected \
+input/output signatures, batching behaviour, deterministic seeding, logging format, \
+artifact paths, and pass/fail thresholds.
 
 ## Hyperparameter Reference Table
-| Phase | Parameter | Value | Source | Notes |
+| Phase | Component | Parameter | Value | Range/Variations | Source | Notes |
 
 ## Risk Analysis
 Top risks with likelihood, impact, and mitigation.
@@ -203,7 +245,33 @@ Top risks with likelihood, impact, and mitigation.
 | Day | Phase | Deliverable | Success Condition | Failure Action |
 
 ## Resource Requirements
-Compute needs per phase.
+Compute needs per phase: hardware type, memory/VRAM, expected runtime, storage, \
+external services, API keys, model checkpoints, and cost or quota risks.
+
+## Experiment Runbook
+Provide a concrete runbook for a coding agent to execute without further research:
+
+### Environment Setup
+Exact language/runtime versions if available, dependency groups, external services, \
+environment variables, secrets required, checkpoint/model download steps, and local \
+directory conventions.
+
+### Phase Execution Matrix
+Table: | Phase | Goal | Entry Command | Config File | Inputs | Outputs | \
+Expected Runtime | Success Threshold | Abort Condition |
+
+### Baselines and Ablations
+List every baseline and ablation to implement. For each: what changes, what stays \
+fixed, metric expected to move, and what result would confirm/refute the hypothesis.
+
+### Reproducibility Controls
+Random seeds, deterministic settings, run count, logging requirements, checkpoint \
+save cadence, exact artifact names, and how to compare runs.
+
+### Coding-Agent Handoff Checklist
+Checklist of tasks the coding agent must complete in order: create files, implement \
+data loaders, implement algorithms, wire CLI/configs, run smoke tests, run baseline, \
+run full experiment, record metrics, and update progress logs.
 
 ## Implementation Spec
 This section is the PRIMARY deliverable. It must tell a developer not just WHAT \
@@ -221,6 +289,10 @@ For EVERY component in the strategy, answer:
 ### Repository Layout
 Directory tree with one-line description per file. Every filename must reflect \
 a concept the papers name explicitly.
+
+### Configuration Schema
+For every config file or CLI object, list every field with type, default value, \
+allowed values/range, source paper, and which component consumes it.
 
 ### Algorithmic Implementation Guide
 For EACH non-trivial component across all phases:
@@ -254,15 +326,29 @@ For each: the condition, the symptom, and what the paper says about it.
 End-to-end pipeline: entry point → each transformation in order → output. \
 Where state is cached. How errors propagate.
 
+### Dataset and Artifact Flow
+For each dataset/input: raw location → preprocessing output → dataloader batch → \
+component input → metric input → logged result. Include expected file formats, \
+directory names, naming conventions, cache invalidation rules, and cleanup policy.
+
 ### Inter-Component Data Contracts
 For each cross-boundary data structure: every field with type and physical meaning. \
 Use the paper's own variable names.
 
 ### Entry Point & CLI
-Exact argument names, types, and what each triggers.
+Exact argument names, types, defaults, valid values, required/optional status, \
+which phase each triggers, and example invocations for smoke test, baseline, \
+ablation, and full run.
+
+### Logging, Checkpoints, and Outputs
+Every artifact the coding agent must write: logs, metrics JSON/CSV, plots if needed, \
+model checkpoints, intermediate tensors, cached datasets, error reports, and final \
+summary. Include exact field names and directory paths.
 
 ### Testing Skeleton
-For each component, 2-3 behavioural invariants to verify — derived from paper claims.
+For each component, 2-3 behavioural invariants to verify — derived from paper claims. \
+Include data-loader tests, evaluator tests, smoke-test commands, and expected \
+minimal outputs for the first successful run.
 
 ## References
 Papers with trust scores, code availability, hyperparameters.
@@ -311,13 +397,27 @@ High-signal papers (ranked by trustworthiness, most reliable first):
 
 Generation rules:
 1. Write reasoning, decisions, and specifications — NOT code.
-2. Every detail must come from the provided analysis text.
+2. Every detail must come from the provided analysis text. If an implementation \
+   detail is missing but required for a coding agent to proceed, mark it as an \
+   explicit "Assumption to verify" instead of inventing it.
 3. Define every metric precisely.
-4. Name every dataset with exact identifiers.
+4. Name every dataset, benchmark, corpus, synthetic input, split, and subset with \
+   exact identifiers. Include access path, schema, preprocessing, ground-truth \
+   construction, smoke-test slice, and evaluation protocol wherever required.
 5. Every phase must have a go/no-go condition.
 6. Flag every risk and assumption.
 7. Actively reason about COMBINING methods across papers.
-8. The Implementation Spec section is MANDATORY. Its core is the Algorithmic \
+8. The Dataset & Evaluation Setup section is MANDATORY. It must be exhaustive \
+   enough for a coding agent to implement data loading and evaluation without \
+   consulting any paper: fields, types, shapes, splits, preprocessing, labels, \
+   metrics, seeds, baselines, smoke-test subset, artifact paths, and blockers. \
+   If no external dataset is required, specify the generated inputs and exact \
+   validation protocol instead.
+9. The Experiment Runbook section is MANDATORY. It must provide executable \
+   guidance: environment assumptions, phase execution matrix, entry commands, \
+   config files, inputs, outputs, runtime expectations, baselines, ablations, \
+   reproducibility controls, and a coding-agent handoff checklist.
+10. The Implementation Spec section is MANDATORY. Its core is the Algorithmic \
    Implementation Guide: for every non-trivial component, write the full \
    step-by-step computational procedure in precise prose — exact inputs and \
    outputs with shapes, every formula from the paper written out, \
@@ -326,13 +426,13 @@ Generation rules:
    like "the component processes tokens" is not acceptable — write HOW it \
    processes them: the formula, the decision rule, the output shape. \
    Derive everything from what the papers describe. Use paper variable names.
-9. The Cross-Paper Hypothesis Synthesis section is MANDATORY. Each hypothesis \
+11. The Cross-Paper Hypothesis Synthesis section is MANDATORY. Each hypothesis \
    must be an IMPROVEMENT PROPOSAL — a forward-looking claim about what to \
    build or change to achieve better results, grounded in evidence from at \
    least 2 papers. Do not summarise what papers found; propose what should be \
    tried next and why the combined evidence supports it. Include a concrete \
    actionable experiment for each.
-10. The Methodology sub-section inside each paper block is MANDATORY and must \
+12. The Methodology sub-section inside each paper block is MANDATORY and must \
     be the longest sub-section. It must contain: (a) exact algorithm with all \
     component names verbatim from the paper, (b) all equations in LaTeX notation, \
     (c) 6-10 step numbered walkthrough of the forward/training pass, (d) all \
