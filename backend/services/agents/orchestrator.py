@@ -20,7 +20,6 @@ log = get_logger(__name__)
 
 class OrchestratorAgent(ReACTAgent):
     name = "orchestrator"
-    max_iterations = 8  # router never needs many iterations; tight cap = fast fallback if it loops
     static_prompt = ORCHESTRATOR_STATIC
     # Pure router: no file I/O, no plan, no shell. The base class still
     # auto-registers read_url + memory + finish via __init__; we strip

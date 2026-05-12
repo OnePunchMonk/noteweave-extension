@@ -25,7 +25,6 @@ from services.tools.draft_tools import write_section_tool, assemble_and_compile_
 
 class DraftAgent(ReACTAgent):
     name = "draft"
-    max_iterations = 50
     static_prompt = DRAFT_STATIC
     llm_provider = "openai"
     enable_bash = True

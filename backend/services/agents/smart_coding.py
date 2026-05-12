@@ -87,7 +87,6 @@ class PreflightResult(BaseModel):
 
 class SmartCodingAgent(ReACTAgent):
     name = "smart_coding"
-    max_iterations = 60
     static_prompt = SMART_CODING_STATIC
     llm_provider = "openai"
     enable_bash = True

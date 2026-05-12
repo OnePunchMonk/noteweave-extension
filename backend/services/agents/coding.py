@@ -20,7 +20,6 @@ from services.tools.common import ask_user_tool
 
 class CodingAgent(ReACTAgent):
     name = "coding"
-    max_iterations = 60
     static_prompt = CODING_STATIC
     llm_provider = "anthropic"
     enable_bash = True

@@ -30,7 +30,6 @@ logger = logging.getLogger(__name__)
 
 class ScopingAgent(ReACTAgent):
     name = "scoping"
-    max_iterations = 10
     static_prompt = SCOPING_STATIC
     enable_bash = False
     enable_read_file = True     # list_files + read_file + grep_file for workspace exploration; read_doc is still the preferred shortcut

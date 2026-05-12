@@ -27,36 +27,93 @@ export class FileSystemBridge {
         await fs.promises.writeFile(fullPath, bytes);
     }
 
-    /** Read a file (or chunk) relative to workspace root. Returns empty string if missing. */
-    async readFile(relativePath: string, offset?: number, limit?: number): Promise<string> {
+    /**
+     * Read a file (or chunk) relative to workspace root.
+     * Returns a tagged result so callers can distinguish missing-file, empty-file,
+     * and offset-past-EOF — all three used to collapse to `''` and surface as the
+     * misleading "(file empty or not found)" observation, which sent the agent
+     * into retry loops.
+     */
+    async readFile(
+        relativePath: string,
+        offset?: number,
+        limit?: number,
+    ): Promise<
+        | { ok: true; content: string; size: number; pastEof: boolean }
+        | { ok: false; reason: 'not_found' | 'error'; message: string }
+    > {
         const fullPath = this.resolve(relativePath);
+        let content: string;
         try {
-            const content = await fs.promises.readFile(fullPath, 'utf-8');
-            const start = offset || 0;
-            const end = limit ? start + limit : undefined;
-            return content.slice(start, end);
-        } catch {
-            return '';
+            content = await fs.promises.readFile(fullPath, 'utf-8');
+        } catch (e: any) {
+            const code = e?.code;
+            if (code === 'ENOENT' || code === 'ENOTDIR') {
+                return { ok: false, reason: 'not_found', message: `path does not exist: ${fullPath}` };
+            }
+            return { ok: false, reason: 'error', message: `${code || 'read failed'}: ${e?.message || String(e)}` };
         }
+        const size = content.length;
+        const start = Math.max(0, offset || 0);
+        const pastEof = start >= size && size > 0;  // size==0 isn't "past eof", it's "empty file"
+        const end = limit ? start + limit : undefined;
+        return { ok: true, content: content.slice(start, end), size, pastEof };
     }
 
-    /** Search for a pattern in a file. Returns matching lines with line numbers. */
-    async grepFile(relativePath: string, pattern: string): Promise<string> {
+    /**
+     * Search for a pattern in a file. Returns matching lines with line numbers.
+     * Pattern is interpreted as a JS regex when it contains regex metacharacters
+     * (most importantly `|` alternation, `()`, `[]`, `?`, `+`, `*`, `^`, `$`, `.`,
+     * `\`). Otherwise it's a case-insensitive literal substring match. This
+     * matches what agents naturally write (e.g. `_generate_ghibli|generate_image`)
+     * — the prior pure-substring behavior silently returned "no matches" for any
+     * pipe-alternation query.
+     */
+    async grepFile(
+        relativePath: string,
+        pattern: string,
+    ): Promise<
+        | { ok: true; matches: string[]; truncated: boolean }
+        | { ok: false; reason: 'not_found' | 'bad_pattern' | 'error'; message: string }
+    > {
         const fullPath = this.resolve(relativePath);
+        let content: string;
         try {
-            const content = await fs.promises.readFile(fullPath, 'utf-8');
-            const lowerPattern = (pattern || '').toLowerCase();
-            const lines = content.split('\n');
-            const matches: string[] = [];
-            for (let i = 0; i < lines.length && matches.length < 30; i++) {
-                if (lines[i].toLowerCase().includes(lowerPattern)) {
-                    matches.push(`L${i + 1}: ${lines[i]}`);
-                }
+            content = await fs.promises.readFile(fullPath, 'utf-8');
+        } catch (e: any) {
+            const code = e?.code;
+            if (code === 'ENOENT' || code === 'ENOTDIR') {
+                return { ok: false, reason: 'not_found', message: `path does not exist: ${fullPath}` };
             }
-            return matches.length > 0 ? matches.join('\n') : `(no matches for '${pattern}')`;
-        } catch {
-            return '(file not found)';
+            return { ok: false, reason: 'error', message: `${code || 'read failed'}: ${e?.message || String(e)}` };
         }
+
+        const pat = pattern || '';
+        const isRegex = /[|()\[\]?+*^$.\\]/.test(pat);
+        let test: (line: string) => boolean;
+        if (isRegex) {
+            try {
+                const re = new RegExp(pat, 'i');
+                test = (line) => re.test(line);
+            } catch (e: any) {
+                return { ok: false, reason: 'bad_pattern', message: `invalid regex: ${e?.message || String(e)}` };
+            }
+        } else {
+            const lower = pat.toLowerCase();
+            test = (line) => line.toLowerCase().includes(lower);
+        }
+
+        const lines = content.split('\n');
+        const matches: string[] = [];
+        const MAX = 30;
+        let truncated = false;
+        for (let i = 0; i < lines.length; i++) {
+            if (test(lines[i])) {
+                if (matches.length >= MAX) { truncated = true; break; }
+                matches.push(`L${i + 1}: ${lines[i]}`);
+            }
+        }
+        return { ok: true, matches, truncated };
     }
 
     /**

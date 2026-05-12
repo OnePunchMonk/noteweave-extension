@@ -39,13 +39,16 @@ def read_file_tool() -> Tool:
     return Tool(
         name="read_file",
         description=(
-            "Read a file (or a chunk of it) from the user's machine. "
-            "IMPORTANT: only call this for paths that a prior write_file or write_file_binary "
-            "observation confirmed were written. Files that exist on the server (e.g. paper text "
-            "extracted by download_and_read) are NOT automatically present on the client — only "
-            "metadata.json and paper.pdf are written to .noteweave/papers/<slug>/ by download_and_read. "
-            "There is no text.txt on the client. Use the text returned directly from download_and_read "
-            "instead of trying to re-read it from disk."
+            "Read a file (or a chunk of it) from the user's machine. Use this for any "
+            "local file path the user references in their message (e.g. files in their "
+            "workspace, source code under their project root, markdown docs they cite) "
+            "as well as files that a prior write_file/write_file_binary observation "
+            "confirmed were written. This is the right tool for `file://` paths and any "
+            "absolute or workspace-relative path — do NOT try `read_url` for local files. "
+            "Caveat for agent-written artifacts only: download_and_read writes ONLY "
+            "metadata.json and paper.pdf to .noteweave/papers/<slug>/. There is no "
+            "text.txt on the client — use the text returned directly from "
+            "download_and_read instead of trying to re-read it from disk."
         ),
         parameters={
             "type": "object",

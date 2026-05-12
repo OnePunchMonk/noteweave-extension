@@ -310,10 +310,10 @@ export class AgentClient {
             const stages = ['plan', 'hypothesis', 'coding', 'draft', 'review'];
             const foundStages: string[] = [];
             for (const stage of stages) {
-                const content = await this.fsBridge.readFile(`.noteweave/context_${stage}.md`);
-                if (content) {
+                const res = await this.fsBridge.readFile(`.noteweave/context_${stage}.md`);
+                if (res.ok && res.content) {
                     foundStages.push(stage);
-                    lines.push(`### Prior ${stage} context\n${content.slice(0, 500)}\n`);
+                    lines.push(`### Prior ${stage} context\n${res.content.slice(0, 500)}\n`);
                 }
             }
             if (foundStages.length > 0) {
@@ -543,9 +543,30 @@ export class AgentClient {
         if (tool === 'read_file') {
             this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
             try {
-                const content = await this.fsBridge.readFile(args.path, args.offset, args.limit);
-                this.sendWs({ type: 'observation', tool: 'read_file', result: content || '(file empty or not found)' });
-                this.onMessage({ type: 'tool_result', tool, result: (content || '(empty)').slice(0, 500) });
+                const res = await this.fsBridge.readFile(args.path, args.offset, args.limit);
+                let observation: string;
+                let uiPreview: string;
+                if (!res.ok) {
+                    observation = res.reason === 'not_found'
+                        ? `(file not found: ${args.path})`
+                        : `(read_file error: ${res.message})`;
+                    uiPreview = observation;
+                } else if (res.size === 0) {
+                    observation = `(file is empty: ${args.path})`;
+                    uiPreview = observation;
+                } else if (res.pastEof) {
+                    observation = `(offset ${args.offset || 0} is past end of file; file size = ${res.size} bytes)`;
+                    uiPreview = observation;
+                } else if (res.content === '') {
+                    // limit=0 or empty slice on a non-empty file — agent asked for zero bytes.
+                    observation = `(empty slice; file size = ${res.size} bytes, offset = ${args.offset || 0}, limit = ${args.limit || 0})`;
+                    uiPreview = observation;
+                } else {
+                    observation = res.content;
+                    uiPreview = res.content.slice(0, 500);
+                }
+                this.sendWs({ type: 'observation', tool: 'read_file', result: observation });
+                this.onMessage({ type: 'tool_result', tool, result: uiPreview });
             } catch (e) { this._reportToolFailure(tool, e); }
             return;
         }
@@ -574,9 +595,22 @@ export class AgentClient {
         if (tool === 'grep_file') {
             this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
             try {
-                const result = await this.fsBridge.grepFile(args.path, args.pattern);
-                this.sendWs({ type: 'observation', tool: 'grep_file', result });
-                this.onMessage({ type: 'tool_result', tool, result: result.slice(0, 500) });
+                const res = await this.fsBridge.grepFile(args.path, args.pattern);
+                let observation: string;
+                if (!res.ok) {
+                    observation = res.reason === 'not_found'
+                        ? `(file not found: ${args.path})`
+                        : res.reason === 'bad_pattern'
+                            ? `(grep_file: ${res.message})`
+                            : `(grep_file error: ${res.message})`;
+                } else if (res.matches.length === 0) {
+                    observation = `(no matches for '${args.pattern}')`;
+                } else {
+                    observation = res.matches.join('\n');
+                    if (res.truncated) observation += `\n(truncated at ${res.matches.length} matches)`;
+                }
+                this.sendWs({ type: 'observation', tool: 'grep_file', result: observation });
+                this.onMessage({ type: 'tool_result', tool, result: observation.slice(0, 500) });
             } catch (e) { this._reportToolFailure(tool, e); }
             return;
         }

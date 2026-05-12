@@ -55,7 +55,12 @@ class ReACTAgent:
 
     name: str = "agent"
     static_prompt: str = ""
-    max_iterations: int = 10
+    # Safety cap. The PRIMARY stop signal is the per-user token budget
+    # (see `_check_user_token_budget`). This cap only fires if a user has
+    # effectively-unlimited tokens AND the agent is in a runaway loop.
+    # Sized so legitimate long runs (deep exploration, long coding sessions)
+    # finish well below it; tune per-agent only if there's a specific reason.
+    max_iterations: int = 200
     llm_provider: str = "openai"  # "openai" or "anthropic"
 
     enable_bash: bool = False
@@ -383,6 +388,66 @@ class ReACTAgent:
 
         return observation
 
+    # ── Per-user token budget ────────────────────────────────────────────────
+
+    async def _check_user_token_budget(self) -> AgentResult | None:
+        """Return an AgentResult that ends the run when the user has exhausted
+        their plan's token allowance. None means we're still within budget.
+
+        Replaces the old iteration cap as the primary stop signal. Iteration
+        caps couldn't tell apart "user paid for a long run" from "agent is
+        stuck in a loop" — both hit the same cliff. Token budget aligns the
+        stop signal with what's actually billed: a free user gets ~100k
+        tokens of work per session, a pro user gets ~1M, etc.
+
+        Called once per iteration. Reads DB. Fire-and-forget on any error —
+        we never want a transient DB blip to kill the agent.
+        """
+        user_id = (self.session.user or {}).get("user_id") or ""
+        if not user_id:
+            return None
+        try:
+            from core.database import get_user_usage
+            usage = await get_user_usage(user_id)
+        except Exception as e:
+            log.warning("agent.budget_check_failed", agent=self.name, error=str(e))
+            return None
+
+        limit = int(usage.get("tokens_limit") or 0)
+        used = int(usage.get("tokens_used") or 0)
+        # tokens_limit == 0 means "no limit configured" — never stop on budget.
+        if limit <= 0 or used < limit:
+            return None
+
+        log.info(
+            "agent.token_budget_exhausted",
+            agent=self.name,
+            user_id=user_id,
+            tokens_used=used,
+            tokens_limit=limit,
+        )
+
+        # Surface the last assistant text we produced (if any) so the user
+        # sees the partial answer instead of an opaque "limit hit". The
+        # specific recent-text snapshot is best-effort — falls back to a
+        # plain message if we have nothing buffered.
+        last_text = (self.session.state.get("_last_agent_text") or "").strip()
+        msg = (
+            f"You've hit your plan's token limit ({used:,} / {limit:,}). "
+            "I'm stopping here so you don't get billed for more."
+        )
+        if last_text:
+            msg += f"\n\nHere's the last thing I had ready before stopping:\n\n{last_text}"
+        else:
+            msg += " I didn't have a partial answer to hand back yet — upgrade your plan or try again next cycle."
+
+        try:
+            await self.session.send_thought(self.name, msg)
+        except Exception:
+            pass
+
+        return AgentResult(output={"text": msg, "token_limit_exhausted": True})
+
     # ── Context-usage meter + compaction trigger ─────────────────────────────
 
     async def _after_llm_usage(
@@ -490,6 +555,15 @@ class ReACTAgent:
                 log.info("agent.cancelled", agent=self.name)
                 return AgentResult(output="Pipeline stopped by user.", error="")
 
+            # Per-user token budget — primary stop signal. Iteration cap is
+            # only a safety net for users with unlimited budgets. Polled every
+            # 3rd iteration to keep DB load bounded; the worst-case overrun
+            # is ~3 LLM calls past the limit, which is fine for billing.
+            if i == 0 or i % 3 == 0:
+                budget_exit = await self._check_user_token_budget()
+                if budget_exit is not None:
+                    return budget_exit
+
             # Intra-agent compaction (OpenAI variant). We can't drop middle
             # messages — OpenAI rejects orphan tool_call/tool_result pairs —
             # but we CAN shrink any oversized observations in place. With the
@@ -509,9 +583,13 @@ class ReACTAgent:
                     )
 
             # Plan-mode: force the first turn to call `plan` until a plan exists.
+            # Gate on `enable_plan` — agents without the `plan` tool registered
+            # (e.g. orchestrator) would otherwise 400 with "no function named
+            # 'plan' was specified in the 'functions' parameter".
             try:
                 force_plan = (
-                    self.session.get_mode() == "plan"
+                    self.enable_plan
+                    and self.session.get_mode() == "plan"
                     and not self.session.store.get_plan()
                 )
             except Exception:
@@ -793,7 +871,17 @@ class ReACTAgent:
                 await self._save_stage_context(result)
                 return AgentResult(output=result)
 
-        return AgentResult(error=f"Agent {self.name} hit max iterations ({self.max_iterations})")
+        # Safety-cap reached. Token budget is the primary stop — this only
+        # fires for unlimited-quota users in a runaway loop. Log loudly but
+        # don't surface as a user-facing error.
+        log.warning(
+            "agent.safety_cap_reached",
+            agent=self.name,
+            iterations=self.max_iterations,
+        )
+        return AgentResult(
+            output={"text": f"Agent {self.name} reached its internal safety cap ({self.max_iterations} iterations) without finishing. This is rare — please report this if it keeps happening."},
+        )
 
     def _validate_finish(self) -> str | None:
         """Override in subclass to reject premature finish. Return error string to reject, None to accept."""
@@ -948,6 +1036,14 @@ class ReACTAgent:
                 log.info("agent.cancelled", agent=self.name)
                 return AgentResult(output="Pipeline stopped by user.", error="")
 
+            # Per-user token budget — primary stop signal. Iteration cap is
+            # only a safety net for users with unlimited budgets. Polled every
+            # 3rd iteration to keep DB load bounded.
+            if i == 0 or i % 3 == 0:
+                budget_exit = await self._check_user_token_budget()
+                if budget_exit is not None:
+                    return budget_exit
+
             # Compact in-place every compaction_interval iterations
             if i > 0 and i % self.compaction_interval == 0:
                 before = len(messages)
@@ -962,9 +1058,13 @@ class ReACTAgent:
                     )
 
             # Plan-mode: force the first turn to call `plan` until a plan exists.
+            # Gate on `enable_plan` — agents without the `plan` tool registered
+            # (e.g. orchestrator) would otherwise be sent a tool_choice for a
+            # tool that isn't in the request's tools list.
             try:
                 force_plan = (
-                    self.session.get_mode() == "plan"
+                    self.enable_plan
+                    and self.session.get_mode() == "plan"
                     and not self.session.store.get_plan()
                 )
             except Exception:
@@ -1162,7 +1262,17 @@ class ReACTAgent:
                 await self._save_stage_context(result)
                 return AgentResult(output=result)
 
-        return AgentResult(error=f"Agent {self.name} hit max iterations ({self.max_iterations})")
+        # Safety-cap reached. Token budget is the primary stop — this only
+        # fires for unlimited-quota users in a runaway loop. Log loudly but
+        # don't surface as a user-facing error.
+        log.warning(
+            "agent.safety_cap_reached",
+            agent=self.name,
+            iterations=self.max_iterations,
+        )
+        return AgentResult(
+            output={"text": f"Agent {self.name} reached its internal safety cap ({self.max_iterations} iterations) without finishing. This is rare — please report this if it keeps happening."},
+        )
 
     # ── Main entry point ─────────────────────────────────────────────────────
 

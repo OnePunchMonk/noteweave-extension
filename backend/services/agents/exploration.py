@@ -35,7 +35,6 @@ logger = logging.getLogger(__name__)
 
 class ExplorationAgent(ReACTAgent):
     name = "exploration"
-    max_iterations = 25
     static_prompt = EXPLORATION_STATIC
     enable_bash = False
     enable_read_file = True
