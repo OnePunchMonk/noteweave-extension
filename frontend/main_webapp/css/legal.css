@@ -282,6 +282,18 @@ button { font-family: inherit; cursor: pointer; border: none; }
   transform: translateY(-2px);
 }
 .footer-socials svg { width: 17px; height: 17px; display: block; }
+.footer-socials a.footer-slack-pill {
+  width: auto;
+  gap: 8px;
+  padding: 0 14px;
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 13px;
+  line-height: 1;
+  text-decoration: none;
+}
+.footer-socials a.footer-slack-pill svg.ph-slack-icon { width: 17px; height: 17px; display: block; }
+.footer-socials a.footer-slack-pill span { display: inline-block; }
 .footer-copy {
   justify-self: start;
   font-weight: 500; font-size: 12px; letter-spacing: 0.2px;

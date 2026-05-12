@@ -43,6 +43,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
 from redis import Redis
 from rq import Queue
 from rq.job import Job
+from rq.command import send_stop_job_command
 
 from core.auth import verify_token, AuthError, user_kill_channel
 from core.config import get_settings
@@ -362,15 +363,56 @@ async def websocket_endpoint(
 
                 await bridge.record_user_message(text, source="message")
 
-                # Clear any previous cancellation flag
-                await bridge.store.clear_cancelled()
-
                 q = _get_rq_queue()
-                if current_job_id:
+
+                # Cancel any in-flight job for THIS session. The previous
+                # version only checked the local `current_job_id`, which is
+                # per-WS-connection — if the client disconnected and
+                # reconnected between messages (Jayanth, 2026-05-12), the
+                # new WS handler had no idea a prior job was still running,
+                # so two pipelines raced on the same session state. Now we
+                # consult the persisted job_id in Redis, which survives
+                # WS reconnects.
+                assert bridge.store is not None
+                prior_job_id = await bridge.store.get_active_job_id() or current_job_id
+                if prior_job_id:
+                    # Signal the running agent loop to exit at its next
+                    # iteration check. `cancel()` alone only stops queued
+                    # jobs — for already-running ones we need both the
+                    # session-level cancel flag (the agent loop polls
+                    # is_cancelled() every iteration) and rq's stop command
+                    # (graceful kill, falls back to SIGKILL on the worker).
                     try:
-                        Job.fetch(current_job_id, connection=q.connection).cancel()
+                        await bridge.store.set_cancelled()
                     except Exception:
                         pass
+                    try:
+                        Job.fetch(prior_job_id, connection=q.connection).cancel()
+                    except Exception:
+                        pass
+                    try:
+                        send_stop_job_command(q.connection, prior_job_id)
+                    except Exception:
+                        # Job already finished or worker missing — fine.
+                        pass
+
+                    # Wait briefly for the OLD job to actually exit before
+                    # we clear the cancel flag and enqueue the new one.
+                    # Without this poll, the cancel flag gets cleared
+                    # before the OLD loop has a chance to read it.
+                    import asyncio as _asyncio
+                    for _ in range(20):  # up to ~2s
+                        try:
+                            old = Job.fetch(prior_job_id, connection=q.connection)
+                            if old.get_status(refresh=True) in ("finished", "failed", "canceled", "stopped"):
+                                break
+                        except Exception:
+                            break
+                        await _asyncio.sleep(0.1)
+
+                # Clear cancellation flag now that the OLD job has had a
+                # chance to exit — the NEW job needs a clean slate.
+                await bridge.store.clear_cancelled()
 
                 # Set active BEFORE enqueue to avoid race
                 r = await bridge._get_redis()

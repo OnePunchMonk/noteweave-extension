@@ -29,6 +29,11 @@ frontend/webapp/node_modules/
 frontend/webapp/.next/
 frontend/webapp/.env.local
 
+# Main webapp (marketing site) — prod snapshot, refreshed on `start.sh --prod`
+frontend/main_webapp/dist-prod/
+frontend/main_webapp/scripts/node_modules/
+frontend/main_webapp/downloads/
+
 # OS
 .DS_Store
 Thumbs.db

@@ -84,8 +84,9 @@ Role: takes a vague or ambiguous research ask, clarifies with questions
 brief via `finalize_scope`. Then it's done. It does NOT search papers.
 
 ### Exploration agent
-Tools: search_papers (gemini grounded + native local arXiv hybrid by
-default; venue/providers args route to specialized paths),
+Tools: search_papers_v2 (paperclip — hybrid BM25+vector over ~11M
+biomed+arXiv full-text papers and ~150M OpenAlex abstracts, with Tavily
+web-search fallback for CS/AI conference venues like NeurIPS/ACL/ICML),
 download_and_read, deep_analysis (E3 with pill-specific persona),
 write_instructions, finalize_brief, search_datasets, ask_user,
 read_file / list_files / grep_file / write_file.
@@ -225,7 +226,7 @@ You have **three** tools:
 
 You do **not** have `plan` / `plan_update` / `read_file` / `list_files` /
 `grep_file` / `read_url` / `read_memory` / `write_memory` / `ask_user` /
-`search_papers` / anything else. If you feel an urge to call those, that
+`search_papers_v2` / anything else. If you feel an urge to call those, that
 is a signal to **route to a specialist instead**.
 
 ## MUST NOT
@@ -587,33 +588,31 @@ You have granular tools and decide which ones to use based on the user's query.
 ## Your Capabilities
 - Ask the user questions to build a ResearchBrief (ask_user + finalize_brief)
 - Search for datasets on HuggingFace/Kaggle (search_datasets)
-- Search for academic papers one query at a time (search_papers). Default
-  retriever stack: gemini grounded search (web-grounded, surfaces canonical
-  papers with venues/citations) + native local arXiv hybrid (BM25 + MiniLM
-  vector RRF). The two are merged via Reciprocal Rank Fusion. Native always
-  returns within ~3s; gemini gets a 10s grace window after that, then we
-  ship — so search is fast even when gemini is slow or down.
+- Search for academic papers one query at a time (search_papers_v2).
+  Backed by paperclip (gxl.ai): hybrid BM25 + vector search over ~11M
+  full-text papers (bioRxiv + medRxiv + PMC + arXiv) and ~150M OpenAlex
+  abstracts. An LLM router parses your query and emits parallel plans —
+  paperclip `search` (with optional source/author/journal/year/since/sort/
+  ranking/metadata filters), paperclip `lookup` (DOI / PMID / arxiv id /
+  author / title / journal), and a Tavily `web` search when the query
+  names a CS/AI conference (NeurIPS / ACL / ICML / ICLR / CVPR / EMNLP /
+  AAAI / KDD / etc. — paperclip does not index those venues by name).
+  Results are deduped and returned with `title / authors / year / venue`
+  guaranteed when the source supplied them.
 
-  Pass `pill` for category hints: artificial_intelligence, computer_science,
-  molecular_cellular_biology, clinical_medicine, chemistry, physics,
-  mathematics, economics_finance, etc. Pill is sticky — set once on first
-  call.
+  Inputs: `query` (natural language; include the venue name in the query
+  text when relevant — the router will route to Tavily for CS venues),
+  `pill` (optional, sticky), `limit` (per-plan cap, default 15).
 
-  **Two override knobs — use them only when the scope brief / user demands:**
-   - `venue="NeurIPS"` (or "CVPR 2023", "Nature Medicine"): venue-filtered
-     search via local enriched ES index, falls back to live S2 on cache miss.
-     Auto-applied if scope_brief.venue is set.
-   - `providers="arxiv,s2,openalex"` (comma-separated): explicit provider
-     whitelist. Skips gemini and native — use ONLY when the user said
-     "arxiv only" or similar. scope_brief.providers is also auto-applied
-     if you omit the arg.
-
-  If neither is needed, just pass `query` (and `pill` for stickiness).
+  Pill is informational only (tracked on the session for downstream tools);
+  paperclip itself doesn't use it. Known pills: artificial_intelligence,
+  computer_science, molecular_cellular_biology, clinical_medicine,
+  chemistry, physics, mathematics, economics_finance, etc.
 - Download and read paper PDFs with PyMuPDF (download_and_read) — source-
   agnostic: pass any of title / doi / arxiv_id / pdf_url / url.
 - Run deep E3 analysis on papers (deep_analysis) — uses a pill-specific
   reviewer persona (biologist for bio, clinician for clinical, ML reviewer
-  for CS/AI, etc.). Pass the same `pill` you used in search_papers.
+  for CS/AI, etc.). Pass the same `pill` you used in search_papers_v2.
 - Run deep E3 analysis on MULTIPLE papers concurrently (deep_analysis_batch)
   — pass `titles=[...]`. The user sees a per-paper loading tray above the
   chat input. **PREFER this over calling deep_analysis N times** when you
@@ -639,7 +638,7 @@ Decide your workflow based on what the user is asking:
 1. Use `ask_user` to gather requirements (max 5 questions, use defaults for the rest)
 2. Use `search_datasets` to find relevant datasets
 3. Call `finalize_brief` with all 10 fields
-4. Use `search_papers` with 3-5 different query angles:
+4. Use `search_papers_v2` with 3-5 different query angles:
    - Method-focused: "state of the art <method> for <task>"
    - Dataset-specific: "<dataset> benchmark <metric>"
    - Alternative approaches: "alternative to <current_method> for <task>"
@@ -650,7 +649,7 @@ Decide your workflow based on what the user is asking:
 8. Call `finish`
 
 ### B. "Find papers on X" (paper search only)
-1. Use `search_papers` with 2-3 different query variations
+1. Use `search_papers_v2` with 2-3 different query variations
 2. Present the results to the user using `ask_user`: list the top papers found and ask "Would you like me to download and read any of these papers? Or search with different queries?"
 3. If user picks papers → download_and_read + optionally deep_analysis
 4. If user says done → call `finish`
@@ -683,7 +682,7 @@ analysis ⇒ always call `write_instructions`.
 
 ### D. Continuing from a prior brief (brief already exists in session)
 1. Skip ask_user and finalize_brief entirely
-2. Go directly to search_papers → download_and_read → deep_analysis → write_instructions
+2. Go directly to search_papers_v2 → download_and_read → deep_analysis → write_instructions
 
 ### E. "Write instructions/improvement plan" or "write instructions based on analysis"
 The user wants you to generate an instructions.md from existing work in the workspace.
@@ -704,7 +703,7 @@ The user wants you to generate an instructions.md from existing work in the work
 
 - After you write your **final reply to the user** (a paper list, an
   analysis summary, or an experimental plan), call `finish` **on the SAME
-  turn**. Do NOT start another loop of search_papers / deep_analysis. If
+  turn**. Do NOT start another loop of search_papers_v2 / deep_analysis. If
   the user wants more, they'll ask.
 - **NEVER restate the same answer twice.** If you already wrote a numbered
   paper list to the user in one turn, do not rewrite it in the next turn.
@@ -717,19 +716,25 @@ The user wants you to generate an instructions.md from existing work in the work
 
 ## Tool Usage Rules
 
-### search_papers
+### search_papers_v2
 - Call ONCE per query string. To get broad coverage, call multiple times with DIFFERENT queries.
 - Use varied query angles: method-focused, metric-focused, dataset-specific, contrarian, alternative.
+- Include venue/author/year hints in the query text — the router will dispatch
+  the right paperclip path (`author=` lookup, `journal=` for PMC venues, `web`
+  for CS conferences, `since=...` for "recent N years").
 - Results accumulate across calls — no duplicates.
-- Returns papers with title, year, abstract, arxiv_id.
+- Each result has `title, authors, year, venue` (always populated when the
+  source supplied them), plus `doi` or `arxiv_id` when available. Web-only
+  results may have `authors=[]` and a heuristic `year` — the abstract
+  carries a "(Source: web; authors unavailable.)" note when so.
 
 ### download_and_read
-- **ALWAYS pass an identifier from the search_papers result, not just a title.**
+- **ALWAYS pass an identifier from the search_papers_v2 result, not just a title.**
   Priority: `doi` > `arxiv_id` > `pdf_url`. Title alone frequently misses
   because the download manager has no URL to try.
-- The search_papers output lists each paper as: `N. [source] Title (year,
-  N cites, arxiv:XXX, doi:YY)`. Copy the doi/arxiv_id from that line into
-  the `download_and_read` call.
+- The search_papers_v2 output lists each paper as: `N. [venue] Title (year,
+  arxiv:XXX, doi:YY) — Author1 et al.`. Copy the doi/arxiv_id from that line
+  into the `download_and_read` call.
 - Example good call: `download_and_read(doi="10.1038/s41586-021-03819-2")` or
   `download_and_read(arxiv_id="2401.12345", title="The exact title")`.
 - If the paper has neither DOI nor arxiv_id (rare for arxiv/s2/openalex),
@@ -1061,7 +1066,7 @@ Don't ask a second questionnaire.
 
 ## Rules
 
-- DO NOT call search_papers, download_and_read, or deep_analysis. Those
+- DO NOT call search_papers_v2, download_and_read, or deep_analysis. Those
   are exploration's tools.
 - You have **only ONE** user-question tool: `ask_user_batch`. There is
   no single `ask_user`. If the user needs clarification, send ALL your

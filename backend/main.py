@@ -36,6 +36,7 @@ from routes.bfts import router as bfts_router
 from routes.users import router as users_router
 from routes.transcribe import router as transcribe_router
 from routes.research import router as research_router
+from routes.contact import router as contact_router
 
 
 @asynccontextmanager
@@ -102,8 +103,12 @@ _ALLOWED_ORIGINS = [
     "https://api.noteweave.io",
     "http://localhost:3000",
     "http://localhost:3001",
+    "http://localhost:3005",
+    "http://localhost:3006",
     "http://127.0.0.1:3000",
     "http://127.0.0.1:3001",
+    "http://127.0.0.1:3005",
+    "http://127.0.0.1:3006",
 ]
 app.add_middleware(
     CORSMiddleware,
@@ -122,6 +127,7 @@ app.include_router(bfts_router)
 app.include_router(users_router)
 app.include_router(transcribe_router)
 app.include_router(research_router)
+app.include_router(contact_router)
 
 
 # ── Worker management ────────────────────────────────────────────────────────

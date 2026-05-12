@@ -186,103 +186,102 @@
   
 
     // Get Noteweave install widget — dropdown + command copy.
-    // Commented out: the hero now shows a single "Get it on VS Code" CTA
-    // instead of the IDE-picker dropdown. Kept here in case we revive the
-    // multi-IDE install widget later (it pairs with the matching commented
-    // markup in index.html).
-    //
-    // (function () {
-    //   var root = document.querySelector('.get-noteweave');
-    //   if (!root) return;
-    //
-    //   var toggle = root.querySelector('.get-noteweave-toggle');
-    //   var menu = root.querySelector('.get-noteweave-menu');
-    //   var cmdText = root.querySelector('.get-noteweave-cmd-text');
-    //   var copyBtn = root.querySelector('.get-noteweave-cmd-copy');
-    //   var defaultCmd = root.getAttribute('data-default-cmd') || cmdText.textContent;
-    //   var items = Array.prototype.slice.call(menu.querySelectorAll('button[role="menuitem"]'));
-    //
-    //   function setOpen(open) {
-    //     toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-    //     if (open) {
-    //       menu.hidden = false;
-    //     } else {
-    //       menu.hidden = true;
-    //     }
-    //   }
-    //
-    //   function setActiveItem(btn) {
-    //     items.forEach(function (b) { b.removeAttribute('aria-current'); });
-    //     if (btn) btn.setAttribute('aria-current', 'true');
-    //   }
-    //
-    //   function setCommandFor(item) {
-    //     cmdText.textContent = item.getAttribute('data-cmd-display') || item.getAttribute('data-href') || defaultCmd;
-    //   }
-    //
-    //   toggle.addEventListener('click', function (e) {
-    //     e.stopPropagation();
-    //     var open = toggle.getAttribute('aria-expanded') === 'true';
-    //     setOpen(!open);
-    //   });
-    //
-    //   items.forEach(function (item) {
-    //     item.addEventListener('click', function (e) {
-    //       e.preventDefault();
-    //       var href = item.getAttribute('data-href');
-    //       if (href) {
-    //         window.location.href = href;
-    //       }
-    //       setActiveItem(item);
-    //       setCommandFor(item);
-    //       setOpen(false);
-    //     });
-    //   });
-    //
-    //   // Close on outside click
-    //   document.addEventListener('click', function (e) {
-    //     if (!root.contains(e.target)) setOpen(false);
-    //   });
-    //   // Close on Escape
-    //   document.addEventListener('keydown', function (e) {
-    //     if (e.key === 'Escape' && toggle.getAttribute('aria-expanded') === 'true') {
-    //       setOpen(false);
-    //       toggle.focus();
-    //     }
-    //   });
-    //
-    //   // Copy
-    //   copyBtn.addEventListener('click', function () {
-    //     var text = cmdText.textContent || '';
-    //     if (!text) return;
-    //     var done = function () {
-    //       copyBtn.classList.add('is-copied');
-    //       setTimeout(function () { copyBtn.classList.remove('is-copied'); }, 1500);
-    //     };
-    //     if (navigator.clipboard && navigator.clipboard.writeText) {
-    //       navigator.clipboard.writeText(text).then(done, function () {
-    //         // Fallback for non-HTTPS or denied permissions
-    //         try {
-    //           var ta = document.createElement('textarea');
-    //           ta.value = text;
-    //           document.body.appendChild(ta);
-    //           ta.select();
-    //           document.execCommand('copy');
-    //           document.body.removeChild(ta);
-    //           done();
-    //         } catch (_e) { /* swallow */ }
-    //       });
-    //     } else {
-    //       try {
-    //         var ta2 = document.createElement('textarea');
-    //         ta2.value = text;
-    //         document.body.appendChild(ta2);
-    //         ta2.select();
-    //         document.execCommand('copy');
-    //         document.body.removeChild(ta2);
-    //         done();
-    //       } catch (_e) { /* swallow */ }
-    //     }
-    //   });
-    // })();
+    // Items declare data-mode="link" (navigate to data-href, e.g. vscode:
+    // protocol) or data-mode="copy" (show a shell one-liner and prep the
+    // copy button). Default copy button copies whatever .get-noteweave-cmd-text
+    // currently shows.
+    (function () {
+      var root = document.querySelector('.get-noteweave');
+      if (!root) return;
+
+      var toggle = root.querySelector('.get-noteweave-toggle');
+      var menu = root.querySelector('.get-noteweave-menu');
+      var cmd = root.querySelector('.get-noteweave-cmd');
+      var cmdText = root.querySelector('.get-noteweave-cmd-text');
+      var copyBtn = root.querySelector('.get-noteweave-cmd-copy');
+      var defaultCmd = root.getAttribute('data-default-cmd') || cmdText.textContent;
+      var items = Array.prototype.slice.call(menu.querySelectorAll('button[role="menuitem"]'));
+
+      function setOpen(open) {
+        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        menu.hidden = !open;
+      }
+
+      function setActiveItem(btn) {
+        items.forEach(function (b) { b.removeAttribute('aria-current'); });
+        if (btn) btn.setAttribute('aria-current', 'true');
+      }
+
+      function setCommandFor(item) {
+        var display = item.getAttribute('data-cmd-display') || item.getAttribute('data-href') || defaultCmd;
+        cmdText.textContent = display;
+        var mode = item.getAttribute('data-mode') || 'copy';
+        cmd.setAttribute('data-mode', mode);
+      }
+
+      function copyText(text) {
+        var done = function () {
+          copyBtn.classList.add('is-copied');
+          setTimeout(function () { copyBtn.classList.remove('is-copied'); }, 1500);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done, fallback);
+        } else {
+          fallback();
+        }
+        function fallback() {
+          try {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+            done();
+          } catch (_e) { /* swallow */ }
+        }
+      }
+
+      toggle.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var open = toggle.getAttribute('aria-expanded') === 'true';
+        setOpen(!open);
+      });
+
+      items.forEach(function (item) {
+        item.addEventListener('click', function (e) {
+          e.preventDefault();
+          var mode = item.getAttribute('data-mode') || 'copy';
+          var href = item.getAttribute('data-href');
+          setActiveItem(item);
+          setCommandFor(item);
+          setOpen(false);
+
+          if (mode === 'link' && href) {
+            window.location.href = href;
+          } else if (mode === 'copy') {
+            // Auto-copy on selection so the user goes straight to terminal-paste.
+            copyText(item.getAttribute('data-cmd-display') || '');
+          }
+        });
+      });
+
+      document.addEventListener('click', function (e) {
+        if (!root.contains(e.target)) setOpen(false);
+      });
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && toggle.getAttribute('aria-expanded') === 'true') {
+          setOpen(false);
+          toggle.focus();
+        }
+      });
+
+      copyBtn.addEventListener('click', function () {
+        var text = cmdText.textContent || '';
+        if (!text || text === defaultCmd) return;
+        copyText(text);
+      });
+    })();
 

@@ -145,6 +145,22 @@ tmux new-session -d -s nw-webapp-prod 'export NVM_DIR="$HOME/.nvm" && . "$NVM_DI
 
 > **Note:** `.env.local` overrides `.env.production` in Next.js. For prod builds, always pass `NEXT_PUBLIC_API_URL=https://api.noteweave.io` explicitly to avoid the webapp calling localhost.
 
+### Marketing Site (`frontend/main_webapp`)
+
+Static HTML/CSS/JS. Local serves the working tree live; prod serves a snapshot in `dist-prod/` that is refreshed only when the prod tmux is (re)started — so source edits do NOT reach the live site until you restart prod.
+
+**Local** (port 3006, live working tree):
+```bash
+tmux new-session -d -s nw-main-webapp-local 'export NVM_DIR="$HOME/.nvm" && . "$NVM_DIR/nvm.sh" && nvm use 20 && cd frontend/main_webapp && ./start.sh --local'
+```
+
+**Prod** (port 3005, nginx-linked, serves `dist-prod/` snapshot):
+```bash
+tmux new-session -d -s nw-main-webapp-prod 'export NVM_DIR="$HOME/.nvm" && . "$NVM_DIR/nvm.sh" && nvm use 20 && cd frontend/main_webapp && ./start.sh --prod'
+```
+
+> Workflow: edit files → see them on `:3006` → when happy, kill `nw-main-webapp-prod` and restart it (the `--prod` startup rsyncs source → `dist-prod/` before serving). The old single `nw-main-webapp` tmux is obsolete.
+
 ### VS Code Extension (Publish)
 
 1. Bump version in `frontend/extension/package.json`

@@ -240,6 +240,77 @@ async def search_papers(
 
 
 # ---------------------------------------------------------------------------
+# POST /research/search_papers_v2  (paperclip + Tavily venue fallback)
+# ---------------------------------------------------------------------------
+
+class SearchPapersV2Request(BaseModel):
+    query: str = Field(..., min_length=1, max_length=500,
+                       description="Natural-language research query. The router parses intent and emits parallel paperclip plans (search/lookup) + web-search fallback for CS/AI venues.")
+    pill: str = Field(default="general",
+                      description="Research domain pill (informational only).")
+    limit: int = Field(default=15, ge=1, le=50,
+                       description="Max papers per paperclip plan.")
+
+
+class SearchPapersV2Response(BaseModel):
+    papers: list[PaperResult]
+    total: int
+    providers: dict[str, int] = Field(default_factory=dict)
+    rationale: Optional[str] = Field(default=None,
+        description="One-line explanation of how the router decomposed the query.")
+
+
+@router.post("/search_papers_v2", response_model=SearchPapersV2Response)
+async def search_papers_v2(
+    body: SearchPapersV2Request,
+    auth: Annotated[dict, Depends(require_auth)],
+):
+    """
+    Search academic papers via paperclip (gxl.ai) — a hybrid BM25 + vector
+    engine over ~11M biomedical + arXiv full-text papers and ~150M OpenAlex
+    abstracts.
+
+    An LLM router decomposes the natural-language query into parallel plans:
+      - paperclip search (with optional source / author / journal / year /
+        since / sort / ranking / metadata filters)
+      - paperclip lookup (DOI / PMID / arxiv id / author / title / journal)
+      - Tavily web search (only when the query names a CS/AI conference
+        like NeurIPS / ACL / ICML / ICLR / CVPR / EMNLP / AAAI / KDD — paperclip
+        doesn't index those venues by name)
+
+    Results are merged + deduped. Title / authors / year / venue are
+    guaranteed when the source supplied them.
+    """
+    await _preflight(auth["user_id"], "search_papers_v2")
+
+    result = await _enqueue_and_poll(
+        "jobs.research_jobs.job_search_papers_v2",
+        kwargs={
+            "user_id": auth["user_id"],
+            "query": body.query,
+            "pill": body.pill,
+            "limit": body.limit,
+        },
+        job_timeout="2m",
+    )
+    data = _unwrap(result)
+
+    # The v2 job emits papers with our internal field set; the public
+    # PaperResult schema is a subset, so drop unknown keys.
+    public_keys = set(PaperResult.model_fields.keys())
+    cleaned = [
+        {k: v for k, v in p.items() if k in public_keys}
+        for p in data.get("papers", [])
+    ]
+    return SearchPapersV2Response(
+        papers=[PaperResult(**p) for p in cleaned],
+        total=data.get("total", len(cleaned)),
+        providers=data.get("providers", {}),
+        rationale=data.get("rationale"),
+    )
+
+
+# ---------------------------------------------------------------------------
 # POST /research/fetch_paper_pdf
 # ---------------------------------------------------------------------------
 

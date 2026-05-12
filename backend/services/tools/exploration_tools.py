@@ -19,6 +19,7 @@ import functools
 import json
 import logging
 import os
+import re
 import uuid
 from pathlib import Path
 
@@ -1045,3 +1046,407 @@ Generate a comprehensive experimental plan in Markdown with:
         "You are a research planning expert. Generate actionable experimental plans.",
     )
     return plan
+
+
+# ---------------------------------------------------------------------------
+# search_papers_v2 — paperclip (gxl.ai) + Tavily venue fallback
+# ---------------------------------------------------------------------------
+#
+# v2 routes the natural-language query through an LLM router that emits
+# parallel plans against paperclip (~11M biomed+arXiv papers, hybrid BM25+
+# vector search, native author/DOI/title/journal lookups). Because paperclip
+# doesn't index CS/AI conference venues (NeurIPS / ACL / ICML / etc.) by
+# name, the router emits a parallel "web" plan that is routed through
+# Tavily, and the two result streams are merged and presented as one list.
+#
+# This tool returns papers normalized to the SAME shape as `search_papers`
+# (the v1 fusion tool) so downstream consumers — download_and_read,
+# deep_analysis, write_instructions, the webview restore — keep working.
+#
+# Title / authors / venue / year are GUARANTEED to be populated when the
+# upstream service returned them (paperclip always supplies all four; web
+# results carry title + venue + URL but year may be heuristic and authors
+# may be empty — flagged in the abstract so the agent doesn't pretend).
+
+
+# Year-extraction regex for web results: prefer 4-digit years in title or
+# the first 300 chars of content; fall back to None.
+_YEAR_IN_TEXT = re.compile(r"\b(19[7-9]\d|20[0-4]\d)\b")
+
+
+def _year_from_web_result(r: dict) -> int | None:
+    pub = r.get("published_date") or ""
+    if isinstance(pub, str):
+        m = _YEAR_IN_TEXT.search(pub)
+        if m:
+            return int(m.group(1))
+    for field in ("title", "content"):
+        text = r.get(field) or ""
+        if isinstance(text, str):
+            m = _YEAR_IN_TEXT.search(text[:300])
+            if m:
+                return int(m.group(1))
+    return None
+
+
+def _venue_from_url(url: str) -> str | None:
+    """Best-effort venue label from a Tavily result URL — distinguishes
+    arxiv.org / neurips.cc / aclanthology.org / openreview.net / etc."""
+    if not isinstance(url, str):
+        return None
+    u = url.lower()
+    for needle, label in (
+        ("neurips.cc", "NeurIPS"),
+        ("papers.neurips.cc", "NeurIPS"),
+        ("nips.cc", "NeurIPS"),
+        ("aclanthology.org", "ACL Anthology"),
+        ("openreview.net", "OpenReview"),
+        ("icml.cc", "ICML"),
+        ("iclr.cc", "ICLR"),
+        ("aaai.org", "AAAI"),
+        ("ijcai.org", "IJCAI"),
+        ("cvpr.thecvf.com", "CVPR"),
+        ("eccv.ecva.net", "ECCV"),
+        ("iccv.thecvf.com", "ICCV"),
+        ("usenix.org", "USENIX"),
+        ("siggraph.org", "SIGGRAPH"),
+        ("arxiv.org", "arXiv preprint"),
+        ("biorxiv.org", "bioRxiv preprint"),
+        ("medrxiv.org", "medRxiv preprint"),
+        ("nature.com", "Nature"),
+        ("science.org", "Science"),
+        ("cell.com", "Cell"),
+        ("pubmed.ncbi.nlm.nih.gov", "PubMed"),
+        ("ncbi.nlm.nih.gov/pmc", "PMC"),
+    ):
+        if needle in u:
+            return label
+    # Generic domain extraction as a last resort
+    try:
+        from urllib.parse import urlparse
+        host = urlparse(url).hostname or ""
+        return host.replace("www.", "") or None
+    except Exception:
+        return None
+
+
+def _arxiv_id_from_url(url: str) -> str | None:
+    """Pull '2401.12345' out of an arxiv.org URL, if present."""
+    if not isinstance(url, str):
+        return None
+    m = re.search(r"arxiv\.org/(?:abs|pdf)/([\d.]+v?\d*)", url)
+    if m:
+        return m.group(1).rstrip("v0123456789").rstrip(".") if m.group(1).count(".") > 1 else m.group(1)
+    return None
+
+
+def _doi_from_text(text: str) -> str | None:
+    if not isinstance(text, str):
+        return None
+    m = re.search(r"10\.\d{4,9}/[^\s\"',]+", text)
+    return m.group(0) if m else None
+
+
+def _paperclip_to_found_dict(p: dict, web_hint: bool = False) -> dict:
+    """Normalize a paperclip Paper dict to the session.state['found_papers']
+    shape. The session shape uses `year` (not `publication_year`) and
+    `authors` as a list of strings — paperclip already gives us both."""
+    authors = p.get("authors") or []
+    if isinstance(authors, list):
+        author_names = [a for a in authors if isinstance(a, str) and a.strip()]
+    else:
+        author_names = []
+    abstract = (p.get("abstract") or "")[:800]
+    if web_hint and not author_names:
+        abstract = f"{abstract}\n\n(Source: web; authors may be incomplete.)" if abstract else "(Source: web; abstract and authors unavailable.)"
+    return {
+        "title": p.get("title", "") or "",
+        "year": p.get("year"),
+        "abstract": abstract,
+        "authors": author_names[:10],
+        "venue": p.get("venue"),
+        "arxiv_id": p.get("arxiv_id"),
+        "doi": p.get("doi"),
+        "url": p.get("url"),
+        "pdf_url": p.get("pdf_url"),
+        # `source` is user-visible (UI, prompts) and intentionally never
+        # says "paperclip". paperclip_client supplies a clean source label
+        # (arxiv / pmc / biorxiv / medrxiv / openalex). Keep paperclip_source
+        # for internal diagnostics only.
+        "source": p.get("source") or "preprint",
+        "paperclip_source": p.get("paperclip_source"),
+        "document_id": p.get("document_id"),
+        "citation_count": p.get("citation_count") or 0,
+        "category": None,
+        "dedup_key": _dedup_key_for(p),
+    }
+
+
+def _pdf_url_from_web_url(url: str) -> str | None:
+    """Heuristically derive a downloadable PDF URL from a venue landing page.
+    Returns None if we can't reliably guess one — download_and_read will
+    fall back to title-based arXiv search in that case."""
+    if not isinstance(url, str) or not url:
+        return None
+    u = url
+    low = u.lower()
+    if low.endswith(".pdf"):
+        return u
+    # arXiv abs page → pdf page
+    m = re.match(r"^(https?://arxiv\.org)/abs/([^?#]+)", u, re.IGNORECASE)
+    if m:
+        return f"{m.group(1)}/pdf/{m.group(2)}.pdf"
+    # ACL Anthology — e.g. https://aclanthology.org/2024.acl-long.123/ → /2024.acl-long.123.pdf
+    m = re.match(r"^(https?://aclanthology\.org/[^?#]+?)/?$", u, re.IGNORECASE)
+    if m and not m.group(1).endswith(".pdf"):
+        return m.group(1) + ".pdf"
+    # OpenReview — /forum?id=XYZ → /pdf?id=XYZ
+    m = re.match(r"^(https?://openreview\.net)/forum\?id=([^&#]+)", u, re.IGNORECASE)
+    if m:
+        return f"{m.group(1)}/pdf?id={m.group(2)}"
+    # papers.neurips.cc hash URLs are already .pdf; PMC handled separately.
+    return None
+
+
+def _web_result_to_found_dict(r: dict) -> dict:
+    """Normalize a Tavily web result to a Paper dict. Title comes from
+    Tavily; venue is derived from the URL; year is regex-extracted; authors
+    are usually absent. We try to construct a `pdf_url` so the agent can
+    pass the result straight to download_and_read."""
+    title = (r.get("title") or "").strip()
+    url = r.get("url") or ""
+    content = r.get("content") or ""
+    arxiv_id = _arxiv_id_from_url(url)
+    doi = _doi_from_text(url) or _doi_from_text(content)
+    venue = _venue_from_url(url) or "web"
+    year = _year_from_web_result(r)
+    pdf_url = _pdf_url_from_web_url(url)
+    abstract = content[:800]
+    if abstract:
+        abstract = f"{abstract}\n\n(Source: web; authors unavailable.)"
+    else:
+        abstract = "(Source: web; abstract and authors unavailable.)"
+    paper = {
+        "title": title,
+        "year": year,
+        "venue": venue,
+        "doi": doi,
+        "arxiv_id": arxiv_id,
+        "url": url,
+        "pdf_url": pdf_url,
+        # User-visible source. "web" makes downstream UI show a generic
+        # globe icon; if we found an arXiv/PMC URL inside the web result,
+        # surface that instead so the source matches the actual repository.
+        "source": "arxiv" if arxiv_id else ("pmc" if (isinstance(url, str) and "/pmc/" in url.lower()) else "web"),
+        "authors": [],
+        "abstract": "",
+        "citation_count": 0,
+        "score": r.get("score"),
+    }
+    paper["abstract"] = abstract
+    paper["dedup_key"] = _dedup_key_for(paper)
+    return paper
+
+
+def search_papers_v2_tool(agent_name: str) -> Tool:
+    """Paperclip-backed paper search with a Tavily venue fallback.
+
+    Routes the user's query through an LLM router that emits parallel plans:
+      - paperclip search (hybrid BM25 + vector) with optional filters
+      - paperclip lookup (DOI / PMID / arxiv id / author / title / journal)
+      - Tavily web search (only when the query mentions a CS/AI conference
+        like NeurIPS / ACL / ICML / etc. — paperclip can't filter on those)
+
+    All plans run concurrently. Results are normalized to the same Paper
+    shape as v1 (`title`, `authors`, `year`, `venue`, `doi`, `arxiv_id`,
+    `url`, `pdf_url`, `abstract`, `dedup_key`) and accumulated into
+    `session.state['found_papers']` so existing tools — download_and_read,
+    deep_analysis, write_instructions — work unchanged.
+    """
+
+    async def _search_papers_v2(
+        session,
+        query: str = "",
+        pill: str = "",
+        limit: int = 15,
+    ) -> str:
+        if not query:
+            return "Error: query is required."
+
+        # Pill is informational only — paperclip doesn't take a pill arg,
+        # but we still want to track it on the session for downstream tools.
+        pill = (pill or "").strip() or session.state.get("current_pill", "") or "general"
+        session.state["current_pill"] = pill
+
+        await session.send_stream(agent_name, "\nSearching papers (paperclip)...\n")
+
+        from services.search.paperclip_router import plan_query, split_plans
+        from services.search import paperclip_client
+        from services.tools.web import _tavily_general
+
+        # 1. Plan
+        try:
+            plans, rationale = await plan_query(query)
+        except Exception as e:
+            logger.exception("paperclip router failed")
+            return f"Error: paperclip router failed ({e.__class__.__name__}: {e})"
+        paperclip_plans, web_plans = split_plans(plans)
+        logger.info(
+            "[search_papers_v2] q=%r paperclip_plans=%d web_plans=%d rationale=%s",
+            query, len(paperclip_plans), len(web_plans), rationale,
+        )
+
+        # Honor caller-supplied limit on each plan
+        for pl in paperclip_plans:
+            if pl.get("op") == "search":
+                pl.setdefault("limit", int(limit))
+
+        # 2. Fan out paperclip + web in parallel
+        async def _run_web_plans() -> list[dict]:
+            if not web_plans:
+                return []
+            loop = asyncio.get_event_loop()
+            all_hits: list[dict] = []
+            seen_urls: set[str] = set()
+            sub_results = await asyncio.gather(*[
+                loop.run_in_executor(
+                    None,
+                    functools.partial(
+                        _tavily_general,
+                        pl.get("query") or "",
+                        int(pl.get("limit", 8)),
+                    ),
+                )
+                for pl in web_plans
+            ], return_exceptions=True)
+            for sub in sub_results:
+                if isinstance(sub, Exception):
+                    logger.warning("web plan failed: %s", sub)
+                    continue
+                for r in (sub or []):
+                    url = (r.get("url") or "").strip()
+                    if not url or url in seen_urls:
+                        continue
+                    seen_urls.add(url)
+                    all_hits.append(r)
+            return all_hits
+
+        try:
+            paperclip_papers, web_hits = await asyncio.gather(
+                paperclip_client.fanout(paperclip_plans),
+                _run_web_plans(),
+            )
+        except Exception as e:
+            logger.exception("search_papers_v2 fan-out failed")
+            return f"Error: search_papers_v2 failed ({e.__class__.__name__}: {e})"
+
+        pc_dicts = [_paperclip_to_found_dict(p) for p in paperclip_papers]
+        web_dicts = [_web_result_to_found_dict(r) for r in web_hits if (r.get("title") or "").strip()]
+
+        # 3. Dedup across the two streams using dedup_key
+        merged: list[dict] = []
+        seen: set[str] = set()
+        # paperclip first (richer metadata), then web
+        for d in pc_dicts + web_dicts:
+            k = d.get("dedup_key") or ""
+            if not k or k in seen:
+                continue
+            seen.add(k)
+            merged.append(d)
+
+        if not merged:
+            err = paperclip_client.last_error()
+            if err and err.kind == "rate_limit":
+                return "Rate-limited by paperclip; retry shortly."
+            if err and err.kind == "auth":
+                return "paperclip auth failed — admin needs to refresh credentials."
+            return f"No papers found for query: \"{query}\"."
+
+        # 4. Accumulate into session.state['found_papers']
+        existing = session.state.get("found_papers", [])
+        existing_keys = {fp.get("dedup_key", "") for fp in existing}
+        new_papers = [d for d in merged if d["dedup_key"] not in existing_keys]
+        session.state["found_papers"] = existing + new_papers
+
+        # 5. Render observation
+        lines = [
+            f"Found {len(merged)} papers via paperclip "
+            f"(paperclip={len(pc_dicts)}, web={len(web_dicts)}, new={len(new_papers)}). "
+            f"Plan: {rationale[:120]}"
+        ]
+        by_venue: dict[str, int] = {}
+        for d in merged:
+            v = d.get("venue") or "?"
+            by_venue[v] = by_venue.get(v, 0) + 1
+        # Show top 6 venues
+        top_venues = sorted(by_venue.items(), key=lambda kv: -kv[1])[:6]
+        lines.append("Venues: " + ", ".join(f"{k}={v}" for k, v in top_venues))
+        lines.append("")
+        for i, d in enumerate(merged[:15], 1):
+            year = d.get("year") or "?"
+            venue = d.get("venue") or "?"
+            aid = f", arxiv:{d['arxiv_id']}" if d.get("arxiv_id") else ""
+            doi = f", doi:{d['doi']}" if d.get("doi") and not aid else ""
+            authors_blurb = ""
+            if d.get("authors"):
+                first = d["authors"][0]
+                more = f" et al." if len(d["authors"]) > 1 else ""
+                authors_blurb = f" — {first}{more}"
+            abstract_preview = (d.get("abstract") or "")[:150].replace("\n", " ")
+            lines.append(f"**{i}.** [{venue}] {d.get('title', '')} ({year}{aid}{doi}){authors_blurb}")
+            if abstract_preview:
+                lines.append(f"    {abstract_preview}...")
+
+        total = len(session.state["found_papers"])
+        lines.append(f"\nTotal papers accumulated: {total}")
+        return "\n".join(lines)
+
+    return Tool(
+        name="search_papers_v2",
+        description=(
+            "Search academic papers via paperclip (gxl.ai) — a hybrid BM25+vector "
+            "engine over ~11M biomedical + arXiv full-text papers and ~150M OpenAlex "
+            "abstracts. An LLM router parses the user's query and fans out parallel "
+            "calls: paperclip search (with optional filters: source, author, journal, "
+            "year, since/recent, sort, ranking, metadata-only), paperclip metadata "
+            "lookup (DOI / PMID / arxiv / author / title / journal), and — when the "
+            "user names a CS/AI conference like NeurIPS / ACL / ICML / ICLR / CVPR / "
+            "EMNLP / AAAI / KDD — a Tavily web search (because paperclip does not "
+            "index those venues by name). Results are merged, deduped, and returned "
+            "with title / authors / year / venue guaranteed when the source supplied "
+            "them. Accumulates into session.state['found_papers']; downstream tools "
+            "(download_and_read, deep_analysis) work unchanged. Call multiple times "
+            "with different angles for broader coverage."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": (
+                        "Natural-language research query. The router infers intent "
+                        "and emits the right paperclip/web mix. Include the venue "
+                        "name (e.g. 'in NeurIPS 2024') when the user wants venue "
+                        "filtering — the router will route to Tavily for CS venues."
+                    ),
+                },
+                "pill": {
+                    "type": "string",
+                    "description": (
+                        "Research domain pill (informational only; tracked on the "
+                        "session). Defaults to session current_pill or 'general'."
+                    ),
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": (
+                        "Max papers per paperclip plan (default 15). Total merged "
+                        "result can exceed this if multiple plans run."
+                    ),
+                },
+            },
+            "required": ["query"],
+        },
+        execute=_search_papers_v2,
+        obs_chars=4000,
+    )

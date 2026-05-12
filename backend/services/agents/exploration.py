@@ -23,7 +23,7 @@ from services.tools.common import ask_user_tool
 from services.tools.datasets import search_datasets_tool
 from services.tools.brief import finalize_brief_tool
 from services.tools.exploration_tools import (
-    search_papers_tool,
+    search_papers_v2_tool,
     download_and_read_tool,
     deep_analysis_tool,
     deep_analysis_batch_tool,
@@ -63,8 +63,9 @@ class ExplorationAgent(ReACTAgent):
         self.register_tool(ask_user_tool(self.name))
         self.register_tool(search_datasets_tool(self.name))
         self.register_tool(finalize_brief_tool())
-        # New granular tools
-        self.register_tool(search_papers_tool(self.name))
+        # New granular tools — paperclip-backed v2 (gxl.ai hybrid + Tavily
+        # venue fallback). v1 fusion is intentionally unregistered.
+        self.register_tool(search_papers_v2_tool(self.name))
         self.register_tool(download_and_read_tool(self.name))
         self.register_tool(deep_analysis_tool(self.name))
         self.register_tool(deep_analysis_batch_tool(self.name))

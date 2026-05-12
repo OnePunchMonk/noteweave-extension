@@ -42,7 +42,7 @@ def scoping_handoff_brief(scope_brief: dict) -> str:
         lines.append(f"- Provider whitelist: {', '.join(providers[:6])}")
     if persona:
         lines.append(f"- Reviewer persona: {persona[:120]}")
-    lines.append("- Action: search_papers with the pill+keywords above; do NOT re-ask the user for scope.")
+    lines.append("- Action: search_papers_v2 with the pill+keywords above; do NOT re-ask the user for scope.")
     lines.append("- Full brief on disk: `.noteweave/context_scoping.md`")
     return "\n".join(lines)
 

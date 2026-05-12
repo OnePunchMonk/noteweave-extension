@@ -131,6 +131,120 @@ def job_search_papers(
 
 
 # ---------------------------------------------------------------------------
+# search_papers_v2 — paperclip (gxl.ai) + Tavily venue fallback
+# ---------------------------------------------------------------------------
+
+def job_search_papers_v2(
+    job_id: str,
+    user_id: str,
+    query: str,
+    pill: str = "general",
+    limit: int = 15,
+) -> None:
+    """Paperclip-backed search. Mirrors job_search_papers' result envelope
+    so the external skills API can swap implementations without callers
+    noticing.
+
+    Result data shape:
+        {"papers": [{title, authors, year, venue, doi, arxiv_id, url,
+                    pdf_url, source, citation_count}, ...],
+         "total": int,
+         "providers": {"paperclip": N, "web": M},
+         "rationale": "<router rationale>"}
+    """
+    apply_env()
+    configure_logging()
+    from core.redis_client import get_redis_sync
+    r = get_redis_sync()
+
+    try:
+        async def _run_search() -> dict:
+            from services.search.paperclip_router import plan_query, split_plans
+            from services.search import paperclip_client
+            from services.tools.web import _tavily_general
+            from services.tools.exploration_tools import (
+                _paperclip_to_found_dict,
+                _web_result_to_found_dict,
+            )
+
+            plans, rationale = await plan_query(query)
+            paperclip_plans, web_plans = split_plans(plans)
+            for pl in paperclip_plans:
+                if pl.get("op") == "search":
+                    pl.setdefault("limit", int(limit))
+
+            async def _run_web() -> list[dict]:
+                if not web_plans:
+                    return []
+                loop = asyncio.get_event_loop()
+                sub_results = await asyncio.gather(*[
+                    loop.run_in_executor(
+                        None,
+                        functools.partial(
+                            _tavily_general,
+                            pl.get("query") or "",
+                            int(pl.get("limit", 8)),
+                        ),
+                    )
+                    for pl in web_plans
+                ], return_exceptions=True)
+                hits: list[dict] = []
+                seen: set[str] = set()
+                for sub in sub_results:
+                    if isinstance(sub, Exception):
+                        continue
+                    for x in (sub or []):
+                        url = (x.get("url") or "").strip()
+                        if not url or url in seen:
+                            continue
+                        seen.add(url)
+                        hits.append(x)
+                return hits
+
+            paperclip_papers, web_hits = await asyncio.gather(
+                paperclip_client.fanout(paperclip_plans),
+                _run_web(),
+            )
+
+            pc_dicts = [_paperclip_to_found_dict(p) for p in paperclip_papers]
+            web_dicts = [_web_result_to_found_dict(x) for x in web_hits
+                         if (x.get("title") or "").strip()]
+
+            # Dedup across streams
+            merged: list[dict] = []
+            seen_keys: set[str] = set()
+            for d in pc_dicts + web_dicts:
+                k = d.get("dedup_key") or ""
+                if not k or k in seen_keys:
+                    continue
+                seen_keys.add(k)
+                merged.append(d)
+
+            # Re-rank: insertion order already favors paperclip's RRF order
+            for rank, p in enumerate(merged, 1):
+                p["rank"] = rank
+                # Strip internal fields the public API shouldn't expose
+                p.pop("dedup_key", None)
+
+            return {
+                "papers": merged,
+                "total": len(merged),
+                "providers": {
+                    "paperclip": len(pc_dicts),
+                    "web": len(web_dicts),
+                },
+                "rationale": rationale,
+            }
+
+        data = _run(_run_search())
+        _store_result(r, job_id, {"status": "ok", "data": data})
+
+    except Exception as e:
+        log.error("job_search_papers_v2 failed", exc_info=True)
+        _store_result(r, job_id, {"status": "error", "error": f"{type(e).__name__}: {e}"})
+
+
+# ---------------------------------------------------------------------------
 # fetch_paper_pdf
 # ---------------------------------------------------------------------------
 
