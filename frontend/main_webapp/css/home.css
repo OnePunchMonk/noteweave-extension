@@ -290,24 +290,28 @@
       .hero-badge-live-ring { animation: none; opacity: 0; }
     }
     .hero h1 {
+      display: inline-block;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--c-1);
       font-family: var(--font-head);
       font-weight: 600;
-      font-size: var(--fs-heading);
-      color: var(--c-1);
-      letter-spacing: -0.04em;
+      font-size: var(--fs-button);
+      color: var(--c-7);
+      letter-spacing: -0.01em;
       line-height: 1.1;
     }
     .hero p {
       margin-top: 16px;
       font-family: var(--font-head);
       font-weight: 600;
-      font-size: var(--fs-content-small);
+      font-size: var(--fs-heading);
       letter-spacing: -0.04em;
       color: var(--c-1);
       max-width: 640px;
       margin-left: auto;
       margin-right: auto;
-      line-height: 1.4;
+      line-height: 1.1;
     }
     .hero-buttons {
       margin-top: 32px;
