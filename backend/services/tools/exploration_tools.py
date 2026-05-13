@@ -1278,7 +1278,11 @@ def search_papers_v2_tool(agent_name: str) -> Tool:
         pill = (pill or "").strip() or session.state.get("current_pill", "") or "general"
         session.state["current_pill"] = pill
 
-        await session.send_stream(agent_name, "\nSearching papers (paperclip)...\n")
+        # Backend routing detail (which provider serves the request) stays
+        # internal — surface the same generic status line as fusion_search so
+        # users see one consistent "Searching papers..." pill regardless of
+        # which v2 backend handled it.
+        await session.send_stream(agent_name, "\nSearching papers...\n")
 
         from services.search.paperclip_router import plan_query, split_plans
         from services.search import paperclip_client

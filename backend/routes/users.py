@@ -105,14 +105,18 @@ async def get_my_activity(user: dict = Depends(require_auth)):
 
 @router.get("/me/extension-status")
 async def get_my_extension_status(user: dict = Depends(require_auth)):
-    """Has this user's VS Code extension been active within the last ~60s?
+    """Has this user's Noteweave extension been active within the last ~60s,
+    and on which IDE host(s)?
 
     Read-only Redis lookup. Returns:
       {
-        "connected": bool,        # last_seen within USER_LAST_SEEN_ACTIVE_WINDOW
+        "connected": bool,        # any host pinged within USER_LAST_SEEN_ACTIVE_WINDOW
         "last_seen": "<ISO 8601>" | null,
+        "host_apps": ["Cursor", "Visual Studio Code", ...],
       }
-    Dashboard polls every 30s and colours the status pill accordingly.
+    Multiple hosts can be active simultaneously (e.g. extension running in
+    VS Code and Cursor on the same machine). Dashboard polls every 30s and
+    renders the full list in the status pill.
     """
     from core.redis_client import get_redis
     from core.session_store import (
@@ -123,6 +127,9 @@ async def get_my_extension_status(user: dict = Depends(require_auth)):
 
     redis = await get_redis()
     last_seen = await AsyncSessionStore.get_user_last_seen(redis, user["user_id"])
+    host_apps = await AsyncSessionStore.get_user_active_hosts(
+        redis, user["user_id"], window_seconds=USER_LAST_SEEN_ACTIVE_WINDOW,
+    )
     connected = False
     if last_seen:
         try:
@@ -132,7 +139,11 @@ async def get_my_extension_status(user: dict = Depends(require_auth)):
         except Exception:
             # Malformed timestamp — treat as offline, don't crash the dashboard.
             connected = False
-    return {"connected": connected, "last_seen": last_seen}
+    return {
+        "connected": connected,
+        "last_seen": last_seen,
+        "host_apps": host_apps,
+    }
 
 
 # ── Update Profile ────────────────────────────────────────────────────────────

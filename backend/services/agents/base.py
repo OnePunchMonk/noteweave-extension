@@ -555,6 +555,13 @@ class ReACTAgent:
                 log.info("agent.cancelled", agent=self.name)
                 return AgentResult(output="Pipeline stopped by user.", error="")
 
+            # Stamp the Portkey trace metadata with this agent + iteration so
+            # the dashboard can filter calls by which agent made them. trace_id
+            # itself was bound in pipeline_job at session-id; this only adds
+            # the per-call fields.
+            from core.portkey_context import push_metadata
+            push_metadata(agent=self.name, iteration=i)
+
             # Per-user token budget — primary stop signal. Iteration cap is
             # only a safety net for users with unlimited budgets. Polled every
             # 3rd iteration to keep DB load bounded; the worst-case overrun
@@ -612,7 +619,17 @@ class ReACTAgent:
             from utils.llm_utils import supports_custom_temperature
             include_temp = supports_custom_temperature(model_id)
 
-            def _open_stream(msgs=messages, tc=tool_choice):
+            # Snapshot Portkey trace headers HERE, in the async coroutine,
+            # before submitting _open_stream to run_in_executor. Python's
+            # loop.run_in_executor does NOT propagate ContextVars to the
+            # worker thread — if we called portkey_extra_headers() inside
+            # _open_stream we'd read defaults (empty trace_id) and Portkey
+            # would mint a fresh UUID per call instead of grouping under our
+            # chat session_id.
+            from core.portkey import portkey_extra_headers as _pk_headers_fn
+            _pk_headers = _pk_headers_fn()
+
+            def _open_stream(msgs=messages, tc=tool_choice, pk_headers=_pk_headers):
                 import time
                 client = _openai_client(api_key)
                 last_err = None
@@ -626,6 +643,8 @@ class ReACTAgent:
                         )
                         if include_temp:
                             kwargs["temperature"] = 0.7
+                        if pk_headers:
+                            kwargs["extra_headers"] = pk_headers
                         return client.chat.completions.create(**kwargs)
                     except Exception as e:
                         last_err = e

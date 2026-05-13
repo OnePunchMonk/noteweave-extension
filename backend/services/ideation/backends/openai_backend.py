@@ -44,7 +44,8 @@ def _get_sync_client() -> "OpenAI":
         api_key = os.environ.get("OPENAI_API_KEY")
         if not api_key:
             raise EnvironmentError("OPENAI_API_KEY env var is not set.")
-        _sync_client = OpenAI(api_key=api_key)
+        from core.portkey import portkey_openai_kwargs
+        _sync_client = OpenAI(api_key=api_key, **portkey_openai_kwargs(api_key))
     return _sync_client
 
 
@@ -54,7 +55,8 @@ def _get_async_client() -> "AsyncOpenAI":
         api_key = os.environ.get("OPENAI_API_KEY")
         if not api_key:
             raise EnvironmentError("OPENAI_API_KEY env var is not set.")
-        _async_client = AsyncOpenAI(api_key=api_key)
+        from core.portkey import portkey_openai_kwargs
+        _async_client = AsyncOpenAI(api_key=api_key, **portkey_openai_kwargs(api_key, is_async=True))
     return _async_client
 
 

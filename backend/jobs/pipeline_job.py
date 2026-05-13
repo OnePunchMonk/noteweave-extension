@@ -28,6 +28,15 @@ def run_pipeline_job(session_id: str, message: str, user: dict) -> None:
 
     user_id = user.get("user_id", "") if isinstance(user, dict) else ""
     bind_context(session_id=session_id, user_id=user_id)
+
+    # Portkey trace context. Set here (worker process boundary, ContextVars
+    # don't cross processes) so every OpenAI client created inside this job
+    # gets x-portkey-trace-id + x-portkey-metadata attached on each call.
+    # One chat session_id = one Portkey trace; user_id powers user filtering
+    # in their dashboard; noteweave_session_id stays as a metadata field for
+    # the rare case a Portkey trace gets split.
+    from core.portkey_context import set_trace
+    set_trace(session_id, user_id, noteweave_session_id=session_id)
     started = time.monotonic()
     log.info("session.start", message_preview=message[:120])
 

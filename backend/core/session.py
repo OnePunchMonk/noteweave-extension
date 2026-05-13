@@ -467,13 +467,24 @@ class WebSocketBridge:
 
     # ── Init / state ──
 
-    async def init_redis_state(self) -> None:
-        """Store session metadata in Redis so workers can read it."""
+    async def init_redis_state(self, host_app: str | None = None) -> None:
+        """Store session metadata in Redis so workers can read it.
+
+        host_app — IDE name reported by the extension on WS connect (e.g.
+        'Visual Studio Code', 'Cursor', 'Windsurf'). Stashed on the bridge
+        instance so every subsequent touch (heartbeats + messages) keeps
+        this host's score fresh in the active-hosts sorted set. Without
+        re-passing it, only the first connect would register the IDE and a
+        long-running session would expire it.
+        """
+        self._host_app = host_app
         await self._get_redis()
         assert self.store is not None
         await self.store.initialize_session(self.user, "", "")
         # Mark the user as "active now" — dashboard status pill reads this.
-        await self.store.touch_user_last_seen(self.user.get("user_id", ""))
+        await self.store.touch_user_last_seen(
+            self.user.get("user_id", ""), host_app=host_app,
+        )
         logger.info("[relay:%s] Redis state initialized", self.session_id)
 
     async def record_user_message(self, text: str, *, source: str = "message") -> None:
@@ -615,7 +626,10 @@ class WebSocketBridge:
                 try:
                     await self.ws.send_text('{"type":"ping"}')
                     if self.store is not None:
-                        await self.store.touch_user_last_seen(self.user.get("user_id", ""))
+                        await self.store.touch_user_last_seen(
+                            self.user.get("user_id", ""),
+                            host_app=getattr(self, "_host_app", None),
+                        )
                 except (OSError, Exception):
                     logger.info("[relay:%s] Heartbeat failed — WS dead, stopping",
                                 self.session_id)
@@ -646,7 +660,10 @@ class WebSocketBridge:
         # Any inbound client chatter means the extension is alive — refresh the
         # dashboard status signal. Covers idle users who aren't getting pings
         # but are actively typing.
-        await self.store.touch_user_last_seen(self.user.get("user_id", ""))
+        await self.store.touch_user_last_seen(
+            self.user.get("user_id", ""),
+            host_app=getattr(self, "_host_app", None),
+        )
 
         if t == "workspace_path":
             await self.store.set_workspace_meta(
@@ -846,7 +863,8 @@ class WebSocketBridge:
             "Capture: what the user is researching, what's already been searched/"
             "analyzed/decided, and any open questions. Be specific, no fluff."
         )
-        client = AsyncOpenAI(api_key=api_key)
+        from core.portkey import portkey_openai_kwargs
+        client = AsyncOpenAI(api_key=api_key, **portkey_openai_kwargs(api_key, is_async=True))
         import time as _t
         _started = _t.monotonic()
         model_name = os.environ.get("NW_RESUME_SUMMARY_MODEL", "gpt-5-nano")

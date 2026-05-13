@@ -359,7 +359,8 @@ async def plan_query(
         if not api_key:
             log.warning("OPENAI_API_KEY not set — falling back to plain search")
             return _fallback_plan(query), "no OPENAI_API_KEY"
-        client = AsyncOpenAI(api_key=api_key)
+        from core.portkey import portkey_openai_kwargs
+        client = AsyncOpenAI(api_key=api_key, **portkey_openai_kwargs(api_key, is_async=True))
 
     try:
         resp = await asyncio.wait_for(

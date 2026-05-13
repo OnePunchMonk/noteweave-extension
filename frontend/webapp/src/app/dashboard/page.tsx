@@ -1,35 +1,32 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2, Download } from "lucide-react";
+import { Loader2 } from "lucide-react";
 
 import { useDashboard } from "./layout";
 import { getActivity, getExtensionStatus } from "@/lib/api";
 import { PlanCards } from "@/components/plan-cards";
 import { ActivityHeatmap } from "@/components/activity-heatmap";
-import { Button } from "@/components/ui/button";
+import { InstallCard } from "@/components/install-card";
 
 type ActivityPoint = { date: string; count: number };
-type ExtStatus = { connected: boolean; last_seen: string | null };
+type ExtStatus = { connected: boolean; last_seen: string | null; host_apps: string[] };
+
+// vscode.env.appName values we want to shorten for the pill.
+function prettyHostApp(raw: string): string {
+  if (raw === "Visual Studio Code") return "VS Code";
+  return raw;
+}
+
+function formatHostList(hosts: string[]): string {
+  if (hosts.length === 0) return "your IDE";
+  const names = hosts.map(prettyHostApp);
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+}
 
 const STATUS_POLL_INTERVAL_MS = 30_000;
-const VSCODE_EXTENSION_ID = "noteweave.noteweave";
-const MARKETPLACE_URL = `https://marketplace.visualstudio.com/items?itemName=${VSCODE_EXTENSION_ID}`;
-
-// Launches VS Code's `vscode:` deep link; if no handler grabs focus within
-// ~1.5s (i.e. VS Code isn't installed / not registered), fall back to the
-// marketplace URL. Same behaviour as the /download page.
-function handleDownload() {
-  const start = Date.now();
-  const fallback = window.setTimeout(() => {
-    if (Date.now() - start < 2000 && document.visibilityState === "visible") {
-      window.open(MARKETPLACE_URL, "_blank", "noopener,noreferrer");
-    }
-  }, 1500);
-  const onHide = () => window.clearTimeout(fallback);
-  document.addEventListener("visibilitychange", onHide, { once: true });
-  window.location.href = `vscode:extension/${VSCODE_EXTENSION_ID}`;
-}
 
 export default function OverviewPage() {
   const { profile, token } = useDashboard();
@@ -56,7 +53,7 @@ export default function OverviewPage() {
     const fetchStatus = () =>
       getExtensionStatus(token)
         .then((s) => { if (!cancelled) setExtStatus(s); })
-        .catch(() => { if (!cancelled) setExtStatus({ connected: false, last_seen: null }); });
+        .catch(() => { if (!cancelled) setExtStatus({ connected: false, last_seen: null, host_apps: [] }); });
     fetchStatus();
     const handle = setInterval(fetchStatus, STATUS_POLL_INTERVAL_MS);
     return () => {
@@ -69,7 +66,7 @@ export default function OverviewPage() {
   const pillLabel = extStatus === null
     ? "Checking…"
     : pillConnected
-      ? "Plugin active on VS Code"
+      ? `Plugin active on ${formatHostList(extStatus.host_apps)}`
       : "Plugin offline";
   const pillClass = pillConnected ? "text-primary" : "text-red-500";
   const dotClass = pillConnected ? "bg-primary" : "bg-red-500";
@@ -104,52 +101,9 @@ export default function OverviewPage() {
         )}
       </div>
 
-      {/* Download card. Promoted when the extension is offline (first-time
-          users land here), quieter secondary card otherwise. */}
+      {/* Install card: VS Code marketplace + Cursor/Windsurf curl one-liner. */}
       <div className="mt-6">
-        {pillConnected ? (
-          <div className="flex items-center justify-between rounded-xl bg-card ring-1 ring-foreground/10 px-5 py-4">
-            <div>
-              <div className="text-sm font-medium text-neutral-900">
-                Using Noteweave on another machine?
-              </div>
-              <div className="text-xs text-neutral-500 mt-0.5">
-                Install the VS Code extension anywhere you work.
-              </div>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={handleDownload}
-            >
-              <Download className="mr-2 h-4 w-4" />
-              Download
-            </Button>
-          </div>
-        ) : (
-          <div className="rounded-xl bg-card ring-1 ring-primary/25 px-6 py-5">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <div className="text-base font-semibold text-neutral-900">
-                  Get started: install the VS Code extension
-                </div>
-                <div className="text-sm text-neutral-500 mt-1 max-w-[520px]">
-                  Noteweave lives inside VS Code. Install it to search papers,
-                  draft experiment plans, and keep your research in one place.
-                </div>
-              </div>
-              <Button
-                type="button"
-                size="lg"
-                onClick={handleDownload}
-              >
-                <Download className="mr-2 h-4 w-4" />
-                Download Noteweave
-              </Button>
-            </div>
-          </div>
-        )}
+        <InstallCard />
       </div>
     </div>
   );

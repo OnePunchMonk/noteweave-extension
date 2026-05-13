@@ -11,20 +11,33 @@ const nextConfig: NextConfig = {
     },
   },
   async headers() {
+    // Dev needs 'unsafe-eval' (Next.js HMR uses eval), the local backend on
+    // :7432/:7433, and ws:/wss: for the HMR socket. None of these reach prod.
+    const scriptSrc = isProd
+      ? "script-src 'self' 'unsafe-inline'"
+      : "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
+    const connectSrc = isProd
+      ? "connect-src 'self' https://api.noteweave.io https://analytics.noteweave.io https://accounts.google.com"
+      : "connect-src 'self' http://localhost:7432 http://localhost:7433 ws://localhost:3000 ws://localhost:3001 https://api.noteweave.io https://analytics.noteweave.io https://accounts.google.com";
+    const imgSrc = isProd
+      ? "img-src 'self' data: blob: https:"
+      : "img-src 'self' data: blob: http: https:";
+    const upgradeInsecure = isProd ? "upgrade-insecure-requests" : "";
+
     const csp = [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline'",
+      scriptSrc,
       "style-src 'self' 'unsafe-inline' https://api.fontshare.com https://fonts.googleapis.com",
       "font-src 'self' data: https://api.fontshare.com https://cdn.fontshare.com https://fonts.gstatic.com",
-      "img-src 'self' data: blob: https:",
-      "connect-src 'self' https://api.noteweave.io https://analytics.noteweave.io https://accounts.google.com",
+      imgSrc,
+      connectSrc,
       "frame-src https://accounts.google.com",
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self' https://accounts.google.com",
       "object-src 'none'",
-      "upgrade-insecure-requests",
-    ].join("; ");
+      upgradeInsecure,
+    ].filter(Boolean).join("; ");
 
     return [
       {

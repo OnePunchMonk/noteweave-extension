@@ -19,6 +19,15 @@ class Settings(BaseSettings):
     tavily_api_key: str = ""
     gemini_api_key: str = ""
 
+    # Portkey AI Gateway (optional observability). When set, OpenAI client
+    # construction routes through api.portkey.ai/v1 so prompts, completions,
+    # tool calls, tokens, latency, and cost surface in the Portkey dashboard.
+    portkey_api_key: str = ""
+    # Portkey organisation UUID — used to build deep-link URLs into the
+    # dashboard. Found in the URL when you're logged in:
+    #   https://app.portkey.ai/organisation/<this-uuid>/logs
+    portkey_org_id: str = ""
+
     # JWT
     jwt_secret: str = "noteweave-dev-secret-change-in-prod"
 
@@ -84,3 +93,7 @@ def apply_env() -> None:
         os.environ.setdefault("TAVILY_API_KEY", s.tavily_api_key)
     if s.gemini_api_key:
         os.environ.setdefault("GEMINI_API_KEY", s.gemini_api_key)
+    if s.portkey_api_key:
+        os.environ.setdefault("PORTKEY_API_KEY", s.portkey_api_key)
+    if s.portkey_org_id:
+        os.environ.setdefault("PORTKEY_ORG_ID", s.portkey_org_id)

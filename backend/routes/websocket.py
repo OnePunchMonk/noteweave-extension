@@ -70,6 +70,7 @@ async def websocket_endpoint(
     token: str = Query(""),
     last_index: int = Query(0),
     instance_id: str = Query(""),
+    host_app: str = Query(""),
 ) -> None:
     # ── Auth ──
     try:
@@ -126,7 +127,7 @@ async def websocket_endpoint(
     await websocket.accept()
 
     bridge = WebSocketBridge(ws=websocket, session_id=resolved_id, user=user)
-    await bridge.init_redis_state()
+    await bridge.init_redis_state(host_app=host_app or None)
 
     if instance_id:
         await bridge._get_redis()

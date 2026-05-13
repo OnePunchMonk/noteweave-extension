@@ -171,6 +171,41 @@ cd frontend/extension && vsce publish --pat "<PAT_TOKEN>"
 
 > PAT is from Azure DevOps (dev.azure.com) → User Settings → Personal Access Tokens. Scope: **Marketplace > Manage**, Organization: **All accessible organizations**. Publisher: `noteweave`.
 
+### LLM Observability — Portkey Gateway + local index
+
+Every OpenAI client constructed in the backend routes through Portkey's
+gateway (`https://api.portkey.ai/v1`). Prompts, completions, tool calls,
+tokens, latency, and cost surface in the Portkey dashboard at
+[app.portkey.ai](https://app.portkey.ai). Anthropic + Gemini still go
+direct (stage-2 work).
+
+**How traces group:**
+- `x-portkey-trace-id` = noteweave chat `session_id` (from `/ws/{session_id}`)
+- `x-portkey-metadata` = `{_user: <user_id>, agent: <name>, iteration: <n>, noteweave_session_id: <id>}`
+- One chat = one Portkey trace; all LLM calls in that chat group as spans.
+
+**Local index** (`noteweave_observability.llm_calls`): every OpenAI call
+gets one row with `trace_id`, `openai_request_id`, `user_id`, `session_id`,
+`agent_name`, `iteration`, `status`, `duration_ms`, and `portkey_url`
+(deep-link into the Portkey dashboard filtered by trace_id). Query:
+```sql
+SELECT trace_id, agent_name, iteration, status, duration_ms, portkey_url
+FROM noteweave_observability.llm_calls
+ORDER BY id DESC LIMIT 20;
+```
+
+**Required `.env`:**
+- `PORTKEY_API_KEY` — Portkey API key
+- `PORTKEY_ORG_ID` — Portkey org UUID (for building dashboard URLs)
+
+**Disable per-provider:** set `PORTKEY_ROUTE_OPENAI=0` to bypass and hit
+OpenAI directly. Killing `PORTKEY_API_KEY` disables routing entirely.
+
+Implementation: [backend/core/portkey.py](backend/core/portkey.py) (gateway
++ httpx event-hook auto-logger), [backend/core/portkey_context.py](backend/core/portkey_context.py)
+(ContextVar trace state), [backend/core/llm_call_log.py](backend/core/llm_call_log.py)
+(async write queue to Postgres).
+
 ### Useful tmux commands
 ```bash
 tmux list-sessions              # list all sessions

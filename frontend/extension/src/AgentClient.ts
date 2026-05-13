@@ -163,7 +163,11 @@ export class AgentClient {
 
     private _doConnect(): Promise<boolean> {
         const wsUrl = this.serverUrl.replace('http://', 'ws://').replace('https://', 'wss://');
-        const url = `${wsUrl}/ws/${this.sessionId}?token=${this.authToken}&last_index=${this._lastMsgIndex}&instance_id=${encodeURIComponent(this.instanceId)}`;
+        // vscode.env.appName is 'Visual Studio Code' in VS Code, 'Cursor' in
+        // Cursor, 'Windsurf' in Windsurf. Pass it as a query param so the
+        // backend can persist it for the dashboard's "Plugin active on X" pill.
+        const hostApp = (vscode.env && vscode.env.appName) || '';
+        const url = `${wsUrl}/ws/${this.sessionId}?token=${this.authToken}&last_index=${this._lastMsgIndex}&instance_id=${encodeURIComponent(this.instanceId)}&host_app=${encodeURIComponent(hostApp)}`;
         console.log(`[NW][ws] Connecting: session=${this.sessionId} last_index=${this._lastMsgIndex} attempt=${this._reconnectAttempt}`);
 
         return new Promise((resolve) => {

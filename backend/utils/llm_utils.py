@@ -225,12 +225,18 @@ def _resolve_key(session_key_name: str, env_var: str = "") -> str:
 
 def _openai_client(api_key: str):
     from openai import OpenAI
-    return OpenAI(api_key=api_key)
+    # Route through Portkey when PORTKEY_API_KEY is set (else no-op kwargs).
+    # Every OpenAI client built via this factory inherits gateway routing,
+    # which means prompts/completions/tool_calls/tokens/latency all surface
+    # in the Portkey dashboard without per-call instrumentation.
+    from core.portkey import portkey_openai_kwargs
+    return OpenAI(api_key=api_key, **portkey_openai_kwargs(api_key))
 
 
 def _async_openai_client(api_key: str):
     from openai import AsyncOpenAI
-    return AsyncOpenAI(api_key=api_key)
+    from core.portkey import portkey_openai_kwargs
+    return AsyncOpenAI(api_key=api_key, **portkey_openai_kwargs(api_key, is_async=True))
 
 
 async def llm_response(

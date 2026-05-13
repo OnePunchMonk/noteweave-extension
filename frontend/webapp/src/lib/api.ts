@@ -83,7 +83,7 @@ export async function getActivity(token: string) {
 }
 
 export async function getExtensionStatus(token: string) {
-  return api<{ connected: boolean; last_seen: string | null }>(
+  return api<{ connected: boolean; last_seen: string | null; host_apps: string[] }>(
     "/users/me/extension-status", { token },
   );
 }

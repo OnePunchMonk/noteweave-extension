@@ -64,8 +64,19 @@ def instance_session_key(user_id: str, instance_id: str) -> str:
 
 def user_last_seen_key(user_id: str) -> str:
     """Per-user timestamp of last WS activity. Used by the dashboard to show
-    the "Plugin active on VS Code" pill. TTL-gated so it auto-expires."""
+    the "Plugin active" pill. TTL-gated so it auto-expires."""
     return f"user:{user_id}:last_seen"
+
+
+def user_active_hosts_key(user_id: str) -> str:
+    """Per-user sorted set of currently-active IDE hosts.
+
+    Member = host name reported by the extension (vscode.env.appName, e.g.
+    'Visual Studio Code', 'Cursor', 'Windsurf'). Score = unix timestamp of
+    the last activity from that host. Multiple IDEs can be active at once;
+    `get_user_active_hosts` filters by recency so silent hosts drop off.
+    """
+    return f"user:{user_id}:active_hosts"
 
 
 # Threshold (seconds) below which a user is considered "active now" — tuned to
@@ -381,15 +392,25 @@ class AsyncSessionStore:
     async def mark_client_connected(self) -> None:
         await self.redis.set(client_connected_key(self.session_id), "1", ex=SESSION_TTL)
 
-    async def touch_user_last_seen(self, user_id: str) -> None:
+    async def touch_user_last_seen(self, user_id: str, host_app: str | None = None) -> None:
         """Refresh the per-user 'last active' timestamp used by the dashboard
-        status pill. Called on WS connect, heartbeat, and incoming messages."""
+        status pill. Called on WS connect, heartbeat, and incoming messages.
+
+        If host_app is provided, also bump that host's score in the per-user
+        active-hosts sorted set so the dashboard can list every IDE that is
+        currently connected (e.g. 'Plugin active on VS Code, Cursor').
+        """
         if not user_id:
             return
         from datetime import datetime, timezone, timedelta
         ist = timezone(timedelta(hours=5, minutes=30))
         now_iso = datetime.now(ist).isoformat(timespec="seconds")
         await self.redis.set(user_last_seen_key(user_id), now_iso, ex=USER_LAST_SEEN_TTL)
+        if host_app:
+            now_unix = datetime.now(timezone.utc).timestamp()
+            hkey = user_active_hosts_key(user_id)
+            await self.redis.zadd(hkey, {host_app: now_unix})
+            await self.redis.expire(hkey, USER_LAST_SEEN_TTL)
 
     @staticmethod
     async def get_user_last_seen(redis_client, user_id: str) -> str | None:
@@ -400,6 +421,24 @@ class AsyncSessionStore:
         if val is None:
             return None
         return val if isinstance(val, str) else val.decode()
+
+    @staticmethod
+    async def get_user_active_hosts(redis_client, user_id: str, *, window_seconds: int) -> list[str]:
+        """Return IDE hosts that have pinged within the last `window_seconds`.
+
+        Trims out stale members in passing so the set doesn't grow unbounded
+        when a host disappears without a clean disconnect.
+        """
+        if not user_id:
+            return []
+        from datetime import datetime, timezone
+        now_unix = datetime.now(timezone.utc).timestamp()
+        cutoff = now_unix - window_seconds
+        hkey = user_active_hosts_key(user_id)
+        # Drop stale entries first, then read what's left.
+        await redis_client.zremrangebyscore(hkey, "-inf", f"({cutoff}")
+        members = await redis_client.zrange(hkey, 0, -1)
+        return [m if isinstance(m, str) else m.decode() for m in members]
 
     async def set_workspace_meta(self, workspace_path: str | None = None, workspace_summary: str | None = None) -> None:
         mapping: dict[str, str] = {}

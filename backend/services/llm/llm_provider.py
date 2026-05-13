@@ -412,8 +412,9 @@ class LLMProvider:
 
     def _stream_openai(self, system: str, user: str, on_chunk) -> Tuple[str, Dict[str, Any]]:
         import openai
+        from core.portkey import portkey_openai_kwargs, portkey_extra_headers
 
-        client = openai.OpenAI(api_key=self.api_key)
+        client = openai.OpenAI(api_key=self.api_key, **portkey_openai_kwargs(self.api_key))
         messages = []
         if system:
             messages.append({"role": "system", "content": system})
@@ -426,6 +427,11 @@ class LLMProvider:
             stream=True,
             stream_options={"include_usage": True},
         )
+        # Inherit the Portkey trace from whatever ContextVar is bound (set by
+        # pipeline_job for chat sessions; empty for direct script calls).
+        _pk_headers = portkey_extra_headers()
+        if _pk_headers:
+            kwargs["extra_headers"] = _pk_headers
         try:
             resp = client.chat.completions.create(
                 **kwargs, max_completion_tokens=self.max_tokens
@@ -527,8 +533,9 @@ class LLMProvider:
 
     def _call_openai(self, system: str, user: str) -> Tuple[str, Dict[str, Any]]:
         import openai
+        from core.portkey import portkey_openai_kwargs, portkey_extra_headers
 
-        client = openai.OpenAI(api_key=self.api_key)
+        client = openai.OpenAI(api_key=self.api_key, **portkey_openai_kwargs(self.api_key))
         messages = []
         if system:
             messages.append({"role": "system", "content": system})
@@ -539,6 +546,9 @@ class LLMProvider:
             temperature=self.temperature,
             messages=messages,
         )
+        _pk_headers = portkey_extra_headers()
+        if _pk_headers:
+            kwargs["extra_headers"] = _pk_headers
         try:
             resp = client.chat.completions.create(
                 **kwargs, max_completion_tokens=self.max_tokens

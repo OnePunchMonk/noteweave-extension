@@ -11,7 +11,6 @@ import {
   Activity,
   Wallet,
   Download,
-  BookOpen,
   Phone,
   LogOut,
   MoreHorizontal,
@@ -66,8 +65,6 @@ const NAV = [
   { href: "/dashboard/billing", label: "Billing & Invoices", icon: Wallet },
 ];
 
-const VSCODE_EXTENSION_ID = "noteweave.noteweave";
-const SUPPORT_EMAILS = "support@noteweave.io,yashwardhan@resxiv.com";
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -115,10 +112,6 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   }
 
   if (!user || !token || !profile) return null;
-
-  function handleDownload() {
-    window.location.href = `vscode:extension/${VSCODE_EXTENSION_ID}`;
-  }
 
   function handleLogout() {
     logout();
@@ -199,7 +192,17 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
                     )}
                   />
                   <DropdownMenuContent align="start" sideOffset={6} className="w-56">
-                    <DropdownMenuItem onClick={handleDownload} className="text-primary data-[highlighted]:bg-[#FBF0EF] data-[highlighted]:text-primary">
+                    <DropdownMenuItem
+                      className="text-primary data-[highlighted]:bg-[#FBF0EF] data-[highlighted]:text-primary"
+                      render={(props) => (
+                        <a
+                          {...props}
+                          href="https://noteweave.io/#install"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        />
+                      )}
+                    >
                       <Download className="mr-2 h-4 w-4" />
                       Download Noteweave
                     </DropdownMenuItem>
@@ -207,20 +210,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
                       render={(props) => (
                         <a
                           {...props}
-                          href="https://github.com/Sj0605-DataSci/noteweave-skills"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        />
-                      )}
-                    >
-                      <BookOpen className="mr-2 h-4 w-4" />
-                      Noteweave-skills
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      render={(props) => (
-                        <a
-                          {...props}
-                          href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(SUPPORT_EMAILS)}&su=${encodeURIComponent("Noteweave support")}`}
+                          href="https://noteweave.io/contact-us.html"
                           target="_blank"
                           rel="noopener noreferrer"
                         />

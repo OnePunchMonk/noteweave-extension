@@ -47,7 +47,7 @@
 
     mountMesh(document.querySelector(".cta-stage-dither"));
     mountMesh(document.querySelector(".hero-bg-dither"));
-    mountMesh(document.querySelector(".install-card-logos-dither"));
+    mountMesh(document.querySelector(".install-card-logos-dither"), { speed: 0 });
 
     const PASTEL_MESH = {
       colors: ["#e6a3a6", "#f7d3cf", "#fef4b4"],

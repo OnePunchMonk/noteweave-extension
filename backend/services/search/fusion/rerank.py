@@ -100,7 +100,8 @@ async def rerank_papers(
     import time as _time
     _t0 = _time.monotonic()
     try:
-        client = AsyncOpenAI(api_key=api_key)
+        from core.portkey import portkey_openai_kwargs
+        client = AsyncOpenAI(api_key=api_key, **portkey_openai_kwargs(api_key, is_async=True))
         resp = await asyncio.wait_for(
             client.chat.completions.create(**create_kwargs),
             timeout=_TIMEOUT_S,
