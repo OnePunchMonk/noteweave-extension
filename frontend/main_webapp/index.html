@@ -41,6 +41,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=42dot+Sans:wght@400;500;600;700&family=Atkinson+Hyperlegible+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700,900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/phosphor-icons.css" />
 
   <link rel="stylesheet" href="css/home.css" />
   <link rel="stylesheet" href="css/machine.css" />
@@ -105,36 +106,74 @@
       <h1>Intelligent Research Machines</h1>
       <p>Go from research to executable production plans</p>
       <div class="hero-buttons">
-        <div class="get-noteweave" data-default-cmd="Select your editor">
-          <button type="button" class="get-noteweave-toggle" aria-haspopup="menu" aria-expanded="false" aria-controls="get-noteweave-menu">
-            <span class="get-noteweave-toggle-text">Get Noteweave</span>
-            <svg class="get-noteweave-toggle-chevron" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-          </button>
-          <div class="get-noteweave-cmd" role="region" aria-label="Install command">
-            <code class="get-noteweave-cmd-text">Select your editor</code>
-            <button type="button" class="get-noteweave-cmd-copy" aria-label="Copy install command">
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-              <span class="get-noteweave-cmd-copy-feedback" aria-hidden="true"></span>
-            </button>
+        <a class="btn btn-dark" href="https://apps.noteweave.io/signup">Start free<svg class="icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg></a>
+        <a class="btn btn-light" href="contact-us.html">Talk to us</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== INSTALL CARD ===== -->
+  <section class="install-card-section">
+    <div class="wrap">
+      <div class="install-card">
+        <div class="install-card-logos">
+          <div class="install-card-logos-dither" aria-hidden="true"></div>
+          <div class="install-card-logos-label">Used by</div>
+          <div class="install-card-logos-row">
+            <span class="install-card-logo">
+              <img src="assets/images/wavelength-logo.png" alt="" />
+              <span class="install-card-logo-name">Wavelength</span>
+            </span>
+            <span class="install-card-logo">
+              <img src="assets/images/dognosis-logo.png" alt="" />
+              <span class="install-card-logo-name">Dognosis</span>
+            </span>
+            <span class="install-card-logo">
+              <img src="assets/images/audria-logo.png" alt="" />
+              <span class="install-card-logo-name">Audria</span>
+            </span>
           </div>
-          <ul class="get-noteweave-menu" id="get-noteweave-menu" role="menu" hidden>
-            <li role="none">
-              <button type="button" role="menuitem" data-ide="vscode" data-cmd-display="Open in VS Code" data-href="vscode:extension/noteweave.noteweave" data-mode="link">
-                <span>VS Code</span>
-                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+        </div>
+        <div class="install-card-panel">
+          <h3 class="install-card-title">Install Noteweave on your favorite IDE</h3>
+          <div class="install-card-row">
+            <div class="install-card-row-label">VS Code</div>
+            <a class="install-card-vscode-btn" href="https://marketplace.visualstudio.com/items?itemName=noteweave.noteweave" target="_blank" rel="noopener">
+              <span class="install-card-vscode-icon" aria-hidden="true">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" aria-hidden="true"><path fill="#0066B8" d="M70.9 99.3 96.5 87a4.4 4.4 0 0 0 2.5-4V17a4.4 4.4 0 0 0-2.5-4L70.9.7a4.4 4.4 0 0 0-5 .9L17 46.3 0 33.4l-4.5 4 .1.1L13 50 -4.4 62.6l4.5 4L17 53.7l49 44.7a4.4 4.4 0 0 0 5 .9zM75 27.3 37.8 50 75 72.6V27.3z"/></svg>
+              </span>
+              <span>VS Code marketplace</span>
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
+            </a>
+          </div>
+          <div class="install-card-row">
+            <div class="install-card-row-label">Cursor, Windsurf</div>
+            <div class="get-noteweave install-card-curl" data-default-cmd="curl -sL https://noteweave.io/downloads/noteweave-latest.vsix ...">
+              <button type="button" class="get-noteweave-toggle" aria-haspopup="menu" aria-expanded="false" aria-controls="get-noteweave-menu">
+                <span class="get-noteweave-toggle-text">Cursor</span>
+                <svg class="get-noteweave-toggle-chevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
               </button>
-            </li>
-            <li role="none">
-              <button type="button" role="menuitem" data-ide="cursor" data-cmd-display="curl -sL https://noteweave.io/downloads/noteweave-latest.vsix -o /tmp/noteweave.vsix && cursor --install-extension /tmp/noteweave.vsix && rm /tmp/noteweave.vsix" data-mode="copy">
-                <span>Cursor</span>
-              </button>
-            </li>
-            <li role="none">
-              <button type="button" role="menuitem" data-ide="windsurf" data-cmd-display="curl -sL https://noteweave.io/downloads/noteweave-latest.vsix -o /tmp/noteweave.vsix && windsurf --install-extension /tmp/noteweave.vsix && rm /tmp/noteweave.vsix" data-mode="copy">
-                <span>Windsurf</span>
-              </button>
-            </li>
-          </ul>
+              <div class="get-noteweave-cmd" role="region" aria-label="Install command">
+                <code class="get-noteweave-cmd-text">curl -sL https://noteweave.io/downloads/noteweave-latest.vsix -o /tmp/noteweave.vsix &amp;&amp; cursor --install-extension /tmp/noteweave.vsix &amp;&amp; rm /tmp/noteweave.vsix</code>
+                <button type="button" class="get-noteweave-cmd-copy" aria-label="Copy install command">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                  <span class="get-noteweave-cmd-copy-feedback" aria-hidden="true"></span>
+                </button>
+              </div>
+              <ul class="get-noteweave-menu" id="get-noteweave-menu" role="menu" hidden>
+                <li role="none">
+                  <button type="button" role="menuitem" data-ide="cursor" data-cmd-display="curl -sL https://noteweave.io/downloads/noteweave-latest.vsix -o /tmp/noteweave.vsix && cursor --install-extension /tmp/noteweave.vsix && rm /tmp/noteweave.vsix" data-mode="copy">
+                    <span>Cursor</span>
+                  </button>
+                </li>
+                <li role="none">
+                  <button type="button" role="menuitem" data-ide="windsurf" data-cmd-display="curl -sL https://noteweave.io/downloads/noteweave-latest.vsix -o /tmp/noteweave.vsix && windsurf --install-extension /tmp/noteweave.vsix && rm /tmp/noteweave.vsix" data-mode="copy">
+                    <span>Windsurf</span>
+                  </button>
+                </li>
+              </ul>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -826,8 +865,8 @@
           <li><a href="contact-us.html">Contact</a></li>
         </ul>
         <div class="footer-socials">
-          <a class="footer-slack-pill" href="https://join.slack.com/t/noteweavecommunity/shared_invite/zt-3xfoawp6u-r6CGMUBh621cj4hoy_P~ow" target="_blank" rel="noopener" aria-label="Join Noteweave Slack community">
-            <svg class="ph-slack-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M221.13,128A32,32,0,0,0,184,76.31V56a32,32,0,0,0-56-21.13A32,32,0,0,0,76.31,72H56a32,32,0,0,0-21.13,56A32,32,0,0,0,72,179.69V200a32,32,0,0,0,56,21.13A32,32,0,0,0,179.69,184H200a32,32,0,0,0,21.13-56ZM72,152a16,16,0,1,1-16-16H72Zm48,48a16,16,0,0,1-32,0V152a16,16,0,0,1,16-16h16Zm0-80H56a16,16,0,0,1,0-32h48a16,16,0,0,1,16,16Zm0-48H104a16,16,0,1,1,16-16Zm16-16a16,16,0,0,1,32,0v48a16,16,0,0,1-16,16H136Zm16,160a16,16,0,0,1-16-16V184h16a16,16,0,0,1,0,32Zm48-48H152a16,16,0,0,1-16-16V136h64a16,16,0,0,1,0,32Zm0-48H184V104a16,16,0,1,1,16,16Z"/></svg>
+          <a class="footer-slack-pill" href="https://discord.gg/5yr9S7q9N" target="_blank" rel="noopener" aria-label="Join Noteweave Discord community">
+            <i class="ph ph-discord-logo" aria-hidden="true" style="font-size:17px;line-height:1;"></i>
             <span>Join community</span>
           </a>
           <a href="https://x.com/noteweave_" target="_blank" rel="noopener" aria-label="Noteweave on X">

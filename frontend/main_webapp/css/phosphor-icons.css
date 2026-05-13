@@ -1,0 +1,35 @@
+/* Self-hosted Phosphor icons (regular) — only the icons we actually use.
+   Source: https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css
+   Self-hosted to satisfy our CSP (no unpkg / cdn allowed). */
+
+@font-face {
+  font-family: "Phosphor";
+  src: url("../assets/fonts/Phosphor.woff2") format("woff2");
+  font-weight: normal;
+  font-style: normal;
+  font-display: block;
+}
+
+.ph {
+  font-family: "Phosphor" !important;
+  speak: never;
+  font-style: normal;
+  font-weight: normal;
+  font-variant: normal;
+  text-transform: none;
+  line-height: 1;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ph:before {
+  display: inline-block;
+  line-height: 1;
+}
+
+.ph.ph-discord-logo:before {
+  content: "\e61a";
+}
