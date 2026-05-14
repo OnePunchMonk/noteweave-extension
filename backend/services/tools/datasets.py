@@ -15,7 +15,8 @@ def search_datasets_tool(agent_name: str) -> Tool:
         if not query:
             return "Error: query is required"
 
-        await session.send_stream(agent_name, f"\nSearching for datasets: {query}...\n")
+        # Tool-call row already shows "Searching datasets" status; no need
+        # to also stream it as assistant text.
 
         from services.tools.dataset_utils import _tavily_search, _parse_dataset_results
         loop = asyncio.get_event_loop()

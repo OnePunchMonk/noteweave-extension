@@ -67,15 +67,14 @@ class RecommenderEngine:
     """
     Refactored recommendation engine.
 
-    Uses core.LLMProvider for all LLM calls (Gemini 3.1 Pro by default).
+    Uses services.llm.client.LLM for all LLM calls.
     Generates progress.md alongside the experimental plan.
 
     Usage:
-        from services.llm import LLMProvider, load_config
+        from services.llm.client import LLM
         from recommender import RecommenderEngine
 
-        config = load_config()
-        llm = LLMProvider.from_config(config, config.recommendation.llm)
+        llm = LLM("gpt-5.4")
         engine = RecommenderEngine(llm)
         result = engine.recommend(brief_text, papers, session_id)
     """
@@ -189,7 +188,11 @@ class RecommenderEngine:
         rankings: List[Dict[str, Any]] = []
         for attempt in range(3):
             try:
-                raw = self._llm.complete(_RANK_SYSTEM_PROMPT, user_msg, call_label="recommend.phase1_rank")
+                raw = self._llm.complete_sync(
+                    system=_RANK_SYSTEM_PROMPT,
+                    user=user_msg,
+                    label="recommend.phase1_rank",
+                )
                 rankings = self._parse_rankings(raw, len(papers))
                 break
             except (json.JSONDecodeError, KeyError, ValueError) as e:
@@ -273,9 +276,10 @@ class RecommenderEngine:
         )
 
         try:
-            return self._llm.complete_with_continuation(
-                _PLAN_SYSTEM_PROMPT, user_msg,
-                call_label="recommend.phase2_plan",
+            return self._llm.complete_with_continuation_sync(
+                system=_PLAN_SYSTEM_PROMPT,
+                user=user_msg,
+                label="recommend.phase2_plan",
             )
         except Exception as e:
             logger.error("Plan generation failed: %s", e)

@@ -104,4 +104,14 @@ def build_metadata_header() -> dict[str, Any]:
             if len(s) > 128:
                 s = s[:125] + "..."
             out[k] = s
+    # Tag BYOK sessions so the dashboard can filter platform vs user-paid
+    # traffic. We still want logs on BYOK calls for product analytics —
+    # just labelled so spend isn't conflated with platform usage.
+    try:
+        from core.byok_context import get_byok
+        byok = get_byok()
+        if byok is not None and byok.is_active():
+            out["byok"] = "1"
+    except Exception:
+        pass
     return out

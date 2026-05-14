@@ -345,7 +345,12 @@ async def plan_query(
     *,
     client: AsyncOpenAI | None = None,
 ) -> tuple[list[dict], str]:
-    """Run the LLM router. Returns (plans, rationale)."""
+    """Run the LLM router. Returns (plans, rationale).
+
+    The `client` kwarg is kept for backward compat with existing callers but
+    is now ignored — the helper dispatches to OpenAI or Anthropic based on
+    NW_PAPERCLIP_ROUTER_MODEL via utils.llm_utils.llm_oneshot.
+    """
     if not query or not query.strip():
         return [], "empty query"
 
@@ -354,32 +359,30 @@ async def plan_query(
     if fast is not None:
         return fast, "bare-identifier fast path"
 
-    if client is None:
-        api_key = os.environ.get("OPENAI_API_KEY")
-        if not api_key:
-            log.warning("OPENAI_API_KEY not set — falling back to plain search")
-            return _fallback_plan(query), "no OPENAI_API_KEY"
-        from core.portkey import portkey_openai_kwargs
-        client = AsyncOpenAI(api_key=api_key, **portkey_openai_kwargs(api_key, is_async=True))
+    from services.llm.client import LLM
+    from utils.llm_utils import BYOKInvalidKeyError, BYOKMissingKeyError
+    from core.byok_context import pick_infra_model
 
+    # Pick a model that matches the user's BYOK state — if they only have
+    # an Anthropic key, fall back to Claude Haiku for the router so the
+    # call doesn't fail with BYOKMissingKeyError.
+    model = pick_infra_model(_ROUTER_MODEL)
     try:
-        resp = await asyncio.wait_for(
-            client.chat.completions.create(
-                model=_ROUTER_MODEL,
-                messages=[
-                    {"role": "system", "content": _SYSTEM_PROMPT},
-                    {"role": "user", "content": _build_user_prompt(query)},
-                ],
-                response_format={"type": "json_object"},
-                reasoning_effort="minimal",
-            ),
-            timeout=_TIMEOUT_S,
+        raw = await LLM(model, timeout=_TIMEOUT_S).complete(
+            system=_SYSTEM_PROMPT,
+            user=_build_user_prompt(query),
+            json_mode=True,
+            reasoning_effort="minimal",
+            label="paperclip.router",
         )
-        raw = resp.choices[0].message.content or "{}"
+    except (BYOKInvalidKeyError, BYOKMissingKeyError):
+        raise
     except Exception as e:
         log.warning("paperclip router LLM call failed: %s: %s", type(e).__name__, e)
         return _fallback_plan(query), f"llm_error:{type(e).__name__}"
 
+    if not raw:
+        raw = "{}"
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:

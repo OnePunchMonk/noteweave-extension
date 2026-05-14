@@ -1,25 +1,26 @@
 """
-core — Foundation layer for the ResXiv analysis pipeline.
+services/llm — Unified LLM client + per-session usage logging.
 
-Provides:
-    - Unified configuration (config.py)
-    - Provider-agnostic LLM client (llm_provider.py)
-    - UUID-based run storage (storage.py)
-    - Shared data models (models.py)
-
-All other modules import from core — never read config files directly.
+Public exports:
+    LLM                    — the single LLM client class (provider-agnostic)
+    ToolStreamResult       — return type for LLM.stream_with_tools
+    set_usage_context      — activate per-call JSONL logging for a pipeline run
+    clear_usage_context    — deactivate logging
+    record_llm_usage       — write one usage record (called from LLM internals)
+    load_config / AppConfig / RunStorage — legacy config + run storage helpers
 """
 
+from .client import LLM, ToolStreamResult
 from .config import load_config, AppConfig
-from .llm_provider import (
-    LLMProvider,
-    set_usage_context,
+from .storage import RunStorage
+from .usage import (
     clear_usage_context,
     record_llm_usage,
+    set_usage_context,
 )
-from .storage import RunStorage
 
 __all__ = [
-    "load_config", "AppConfig", "LLMProvider", "RunStorage",
+    "LLM", "ToolStreamResult",
+    "load_config", "AppConfig", "RunStorage",
     "set_usage_context", "clear_usage_context", "record_llm_usage",
 ]

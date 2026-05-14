@@ -89,12 +89,50 @@ export class ChatHost {
       this._postToWebview({ type: 'auth_state', authenticated });
     }
 
+    private _byokApiBase(): string {
+      const config = vscode.workspace.getConfiguration('noteweave');
+      const raw = config.get<string>('serverUrl', 'https://api.noteweave.io')
+        || 'https://api.noteweave.io';
+      return raw.replace('ws://', 'http://').replace('wss://', 'https://');
+    }
+
     private async _getSavedApiKeys(): Promise<{
       use_platform_keys: boolean;
       anthropic_api_key: boolean;
       openai_api_key: boolean;
       s2_api_key: boolean;
     }> {
+      // BYOK lives in the backend DB (encrypted at rest). The server returns
+      // booleans only — never the raw keys — so the settings UI can show
+      // "(saved)" indicators without trusting the local SecretStorage as the
+      // source of truth.
+      try {
+        const token = await this._getToken();
+        if (token) {
+          const resp = await fetch(`${this._byokApiBase()}/api/byok`, {
+            method: 'GET',
+            headers: { 'Authorization': `Bearer ${token}` },
+          });
+          if (resp.ok) {
+            const data = await resp.json() as {
+              use_platform_keys?: boolean;
+              openai?: boolean;
+              anthropic?: boolean;
+              s2?: boolean;
+            };
+            return {
+              use_platform_keys: data.use_platform_keys !== false,
+              anthropic_api_key: Boolean(data.anthropic),
+              openai_api_key: Boolean(data.openai),
+              s2_api_key: Boolean(data.s2),
+            };
+          }
+        }
+      } catch (e) {
+        console.warn('[BYOK] /api/byok GET failed, falling back to local cache:', e);
+      }
+      // Fallback: local SecretStorage (legacy path; also used when the
+      // backend is unreachable so the UI still shows something sensible).
       const raw = await this.context.secrets.get(API_KEYS_SECRET);
       if (!raw) {
         return {
@@ -104,7 +142,6 @@ export class ChatHost {
           s2_api_key: false,
         };
       }
-
       try {
         const parsed = JSON.parse(raw) as {
           use_platform_keys?: boolean;
@@ -134,11 +171,57 @@ export class ChatHost {
       openai_api_key?: string;
       s2_api_key?: string;
     }): Promise<void> {
+      // Persist to the backend (authoritative — keys are encrypted with a
+      // per-user salt and used by the agent pipeline in the worker process).
+      // We still mirror a minimal flag to local SecretStorage so the UI can
+      // load instantly without a round-trip on first paint.
+      const token = await this._getToken();
+      if (token) {
+        try {
+          const resp = await fetch(`${this._byokApiBase()}/api/byok`, {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              use_platform_keys: payload.use_platform_keys,
+              // null means "leave as-is"; empty string means "delete".
+              // When switching to platform mode, we don't wipe the stored
+              // keys — the user might toggle back. The backend simply
+              // ignores them while use_platform_keys=true.
+              openai_api_key: payload.use_platform_keys
+                ? null
+                : (payload.openai_api_key ?? null),
+              anthropic_api_key: payload.use_platform_keys
+                ? null
+                : (payload.anthropic_api_key ?? null),
+              s2_api_key: payload.use_platform_keys
+                ? null
+                : (payload.s2_api_key ?? null),
+            }),
+          });
+          if (!resp.ok) {
+            const body = await resp.text();
+            console.warn('[BYOK] /api/byok POST failed:', resp.status, body.slice(0, 200));
+            throw new Error(`Save failed (${resp.status})`);
+          }
+        } catch (e) {
+          // Surface to the webview so the settings panel can show an error.
+          this._postToWebview({
+            type: 'keys_error',
+            message: `Could not save BYOK keys: ${(e as Error).message}`,
+          });
+          throw e;
+        }
+      }
+      // Local mirror — booleans+flag only, no raw keys (the DB is the
+      // source of truth; storing raw keys both places risks divergence).
       await this.context.secrets.store(API_KEYS_SECRET, JSON.stringify({
         use_platform_keys: payload.use_platform_keys,
-        anthropic_api_key: payload.use_platform_keys ? '' : (payload.anthropic_api_key ?? ''),
-        openai_api_key: payload.use_platform_keys ? '' : (payload.openai_api_key ?? ''),
-        s2_api_key: payload.use_platform_keys ? '' : (payload.s2_api_key ?? ''),
+        anthropic_api_key: '',
+        openai_api_key: '',
+        s2_api_key: '',
       }));
     }
 
@@ -1091,18 +1174,50 @@ export class ChatHost {
                   break;
                 }
 
+                case 'load_agent_models': {
+                  // Agent-model overrides persist across webview instances and
+                  // across editor-tab opens. globalState is the right scope
+                  // (extension-wide, survives reloads). Per-webview state via
+                  // vscode.getState() resets when a new chat tab opens.
+                  const stored = this.context.globalState.get<Record<string, string>>('noteweave.agentModels') || {};
+                  this._postToWebview({ type: 'agent_models_loaded', overrides: stored });
+                  break;
+                }
+
+                case 'save_agent_models': {
+                  const overrides = (msg.overrides && typeof msg.overrides === 'object') ? msg.overrides : {};
+                  await this.context.globalState.update('noteweave.agentModels', overrides);
+                  this._postToWebview({ type: 'agent_models_saved' });
+                  break;
+                }
+
                 case 'save_keys': {
-                  if (!msg.use_platform_keys && (!msg.anthropic_api_key || !msg.openai_api_key || !msg.s2_api_key)) {
-                    this._postToWebview({ type: 'keys_error', message: 'Fill API keys' });
+                  // BYOK is per-provider. Require at least one non-empty key
+                  // when switching off platform mode; the backend tolerates
+                  // missing providers (only the LLM call sites that hit a
+                  // provider without a key will surface a clean error).
+                  if (
+                    !msg.use_platform_keys
+                    && !msg.anthropic_api_key
+                    && !msg.openai_api_key
+                    && !msg.s2_api_key
+                  ) {
+                    this._postToWebview({ type: 'keys_error', message: 'Enter at least one API key, or keep platform keys enabled.' });
                     break;
                   }
-                  await this._saveApiKeys({
-                    use_platform_keys: Boolean(msg.use_platform_keys),
-                    anthropic_api_key: msg.anthropic_api_key,
-                    openai_api_key: msg.openai_api_key,
-                    s2_api_key: msg.s2_api_key,
-                  });
-                  this._postToWebview({ type: 'keys_saved' });
+                  try {
+                    await this._saveApiKeys({
+                      use_platform_keys: Boolean(msg.use_platform_keys),
+                      anthropic_api_key: msg.anthropic_api_key,
+                      openai_api_key: msg.openai_api_key,
+                      s2_api_key: msg.s2_api_key,
+                    });
+                    this._postToWebview({ type: 'keys_saved' });
+                  } catch (e) {
+                    // _saveApiKeys already posted a keys_error to the webview
+                    // on backend failure; just don't emit keys_saved on top.
+                    console.warn('[BYOK] save_keys failed:', e);
+                  }
                   break;
                 }
 
@@ -1615,6 +1730,29 @@ export class ChatHost {
             } else if ((msg as any).type === 'error') {
               track(this.context, 'pipeline_errored', { message: String((msg as any).message || '').slice(0, 200) });
             }
+            // BYOK key errors surface as a native popup with a "Open Settings"
+            // shortcut so the user can re-enter the bad key without hunting
+            // through the webview settings tree. The same event is forwarded
+            // to the webview below (so the settings panel can also show an
+            // inline indicator next to the offending provider).
+            if ((msg as any).type === 'byok_invalid_key' || (msg as any).type === 'byok_missing_key') {
+              const provider = String((msg as any).provider || 'API');
+              const isMissing = (msg as any).type === 'byok_missing_key';
+              const action = isMissing ? 'Add key' : 'Update key';
+              const text = isMissing
+                ? `Bring-Your-Own-Key is on but no ${provider} key is configured.`
+                : `Your ${provider} key was rejected by the provider.`;
+              vscode.window.showWarningMessage(text, action, 'Use platform keys').then(async (choice) => {
+                if (choice === action) {
+                  this._postToWebview({ type: 'open_settings', focus: `${provider}_key` });
+                } else if (choice === 'Use platform keys') {
+                  try {
+                    await this._saveApiKeys({ use_platform_keys: true });
+                    vscode.window.showInformationMessage('Switched to platform keys. Try your request again.');
+                  } catch { /* error already surfaced */ }
+                }
+              });
+            }
             // Mirror to the Pixel Lab panel (no-op when the panel is closed).
             try { PixelLabPanel.onAgentEvent(msg as any); } catch { /* never break the chat path */ }
             this._postToWebview(msg);
@@ -1868,19 +2006,31 @@ export class ChatHost {
         <label class="overlay-tile agent-model-row">
           <span class="agent-model-name">Scoping</span>
           <select id="model-scoping" class="agent-model-select">
-            <option value="gpt-5-nano">Fast (gpt-5-nano)</option>
-            <option value="gpt-5.4" selected>Balanced (gpt-5.4)</option>
-            <option value="gpt-5.5">Smart (gpt-5.5)</option>
-            <option value="claude-sonnet-4-6">Long-context (sonnet-4-6)</option>
+            <optgroup label="OpenAI">
+              <option value="gpt-5-nano">Fast (gpt-5-nano)</option>
+              <option value="gpt-5.4" selected>Balanced (gpt-5.4)</option>
+              <option value="gpt-5.5">Smart (gpt-5.5)</option>
+            </optgroup>
+            <optgroup label="Anthropic Claude">
+              <option value="claude-haiku-4-5">Fast (haiku-4-5)</option>
+              <option value="claude-sonnet-4-6">Long-context (sonnet-4-6)</option>
+              <option value="claude-opus-4-7">Smart (opus-4-7)</option>
+            </optgroup>
           </select>
         </label>
         <label class="overlay-tile agent-model-row">
           <span class="agent-model-name">Exploration</span>
           <select id="model-exploration" class="agent-model-select">
-            <option value="gpt-5-nano">Fast (gpt-5-nano)</option>
-            <option value="gpt-5.4" selected>Balanced (gpt-5.4)</option>
-            <option value="gpt-5.5">Smart (gpt-5.5)</option>
-            <option value="claude-sonnet-4-6">Long-context (sonnet-4-6)</option>
+            <optgroup label="OpenAI">
+              <option value="gpt-5-nano">Fast (gpt-5-nano)</option>
+              <option value="gpt-5.4" selected>Balanced (gpt-5.4)</option>
+              <option value="gpt-5.5">Smart (gpt-5.5)</option>
+            </optgroup>
+            <optgroup label="Anthropic Claude">
+              <option value="claude-haiku-4-5">Fast (haiku-4-5)</option>
+              <option value="claude-sonnet-4-6">Long-context (sonnet-4-6)</option>
+              <option value="claude-opus-4-7">Smart (opus-4-7)</option>
+            </optgroup>
           </select>
         </label>
         <div class="overlay-tile agent-model-row disabled">

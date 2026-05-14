@@ -168,7 +168,7 @@ def run_enhanced_two_pass(
     persona_override: str | None = None,
     pass2_on_chunk=None,
 ) -> dict[str, Any]:
-    from services.llm.llm_provider import LLMProvider
+    from services.llm.client import LLM
 
     import hashlib
 
@@ -178,16 +178,12 @@ def run_enhanced_two_pass(
     title = _extract_title(paper_json)
     paper_text = _flatten_paper_json(paper_json)
     output_dir = Path(output_dir)
-    api_key = _load_api_key(provider)
+    # _load_api_key still resolves provider-specific env vars; the new LLM
+    # class picks the key up from env/BYOK via require_key automatically.
+    _ = _load_api_key(provider)  # validate it's set (raises if missing)
     run_ts = datetime.now(timezone.utc).isoformat()
 
-    llm = LLMProvider(
-        provider=provider,
-        model=model,
-        api_key=api_key,
-        temperature=0.0,
-        max_tokens=max_tokens,
-    )
+    llm = LLM(model=model, temperature=0.0, max_tokens=max_tokens)
 
     # ── PASS 1: abstract only → persona ──────────────────────────────────────
     # If caller provided a domain-specific persona, skip Pass 1 entirely.
@@ -200,10 +196,10 @@ def run_enhanced_two_pass(
     else:
         logger.info("PASS 1 (abstract → persona) | hash=%s | model=%s/%s", paper_hash, provider, model)
         p1_user = PASS1_USER_TEMPLATE.format(title=title, abstract=abstract)
-        persona_text = llm.complete(
+        persona_text = llm.complete_sync(
             system=PASS1_SYSTEM,
             user=p1_user,
-            call_label="enhanced_two_pass_p1",
+            label="enhanced_two_pass_p1",
         )
         pass1_elapsed = round(time.time() - t0, 2)
         logger.info("PASS 1 done: %d chars in %.1fs", len(persona_text), pass1_elapsed)
@@ -233,10 +229,10 @@ def run_enhanced_two_pass(
     # the caller passes a callback — the webview gets the review materialize
     # live rather than a 15-20s blank wait. Use the continuation helper so
     # truncated reviews auto-resume until the [[END]] sentinel is emitted.
-    review_text = llm.complete_with_continuation(
+    review_text = llm.complete_with_continuation_sync(
         system=p2_system,
         user=p2_user,
-        call_label="enhanced_two_pass_p2",
+        label="enhanced_two_pass_p2",
         on_chunk=pass2_on_chunk if (pass2_on_chunk and callable(pass2_on_chunk)) else None,
     )
     pass2_elapsed = round(time.time() - t1, 2)

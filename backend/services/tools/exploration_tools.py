@@ -119,10 +119,10 @@ def search_papers_tool(agent_name: str) -> Tool:
             if preferred_venue:
                 venue_arg = str(preferred_venue).strip() or None
 
-        # Status line shown to the user. Internal routing details (pill, query)
-        # stay out of the chat surface — they show up in logs and the
-        # tool-call card already conveys what's happening visually.
-        await session.send_stream(agent_name, "\nSearching papers...\n")
+        # No status stream here — the tool-call row the webview renders on
+        # `action`/`tool_call` events already shows "Searching papers" with
+        # a spinner. Re-streaming the same status as assistant text causes
+        # a race with the goofy phrase rotator and double-flashes.
 
         from services.search.fusion import fusion_search
         from services.search.fusion.rerank import rerank_papers
@@ -166,12 +166,18 @@ def search_papers_tool(agent_name: str) -> Tool:
 
         session.state["found_papers"] = existing + new_papers
 
-        # Display (cap at 15 for chat readability)
-        lines = [f"Found {len(ranked)} papers via fusion ({len(new_papers)} new). Pill: {pill}."]
+        # Display (cap at 15 for chat readability).
+        # NOTE: this string is a *tool observation* the LLM consumes, then the
+        # LLM writes its own user-facing summary. We still keep the internal
+        # `domain` label (was "pill") and `sources` breakdown technical — they
+        # help the LLM contextualize results — but never use raw internal
+        # jargon ("Pill", "fusion", "providers") that could leak into the
+        # final user-facing reply.
+        lines = [f"Found {len(ranked)} papers ({len(new_papers)} new). Research domain: {pill}."]
         by_source: dict[str, int] = {}
         for d in all_current:
             by_source[d.get("source") or "?"] = by_source.get(d.get("source") or "?", 0) + 1
-        lines.append("Providers: " + ", ".join(f"{k}={v}" for k, v in sorted(by_source.items())))
+        lines.append("Sources: " + ", ".join(f"{k}={v}" for k, v in sorted(by_source.items())))
         lines.append("")
         for i, d in enumerate(all_current[:15], 1):
             year = d.get("year") or "?"
@@ -905,18 +911,29 @@ def write_instructions_tool(agent_name: str) -> Tool:
         # Call recommender
         try:
             from services.recommender.engine import RecommenderEngine
-            from services.llm.llm_provider import LLMProvider
+            from services.llm.client import LLM
             from services.llm.config import load_config as _load_app_config
 
             app_config = _load_app_config()
-            provider = LLMProvider.from_config(app_config, app_config.recommendation.llm)
-            engine = RecommenderEngine(provider)
+            rec_llm_cfg = app_config.recommendation.llm
+            from core.byok_context import pick_infra_model as _pim
+            llm = LLM(
+                model=_pim(rec_llm_cfg.model),
+                temperature=rec_llm_cfg.temperature,
+                max_tokens=rec_llm_cfg.max_tokens,
+            )
+            engine = RecommenderEngine(llm)
 
             session_id = str(uuid.uuid4())
             loop = asyncio.get_event_loop()
+            # Carry ContextVars (Portkey trace_id, BYOK keys) across the
+            # threadpool — the recommender makes multiple LLM calls and
+            # we want them grouped under the chat's trace.
+            import contextvars
+            _ctx = contextvars.copy_context()
             result = await loop.run_in_executor(
                 None,
-                functools.partial(
+                lambda: _ctx.run(
                     engine.recommend,
                     brief_text,
                     papers_for_rec,
@@ -1012,9 +1029,11 @@ async def _fallback_instructions(
     session, brief_text: str, papers: list, agent_name: str
 ) -> str:
     """Fallback: generate instructions via direct LLM call if recommender fails."""
-    from utils.llm_utils import llm_response
+    from services.llm.client import LLM
+    from utils.llm_utils import GENERAL_MODEL
+    from core.byok_context import pick_infra_model
 
-    await session.send_stream(agent_name, "Using LLM fallback for plan generation...\n")
+    await session.send_stream(agent_name, "Drafting an experimental plan...\n")
 
     paper_summaries = []
     for p in papers:
@@ -1041,9 +1060,10 @@ Generate a comprehensive experimental plan in Markdown with:
 7. Timeline
 """
 
-    plan, _ = await llm_response(
-        prompt,
-        "You are a research planning expert. Generate actionable experimental plans.",
+    plan = await LLM(pick_infra_model(GENERAL_MODEL)).complete(
+        system="You are a research planning expert. Generate actionable experimental plans.",
+        user=prompt,
+        label="exploration.fallback_instructions",
     )
     return plan
 
@@ -1278,26 +1298,93 @@ def search_papers_v2_tool(agent_name: str) -> Tool:
         pill = (pill or "").strip() or session.state.get("current_pill", "") or "general"
         session.state["current_pill"] = pill
 
-        # Backend routing detail (which provider serves the request) stays
-        # internal — surface the same generic status line as fusion_search so
-        # users see one consistent "Searching papers..." pill regardless of
-        # which v2 backend handled it.
-        await session.send_stream(agent_name, "\nSearching papers...\n")
+        # No status stream — the tool-call row already shows "Searching
+        # papers" with a spinner. (Backend routing details which provider
+        # serves the request stay internal anyway.)
 
         from services.search.paperclip_router import plan_query, split_plans
         from services.search import paperclip_client
+        from services.search.config import load_config as _load_search_cfg
+        from services.search.models import ResearchBrief
+        from services.search.query_generator import generate_queries
         from services.tools.web import _tavily_general
 
-        # 1. Plan
+        # 1a. MECE expansion: turn the raw user query into up to 8 typed
+        # sub-queries (method / dataset / metric / contrarian / etc.) using
+        # the research-strategy prompt at
+        # services.agents.prompts.search.query_generator. Each sub-query
+        # then goes through paperclip_router separately, dramatically
+        # widening coverage compared to a single-shot plan_query call.
+        #
+        # Wrap the freeform user query in a thin ResearchBrief — the
+        # query_generator just reads system_description for ideation, so
+        # the other fields can stay "unspecified". On failure, fall back
+        # to the raw query so search still works.
+        brief = ResearchBrief(
+            system_description=query,
+            primary_metric="unspecified",
+            current_value=0.0,
+            target_value=0.0,
+            dataset="unspecified",
+            tried_so_far="unspecified",
+            prior_results="unspecified",
+            hardware="unspecified",
+            timeline_days=0,
+            failure_condition="unspecified",
+        )
         try:
-            plans, rationale = await plan_query(query)
+            search_cfg = _load_search_cfg()
+            loop = asyncio.get_event_loop()
+            # Capture the worker's ContextVar state BEFORE crossing the
+            # threadpool boundary. asyncio's run_in_executor doesn't carry
+            # context across; without this snapshot the executor thread
+            # sees empty ContextVars and Portkey would mint a fresh
+            # trace_id per generate_queries call (separating the MECE
+            # expansion trace from the rest of the chat session).
+            import contextvars
+            _ctx = contextvars.copy_context()
+            mece_queries = await loop.run_in_executor(
+                None,
+                lambda: _ctx.run(generate_queries, brief, search_cfg),
+            )
+            expanded = [q.text for q in mece_queries if q.text.strip()]
+            if not expanded:
+                expanded = [query]
         except Exception as e:
-            logger.exception("paperclip router failed")
+            logger.warning(
+                "[search_papers_v2] query_generator failed (%s); falling back to raw query",
+                e,
+            )
+            expanded = [query]
+
+        # 1b. Route each expanded query through paperclip_router and
+        # fan out all plans concurrently. paperclip_router itself emits
+        # up to 3 plans per query, so 8 expanded queries × 3 plans = up
+        # to 24 parallel search/lookup/web ops in the worst case.
+        try:
+            router_outputs = await asyncio.gather(
+                *[plan_query(q) for q in expanded],
+                return_exceptions=True,
+            )
+        except Exception as e:
+            logger.exception("paperclip router fan-out failed")
             return f"Error: paperclip router failed ({e.__class__.__name__}: {e})"
+
+        plans: list[dict] = []
+        rationales: list[str] = []
+        for q, out in zip(expanded, router_outputs):
+            if isinstance(out, Exception):
+                logger.warning("[search_papers_v2] plan_query(%r) failed: %s", q, out)
+                continue
+            sub_plans, sub_rationale = out
+            plans.extend(sub_plans)
+            if sub_rationale:
+                rationales.append(f"[{q[:60]}] {sub_rationale}")
+        rationale = " | ".join(rationales)
         paperclip_plans, web_plans = split_plans(plans)
         logger.info(
-            "[search_papers_v2] q=%r paperclip_plans=%d web_plans=%d rationale=%s",
-            query, len(paperclip_plans), len(web_plans), rationale,
+            "[search_papers_v2] q=%r expanded=%d paperclip_plans=%d web_plans=%d",
+            query, len(expanded), len(paperclip_plans), len(web_plans),
         )
 
         # Honor caller-supplied limit on each plan
@@ -1357,6 +1444,35 @@ def search_papers_v2_tool(agent_name: str) -> Tool:
                 continue
             seen.add(k)
             merged.append(d)
+
+        # 3b. LLM rerank. Paperclip's RRF math rewards papers that match
+        # MULTIPLE sub-queries — which penalizes precision papers that
+        # only one sub-query angle surfaces. The LLM rerank applies a
+        # semantic-fit pass over the top 40 RRF-merged candidates so that
+        # a paper titled e.g. "Real-Time Detection of X" beats a generic
+        # survey of X that scored higher in RRF only because three
+        # paraphrase queries all picked it up.
+        if len(merged) >= 3:
+            try:
+                from services.search.fusion.rerank import rerank_papers
+                # rerank reads `publication_year` from the schema; our
+                # found_dict shape uses `year`. Adapt in place for the
+                # rerank call (does not mutate the persistence layer).
+                rerank_in: list[dict] = []
+                for d in merged:
+                    view = dict(d)
+                    view.setdefault("publication_year", d.get("year"))
+                    rerank_in.append(view)
+                ranked = await rerank_papers(query, rerank_in, pill=pill)
+                # rerank returns the same dicts (with publication_year
+                # added). Strip that extra key before persisting so
+                # found_papers stays clean.
+                merged = []
+                for d in ranked:
+                    d.pop("publication_year", None)
+                    merged.append(d)
+            except Exception as e:
+                logger.warning("[search_papers_v2] rerank failed (%s); keeping RRF order", e)
 
         if not merged:
             err = paperclip_client.last_error()

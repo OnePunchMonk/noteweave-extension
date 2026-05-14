@@ -2076,9 +2076,33 @@ body[data-vscode-theme-kind="vscode-light"] .msg-body.formatted-answer .file-pat
     letter-spacing: 0.01em;
 }
 
-/* Hide active (Saving) tool blocks, only show done (Saved) */
+/* Active-tool pulse: reuses the streaming card's spinner+pill shell.
+   Drop the streaming card's bottom margin so the row fits tool-row
+   spacing, and slightly soften the spinner so it doesn't dominate a
+   small row. The rotator JS swaps the inner text via the goofy-pill
+   crossfade so this row visually matches "Rizzing…" on the assistant
+   card during streaming. */
+.answer-status-stack.nw-tool-pulse {
+    margin-bottom: 0;
+}
+
+/* Hide active (Saving) tool blocks for noisy file ops, only show done.
+   But research-flow tools (search/download/analyze) take many seconds
+   and need to be visible while running, otherwise the chat looks frozen
+   during a long search. */
 .nw-tool:not(.done) {
     display: none;
+}
+.nw-tool:not(.done)[data-tool="search_papers"],
+.nw-tool:not(.done)[data-tool="search_papers_v2"],
+.nw-tool:not(.done)[data-tool="search_datasets"],
+.nw-tool:not(.done)[data-tool="download_and_read"],
+.nw-tool:not(.done)[data-tool="deep_analysis"],
+.nw-tool:not(.done)[data-tool="deep_analysis_batch"],
+.nw-tool:not(.done)[data-tool="write_instructions"],
+.nw-tool:not(.done)[data-tool="read_url"],
+.nw-tool:not(.done)[data-tool="read_doc"] {
+    display: block;
 }
 
 /* File / command pill (paths only — not .nw-cmd-pill) use cool accent + medium mono */

@@ -97,6 +97,10 @@ class ReACTAgent:
         self._history_turns: list[dict] = []
         self._history_summary: str = ""
         self._user_instruction: str = ""
+        # Pinned by compact_history on first non-trivial user message and
+        # forwarded through every turn afterwards so the model can always
+        # re-anchor on the user's actual goal even after deep compaction.
+        self._original_problem: str = ""
 
         # Per-agent model override. The frontend settings panel writes
         # `model_overrides: {scoping: "gpt-5.4", exploration: "gpt-5.5", ...}`
@@ -433,7 +437,7 @@ class ReACTAgent:
         # plain message if we have nothing buffered.
         last_text = (self.session.state.get("_last_agent_text") or "").strip()
         msg = (
-            f"You've hit your plan's token limit ({used:,} / {limit:,}). "
+            f"Token limit exceeded. "
             "I'm stopping here so you don't get billed for more."
         )
         if last_text:
@@ -447,6 +451,19 @@ class ReACTAgent:
             pass
 
         return AgentResult(output={"text": msg, "token_limit_exhausted": True})
+
+    def _chat_turn_count(self) -> int:
+        """Return the number of user/assistant pairs in the current chat.
+
+        Used by the context-meter blending (turn-count signal). Reads the
+        Redis-backed chat history capped at 100 entries — only counts user
+        messages since each user message implies a paired assistant reply.
+        """
+        try:
+            hist = self.session.store.load_chat_history(max_turns=100)
+            return sum(1 for t in hist if (t.get("role") == "user"))
+        except Exception:
+            return 0
 
     # ── Context-usage meter + compaction trigger ─────────────────────────────
 
@@ -468,6 +485,7 @@ class ReACTAgent:
             COMPACT_AT_FRACTION,
             effective_context_limit_for_model,
         )
+        from utils.compaction import KEEP_RECENT_TURNS
 
         used = int(input_tokens or 0)
         if used <= 0:
@@ -475,40 +493,55 @@ class ReACTAgent:
 
         limit = effective_context_limit_for_model(model)
 
-        # Track session-level rolling input usage. Per-call input counts are
-        # not cumulative — each LLM call sees only the prompt sent for that
-        # call. We treat the most recent input_tokens as the meter value
-        # because that's literally what's sitting in the model's context
-        # right now. (After compaction, the next call's input_tokens will
-        # drop because the prompt got shorter.)
+        # Turn-count meter: even when token usage is far below the model's
+        # context ceiling, the UI should reflect "compaction is imminent"
+        # once the conversation has grown past KEEP_RECENT_TURNS. We
+        # blend a turn-count-derived percentage with the token-based one
+        # and pick whichever is higher so the ring fills smoothly as a
+        # chat lengthens. At KEEP_RECENT_TURNS the turn meter reads
+        # COMPACT_AT_FRACTION (matches when compaction would trigger).
+        try:
+            turn_count = self._chat_turn_count()
+        except Exception:
+            turn_count = 0
+        turn_pct_used = 0
+        if turn_count > 0:
+            # Linear ramp: 0 turns = 0%, KEEP_RECENT_TURNS turns =
+            # COMPACT_AT_FRACTION * 100%, capped at 100% beyond.
+            turn_pct = min(
+                1.0,
+                (turn_count / max(1, KEEP_RECENT_TURNS)) * COMPACT_AT_FRACTION,
+            )
+            turn_pct_used = int(turn_pct * limit)
+        # Use the larger of the two signals as the visible "tokens_used"
+        # so the ring shows whichever cap is closer (turns or tokens).
+        meter_used = max(used, turn_pct_used)
+
         try:
             await self.session.send_context_usage(
-                tokens_used=used, tokens_limit=limit,
+                tokens_used=meter_used, tokens_limit=limit,
             )
         except Exception:
             pass
 
-        # Trigger compaction when we cross the threshold. Idempotent — the
-        # compactor reads current history every time, so if this races with
-        # another trigger it just re-summarizes.
+        # Token-based intra-loop compaction: fires within a single ReACT
+        # iteration when the agent's tool calls have ballooned the prompt
+        # past COMPACT_AT_FRACTION of the effective ceiling. This is the
+        # fallback for runaway loops; the primary turn-count compaction
+        # runs in pipeline.run_pipeline before this agent ever loads.
         if used >= int(limit * COMPACT_AT_FRACTION):
-            # Avoid back-to-back compaction on every call once over threshold —
-            # only compact if we've added meaningful new content since the last
-            # one (≥10K input tokens).
             last_at = int(self.session.state.get("history_summary_at_tokens", 0) or 0)
             if used - last_at < 10_000:
                 return
             try:
                 await self.session.send_context_usage(
-                    tokens_used=used, tokens_limit=limit, compacting=True,
+                    tokens_used=meter_used, tokens_limit=limit, compacting=True,
                 )
                 from utils.compaction import compact_history
                 summary = await compact_history(self.session)
                 if summary:
                     self.session.state["history_summary_at_tokens"] = used
-                    # After compaction, the meter shows the post-compaction
-                    # estimate (summary + 2 recent turns). Best-effort guess
-                    # — accurate count comes on the next real LLM call.
+                    # Post-compaction estimate: summary + recent turns.
                     estimate = max(2_000, len(summary) // 4 + 4_000)
                     await self.session.send_context_usage(
                         tokens_used=estimate, tokens_limit=limit,
@@ -520,7 +553,6 @@ class ReACTAgent:
 
     async def _run_openai(self, task: str) -> AgentResult:
         import asyncio
-        from utils.llm_utils import _openai_client, _resolve_key
         # Resolve once: per-agent override wins, otherwise the module default.
         model_id = self.model_id or GENERAL_MODEL
 
@@ -530,13 +562,24 @@ class ReACTAgent:
         messages: list[dict] = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
-        # Seed multi-turn history so the model sees real user/assistant
-        # alternation. If pipeline passed a compaction summary, fold it in
-        # as a system note before the prior turns.
+        # Pinned original problem — survives every compaction so the model
+        # can re-anchor on the user's actual goal regardless of summary
+        # drift. Cheap (~30-200 tokens) and only emitted when set.
+        if self._original_problem:
+            messages.append({
+                "role": "system",
+                "content": (
+                    "The user's original problem statement (pinned across "
+                    f"the whole conversation):\n{self._original_problem}"
+                ),
+            })
+        # Compaction summary — covers everything older than the last few
+        # turns. Folded in as a system note before the prior turns so the
+        # model treats it as background, not as a user message.
         if self._history_summary:
             messages.append({
                 "role": "system",
-                "content": f"Summary of earlier turns: {self._history_summary}",
+                "content": f"Summary of older turns:\n{self._history_summary}",
             })
         for turn in self._history_turns:
             role = turn.get("role")
@@ -545,9 +588,6 @@ class ReACTAgent:
                 continue
             messages.append({"role": role, "content": content})
         messages.append({"role": "user", "content": task})
-
-        api_key = _resolve_key("OPENAI_API_KEY")
-        loop = asyncio.get_event_loop()
 
         for i in range(self.max_iterations):
             # Check cancellation before each LLM call
@@ -607,131 +647,61 @@ class ReACTAgent:
                 else "auto"
             )
 
-            # ── Streaming request ───────────────────────────────────────────
-            # Use stream=True so the webview can render text token-by-token
-            # via the `stream` WS event type. Tool-call fragments arrive
-            # interleaved with text deltas; we buffer them and only invoke
-            # tools after the stream closes.
-            #
-            # gpt-5 / gpt-5-mini / gpt-5-nano / gpt-5.5 reject any non-default
-            # temperature ("Unsupported value: 'temperature' does not support
-            # 0.7 with this model"). Pass it conditionally.
-            from utils.llm_utils import supports_custom_temperature
-            include_temp = supports_custom_temperature(model_id)
+            # ── Streaming request via the unified LLM client ─────────────
+            # LLM.stream_with_tools encapsulates: Portkey headers, BYOK key
+            # resolution, retry-on-connect, mid-stream cancellation (via the
+            # cancel_check predicate), text-delta callback (send_stream),
+            # tool_call buffering, usage capture. It returns a ToolStreamResult
+            # with .text, .tool_uses (id/name/input), .stop_reason, .usage,
+            # .cancelled, .elapsed_ms.
+            from services.llm.client import LLM
 
-            # Snapshot Portkey trace headers HERE, in the async coroutine,
-            # before submitting _open_stream to run_in_executor. Python's
-            # loop.run_in_executor does NOT propagate ContextVars to the
-            # worker thread — if we called portkey_extra_headers() inside
-            # _open_stream we'd read defaults (empty trace_id) and Portkey
-            # would mint a fresh UUID per call instead of grouping under our
-            # chat session_id.
-            from core.portkey import portkey_extra_headers as _pk_headers_fn
-            _pk_headers = _pk_headers_fn()
-
-            def _open_stream(msgs=messages, tc=tool_choice, pk_headers=_pk_headers):
-                import time
-                client = _openai_client(api_key)
-                last_err = None
-                for attempt in range(5):
-                    try:
-                        kwargs: dict = dict(
-                            model=model_id, messages=msgs,
-                            tools=tools_schema, tool_choice=tc,
-                            stream=True,
-                            stream_options={"include_usage": True},
-                        )
-                        if include_temp:
-                            kwargs["temperature"] = 0.7
-                        if pk_headers:
-                            kwargs["extra_headers"] = pk_headers
-                        return client.chat.completions.create(**kwargs)
-                    except Exception as e:
-                        last_err = e
-                        if attempt < 4:
-                            time.sleep(2 ** attempt)
-                raise last_err
+            async def _on_text(delta: str) -> None:
+                try:
+                    await self.session.send_stream(self.name, delta)
+                except Exception:
+                    pass
 
             llm_started = time.monotonic()
-            stream = await loop.run_in_executor(None, _open_stream)
+            try:
+                tsr = await LLM(model_id, temperature=0.7).stream_with_tools(
+                    system=system_prompt,
+                    # stream_with_tools prepends system itself for OpenAI,
+                    # so feed it our message tail (everything after system).
+                    messages=[m for m in messages if m.get("role") != "system"],
+                    tools=tools_schema,
+                    tool_choice=tool_choice,
+                    on_text_chunk=_on_text,
+                    cancel_check=lambda: self.session.store.is_cancelled(),
+                    label=f"agent:{self.name}",
+                )
+            except Exception as e:
+                # The helper has already retried — surface failure.
+                raise
 
-            # Drain the stream on the worker loop. We send each content
-            # delta to the webview with send_stream so the user sees tokens
-            # materialize live. We intentionally do NOT send a final
-            # send_thought with the full text — the webview's finalizeStream
-            # (fired by the next `action` / `thought` / `done` event) already
-            # commits the streamed content to history as an 'agent' entry.
-            accumulated_content = ""
-            accumulated_tool_calls: dict[int, dict] = {}   # index → {id, name, arguments}
-            finish_reason: str | None = None
-            usage_data = None
+            if tsr.cancelled:
+                log.info("agent.stream_cancelled", agent=self.name, provider="openai")
+                return AgentResult(output="Pipeline stopped by user.", error="")
 
-            def _drain_chunk(chunk):
-                """Extract fields from one stream chunk (runs in executor)."""
-                return chunk
+            accumulated_content = tsr.text
+            finish_reason = tsr.stop_reason or None
+            # Map back to the (idx → slot) shape the rest of the loop expects.
+            accumulated_tool_calls: dict[int, dict] = {}
+            for idx, tu in enumerate(tsr.tool_uses):
+                accumulated_tool_calls[idx] = {
+                    "id": tu["id"],
+                    "name": tu["name"],
+                    "arguments": json.dumps(tu["input"]) if tu["input"] else "{}",
+                }
+            # Reassemble a usage-like object for the downstream logger.
+            class _UsageView:
+                def __init__(self, d):
+                    self.prompt_tokens = d.get("prompt_tokens")
+                    self.completion_tokens = d.get("completion_tokens")
+                    self.total_tokens = d.get("total_tokens")
+            usage_data = _UsageView(tsr.usage) if any(tsr.usage.values()) else None
 
-            # The OpenAI SDK's stream iterator is sync; iterate it on the
-            # executor to avoid blocking the event loop.
-            def _next_chunk(it):
-                try:
-                    return next(it), False
-                except StopIteration:
-                    return None, True
-
-            stream_iter = iter(stream)
-            while True:
-                # Mid-stream cancellation. Without this Stop only takes
-                # effect at iteration boundaries, which can be 30+ seconds
-                # away on a long answer. Closing the iterator drops the
-                # underlying HTTP connection.
-                if self.session.store.is_cancelled():
-                    log.info("agent.stream_cancelled", agent=self.name, provider="openai")
-                    try:
-                        stream.close()
-                    except Exception:
-                        pass
-                    return AgentResult(output="Pipeline stopped by user.", error="")
-                chunk, done = await loop.run_in_executor(None, _next_chunk, stream_iter)
-                if done:
-                    break
-                if chunk is None:
-                    continue
-
-                # Some final chunks (the usage-only terminator) carry no choices.
-                if chunk.usage:
-                    usage_data = chunk.usage
-                if not chunk.choices:
-                    continue
-                ch = chunk.choices[0]
-                delta = ch.delta
-                if getattr(ch, "finish_reason", None):
-                    finish_reason = ch.finish_reason
-
-                # Text delta — stream straight to the user
-                if delta and delta.content:
-                    accumulated_content += delta.content
-                    try:
-                        await self.session.send_stream(self.name, delta.content)
-                    except Exception:
-                        pass
-
-                # Tool-call deltas are delivered piecewise. Buffer per index.
-                if delta and delta.tool_calls:
-                    for tc_delta in delta.tool_calls:
-                        idx = tc_delta.index
-                        slot = accumulated_tool_calls.setdefault(idx, {
-                            "id": None, "name": None, "arguments": "",
-                        })
-                        if tc_delta.id:
-                            slot["id"] = tc_delta.id
-                        fn = getattr(tc_delta, "function", None)
-                        if fn:
-                            if fn.name:
-                                slot["name"] = fn.name
-                            if fn.arguments:
-                                slot["arguments"] += fn.arguments
-
-            llm_ms = int((time.monotonic() - llm_started) * 1000)
+            llm_ms = tsr.elapsed_ms
 
             # Log token usage (include_usage gives us a final usage chunk)
             if usage_data:
@@ -994,32 +964,33 @@ class ReACTAgent:
 
     async def _run_anthropic(self, task: str) -> AgentResult:
         import asyncio
-        import anthropic
-        from utils.llm_utils import _resolve_key
         # Per-agent override wins, otherwise default Sonnet 4.6.
         model_id = self.model_id or CODING_MODEL
 
         system_prompt = self._build_system_prompt()
+        # Pinned context (original problem + compaction summary) goes into
+        # the top-level system kwarg rather than the messages list — Anthropic
+        # accepts a single system string and keeping these out of `messages`
+        # preserves clean user/assistant alternation. Both are optional; only
+        # included when set.
+        if self._original_problem:
+            system_prompt = (
+                system_prompt
+                + "\n\n## The user's original problem (pinned across the conversation)\n"
+                + self._original_problem
+            )
+        if self._history_summary:
+            system_prompt = (
+                system_prompt
+                + "\n\n## Summary of older turns\n"
+                + self._history_summary
+            )
         tools_schema = self._anthropic_tools()
 
         # Seed messages with prior turns for true multi-turn alternation.
         # Anthropic requires alternating user/assistant; the pipeline's
-        # _build_history_context already preserves that order. If we have
-        # a compaction summary, prepend it as a synthetic user note so the
-        # earliest preserved role is still `user`.
+        # _build_history_context already preserves that order.
         messages: list[dict] = []
-        if self._history_summary:
-            messages.append({
-                "role": "user",
-                "content": [{
-                    "type": "text",
-                    "text": f"[summary of earlier turns]: {self._history_summary}",
-                }],
-            })
-            messages.append({
-                "role": "assistant",
-                "content": [{"type": "text", "text": "Understood — continuing from there."}],
-            })
         for turn in self._history_turns:
             role = turn.get("role")
             content = (turn.get("content") or "").strip()
@@ -1046,14 +1017,17 @@ class ReACTAgent:
         else:
             messages.append({"role": "user", "content": task})
 
-        api_key = _resolve_key("ANTHROPIC_API_KEY")
-        client = anthropic.AsyncAnthropic(api_key=api_key)
 
         for i in range(self.max_iterations):
             # Check cancellation before each LLM call
             if self.session.store.is_cancelled():
                 log.info("agent.cancelled", agent=self.name)
                 return AgentResult(output="Pipeline stopped by user.", error="")
+
+            # Tag Portkey metadata with this agent + iteration so the
+            # dashboard can filter Claude calls by which agent made them.
+            from core.portkey_context import push_metadata
+            push_metadata(agent=self.name, iteration=i)
 
             # Per-user token budget — primary stop signal. Iteration cap is
             # only a safety net for users with unlimited budgets. Polled every
@@ -1094,77 +1068,57 @@ class ReACTAgent:
                 else {"type": "auto"}
             )
 
-            # ── Streaming request ───────────────────────────────────────────
-            # Anthropic's SDK exposes `messages.stream()`. We iterate text
-            # deltas live to send_stream, and buffer tool_use input deltas
-            # for the post-stream tool execution branch.
-            last_err = None
-            llm_started = time.monotonic()
+            # ── Streaming request via the unified LLM client ─────────────
+            # LLM.stream_with_tools handles Portkey routing, BYOK keys,
+            # retry-on-connect, mid-stream cancellation, and live text
+            # callbacks. Anthropic's content blocks (text + tool_use) come
+            # back fully parsed as `tool_uses` items; we rebuild the local
+            # `assistant_content` list in the shape the downstream loop
+            # already expects.
+            from services.llm.client import LLM
 
-            assistant_content: list[dict] = []
-            tool_uses: list = []
-            stop_reason: str | None = None
-            input_tokens = 0
-            output_tokens = 0
-
-            for attempt in range(5):
+            async def _on_text_anth(delta: str) -> None:
                 try:
-                    assistant_content = []
-                    tool_uses = []
-                    stop_reason = None
+                    await self.session.send_stream(self.name, delta)
+                except Exception:
+                    pass
 
-                    async with client.messages.stream(
-                        model=model_id,
-                        max_tokens=16384,
-                        system=system_prompt,
-                        messages=messages,
-                        tools=tools_schema,
-                        tool_choice=tool_choice,
-                        temperature=0.7,
-                    ) as stream:
-                        async for event in stream:
-                            # Mid-stream cancellation — exit the async-for
-                            # so the context manager closes the connection.
-                            if self.session.store.is_cancelled():
-                                log.info("agent.stream_cancelled", agent=self.name, provider="anthropic")
-                                return AgentResult(output="Pipeline stopped by user.", error="")
-                            # content_block_delta events carry text / input_json fragments
-                            if event.type == "content_block_delta":
-                                delta = event.delta
-                                if getattr(delta, "type", "") == "text_delta" and delta.text:
-                                    try:
-                                        await self.session.send_stream(self.name, delta.text)
-                                    except Exception:
-                                        pass
+            llm_started = time.monotonic()
+            tsr = await LLM(model_id, temperature=0.7, max_tokens=16384).stream_with_tools(
+                system=system_prompt,
+                messages=messages,
+                tools=tools_schema,
+                tool_choice=tool_choice,
+                on_text_chunk=_on_text_anth,
+                cancel_check=lambda: self.session.store.is_cancelled(),
+                label=f"agent:{self.name}",
+            )
+            if tsr.cancelled:
+                log.info("agent.stream_cancelled", agent=self.name, provider="anthropic")
+                return AgentResult(output="Pipeline stopped by user.", error="")
 
-                        final_msg = await stream.get_final_message()
-                        stop_reason = final_msg.stop_reason
-                        if final_msg.usage:
-                            input_tokens = final_msg.usage.input_tokens or 0
-                            output_tokens = final_msg.usage.output_tokens or 0
-                        # Rebuild the same assistant_content + tool_uses
-                        # structure the old non-streaming path produced.
-                        for block in final_msg.content:
-                            if block.type == "text" and block.text:
-                                assistant_content.append({"type": "text", "text": block.text})
-                            elif block.type == "tool_use":
-                                assistant_content.append({
-                                    "type": "tool_use",
-                                    "id": block.id,
-                                    "name": block.name,
-                                    "input": block.input,
-                                })
-                                tool_uses.append(block)
-                    break
-                except (anthropic.APIConnectionError, anthropic.APITimeoutError) as e:
-                    last_err = e
-                    if attempt < 4:
-                        await asyncio.sleep(2 ** attempt)
-            else:
-                if last_err:
-                    raise last_err
-
-            llm_ms = int((time.monotonic() - llm_started) * 1000)
+            # Reconstruct assistant_content in Anthropic's block shape so the
+            # tool-execution branch below can keep iterating it the same way.
+            assistant_content: list[dict] = []
+            if tsr.text:
+                assistant_content.append({"type": "text", "text": tsr.text})
+            # `tool_uses` here is a plain list of {id, name, input} dicts —
+            # downstream code reads tu.id / tu.name / tu.input, so we wrap
+            # each as a SimpleNamespace.
+            from types import SimpleNamespace
+            tool_uses: list = []
+            for tu in tsr.tool_uses:
+                assistant_content.append({
+                    "type": "tool_use",
+                    "id": tu["id"],
+                    "name": tu["name"],
+                    "input": tu["input"],
+                })
+                tool_uses.append(SimpleNamespace(id=tu["id"], name=tu["name"], input=tu["input"]))
+            stop_reason = tsr.stop_reason
+            input_tokens = tsr.usage.get("prompt_tokens") or 0
+            output_tokens = tsr.usage.get("completion_tokens") or 0
+            llm_ms = tsr.elapsed_ms
 
             # Log token usage
             if input_tokens or output_tokens:
@@ -1310,7 +1264,15 @@ class ReACTAgent:
         self._history_turns: list[dict] = ctx.get("_history_turns") or []
         self._history_summary: str = (ctx.get("_history_summary") or "").strip()
         self._user_instruction: str = (ctx.get("_user_instruction") or "").strip()
+        self._original_problem: str = (ctx.get("_original_problem") or "").strip()
 
+        # Publish the agent's chosen model into a ContextVar so infra helpers
+        # (rerank, query_generator, plan_query, chat_title, etc.) called from
+        # this agent's call stack inherit it. Falls back to GENERAL/CODING in
+        # pick_infra_model when unset.
+        from core.byok_context import set_agent_model, reset_agent_model
+        _active_model = self.model_id or (CODING_MODEL if self.enable_write_file else GENERAL_MODEL)
+        _agent_model_token = set_agent_model(_active_model)
         try:
             if self.llm_provider == "anthropic":
                 result = await self._run_anthropic(task)
@@ -1320,6 +1282,7 @@ class ReACTAgent:
             log.exception("agent.exception", agent=self.name)
             raise
         finally:
+            reset_agent_model(_agent_model_token)
             duration_ms = int((time.monotonic() - started) * 1000)
 
         log.info(

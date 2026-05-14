@@ -58,7 +58,6 @@ from typing import Any, Dict, List, Optional
 
 from .config import RecommendationConfig, SearchConfig
 from .download_manager import DownloadManager
-from .llm_client import LLMClient
 from .models import PaperRecord, ResearchBrief
 
 logger = logging.getLogger(__name__)
@@ -74,7 +73,7 @@ try:
     if str(_BL) not in _sys.path:
         _sys.path.insert(0, str(_BL))
     from recommender.engine import RecommenderEngine as _NewEngine
-    from services.llm.llm_provider import LLMProvider as _LLMProvider
+    from services.llm.client import LLM as _LLM
     from services.llm.config import load_config as _load_core_config
     _USE_NEW_ENGINE = True
 except ImportError:
@@ -176,7 +175,12 @@ class Recommender:
     ) -> Optional[Path]:
         """Use the new RecommenderEngine with core.LLMProvider."""
         app_config = _load_core_config()
-        llm = _LLMProvider.from_config(app_config, app_config.recommendation.llm)
+        rec_cfg = app_config.recommendation.llm
+        llm = _LLM(
+            model=rec_cfg.model,
+            temperature=rec_cfg.temperature,
+            max_tokens=rec_cfg.max_tokens,
+        )
         engine = _NewEngine(llm)
 
         # Load analyses and build paper dicts
@@ -324,7 +328,9 @@ class Recommender:
         rankings: List[Dict[str, Any]] = []
         for attempt in range(3):
             try:
-                raw = client.complete(_RANK_SYSTEM_PROMPT, user_msg)
+                raw = client.complete_sync(
+                    system=_RANK_SYSTEM_PROMPT, user=user_msg, label="search.recommend.rank",
+                )
                 rankings = self._parse_rankings(raw, len(papers))
                 break
             except (json.JSONDecodeError, KeyError, ValueError) as e:
@@ -429,7 +435,9 @@ class Recommender:
         )
 
         try:
-            markdown = client.complete(_PLAN_SYSTEM_PROMPT, user_msg)
+            markdown = client.complete_sync(
+                system=_PLAN_SYSTEM_PROMPT, user=user_msg, label="search.recommend.plan",
+            )
             if markdown:
                 return markdown
             logger.error("Plan generation returned empty response.")
@@ -442,12 +450,11 @@ class Recommender:
     # Helpers
     # ------------------------------------------------------------------
 
-    def _make_client(self) -> LLMClient:
+    def _make_client(self):
         """Create an LLM client from recommendation config."""
-        return LLMClient(
-            provider=self._rec_cfg.provider,
+        from services.llm.client import LLM
+        return LLM(
             model=self._rec_cfg.model,
-            api_key=self._pick_key(),
             temperature=self._rec_cfg.temperature,
             max_tokens=self._rec_cfg.max_tokens,
         )

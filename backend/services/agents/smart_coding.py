@@ -39,7 +39,9 @@ from services.agents.prompts.execution import (
 )
 from services.agents.types import Tool
 from services.tools.common import ask_user_tool
-from utils.llm_utils import llm_structured, llm_response
+from services.llm.client import LLM
+from utils.llm_utils import GENERAL_MODEL
+from core.byok_context import pick_infra_model
 
 log = get_logger(__name__)
 
@@ -269,11 +271,11 @@ class SmartCodingAgent(ReACTAgent):
             previews_block=previews_block,
         )
         try:
-            decision, _ = await llm_structured(
-                prompt=user_prompt,
-                response_model=ContextFilterDecision,
+            decision = await LLM(pick_infra_model(GENERAL_MODEL), temperature=0.1).structured(
                 system=CONTEXT_FILTER_SYSTEM,
-                temperature=0.1,
+                user=user_prompt,
+                response_model=ContextFilterDecision,
+                label="smart_coding.context_filter",
             )
         except Exception as exc:
             log.warning("smart_coding.context.filter_failed", error=repr(exc))
@@ -429,10 +431,10 @@ class SmartCodingAgent(ReACTAgent):
             'If nothing matches, return the string "none".'
         )
         try:
-            text, _ = await llm_response(
-                prompt=prompt,
+            text = await LLM(pick_infra_model(GENERAL_MODEL), temperature=0.0).complete(
                 system="You are a Python environment resolver. Output only a single absolute path or 'none'. No prose.",
-                temperature=0.0,
+                user=prompt,
+                label="smart_coding.resolve_python",
             )
             return text.strip().strip('"').strip("'")
         except Exception:
@@ -454,11 +456,11 @@ class SmartCodingAgent(ReACTAgent):
             "Only add warnings for genuine resource constraints. Be concise."
         )
         try:
-            result, _ = await llm_structured(
-                prompt=prompt,
-                response_model=PreflightResult,
+            result = await LLM(pick_infra_model(GENERAL_MODEL), temperature=0.1).structured(
                 system="You are an ML infrastructure engineer. Estimate memory and flag risks conservatively.",
-                temperature=0.1,
+                user=prompt,
+                response_model=PreflightResult,
+                label="smart_coding.preflight",
             )
             return result
         except Exception as exc:
@@ -669,11 +671,11 @@ class SmartCodingAgent(ReACTAgent):
             extra_md_block=extra_block,
         )
         try:
-            spec_obj, _ = await llm_structured(
-                prompt=user,
-                response_model=ExecutionSpec,
+            spec_obj = await LLM(pick_infra_model(GENERAL_MODEL), temperature=0.2).structured(
                 system=PLANNER_SYSTEM,
-                temperature=0.2,
+                user=user,
+                response_model=ExecutionSpec,
+                label="smart_coding.planner",
             )
         except Exception as exc:
             log.exception("smart_coding.planner.failed", error=repr(exc))
@@ -740,12 +742,12 @@ class SmartCodingAgent(ReACTAgent):
             gaps=", ".join(spec.gaps) if spec.gaps else "(none)",
         )
         try:
-            retrieval_text, _ = await llm_response(
-                prompt=retrieval_user,
+            retrieval_text = await LLM(pick_infra_model(GENERAL_MODEL), temperature=0.2).complete(
                 system=RETRIEVAL_SYSTEM.format(
                     workspace=workspace, data_dir=DATA_DIR
                 ),
-                temperature=0.2,
+                user=retrieval_user,
+                label="smart_coding.retrieval",
             )
         except Exception as exc:
             log.error("smart_coding.retrieval.llm_failed", error=repr(exc))
@@ -782,13 +784,13 @@ class SmartCodingAgent(ReACTAgent):
                 artifacts_block="(none yet — code generation phase)",
             )
             try:
-                code_text, _ = await llm_response(
-                    prompt=stage_user,
+                code_text = await LLM(pick_infra_model(GENERAL_MODEL), temperature=0.2).complete(
                     system=STAGE_SYSTEM.format(
                         code_dir=CODE_DIR, data_dir=DATA_DIR,
                         sys_info_block=sys_info_block,
                     ),
-                    temperature=0.2,
+                    user=stage_user,
+                    label="smart_coding.code_stage",
                 )
             except Exception as exc:
                 log.error(

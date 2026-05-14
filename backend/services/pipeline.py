@@ -56,25 +56,33 @@ def _make_direct_agent(name: str, session: Session):
 
 
 def _build_history_context(session: Session, message: str) -> dict:
-    """Return prior turns + compaction summary for the agent loops to seed
-    `messages` with proper multi-turn alternation.
+    """Return the context bundle agent loops consume to seed their messages.
 
-    Returns a dict with:
-      - "current_message": the user's literal current message (unchanged)
-      - "prior_turns":     list[{role, content}] of earlier turns (capped/truncated)
-      - "summary":         compaction summary text (may be "")
+    The shape is:
+      - "current_message":  user's literal current message (unchanged, high priority)
+      - "prior_turns":      list[{role, content}] of last KEEP_RECENT_TURNS turns
+      - "summary":          compaction summary (may be "")
+      - "original_problem": pinned user goal from the very first turn
 
-    The agent loops (`_run_openai`, `_run_anthropic`) consume this via the
-    `context` kwarg passed to `agent.run()` so prior turns become real
-    user/assistant messages instead of one big user blob.
+    `compact_history` should have been awaited before this is called, so
+    the summary and original_problem are already current.
+
+    The agent loops (`_run_openai`, `_run_anthropic`) inject these into
+    the `messages` list. Prior turns become real user/assistant pairs;
+    summary + original_problem ride along as system notes prepended
+    before the recent turns.
     """
-    history = session.store.load_chat_history(max_turns=20)
-    summary = (session.state.get("history_summary") or "").strip()
+    from utils.compaction import KEEP_RECENT_TURNS
 
-    # Skip the last user message — it's the current one we're about to send.
-    # Match on (role=user) AND a normalized content compare, so trailing
-    # whitespace or newline differences from rehydrate paths don't cause
-    # the current turn to be duplicated in history.
+    # Load a bit more than KEEP_RECENT_TURNS so we can correctly identify
+    # and drop the current user message — but never seed prior_turns with
+    # more than KEEP_RECENT_TURNS pairs (the rest is the summary's job).
+    history = session.store.load_chat_history(max_turns=KEEP_RECENT_TURNS * 2 + 2)
+    summary = (session.state.get("history_summary") or "").strip()
+    original_problem = (session.state.get("original_problem") or "").strip()
+
+    # Drop the current user message from the history tail — it's about to
+    # be sent as the new turn, not as prior context.
     prior = history
     if history:
         last = history[-1]
@@ -83,14 +91,12 @@ def _build_history_context(session: Session, message: str) -> dict:
             if last_content == message.strip():
                 prior = history[:-1]
 
-    # Post-compaction: keep more recent turns verbatim (8 instead of 2). The
-    # summary covers the deep tail; recent intent must NOT get smeared into
-    # 3rd-person prose, so we keep it as actual turns.
-    if summary:
-        prior = prior[-8:] if len(prior) > 8 else prior
+    # Cap at KEEP_RECENT_TURNS. Anything older is covered by `summary`.
+    if len(prior) > KEEP_RECENT_TURNS:
+        prior = prior[-KEEP_RECENT_TURNS:]
 
-    # Truncate per-turn content. Older turns get harder caps; the most recent
-    # turn keeps more of its assistant answer for grounding.
+    # Truncate per-turn content. Recent turns keep more for grounding;
+    # older kept turns get a harder cap.
     PER_TURN_CAP_RECENT = 1500
     PER_TURN_CAP_OLD = 600
     cleaned: list[dict] = []
@@ -99,7 +105,6 @@ def _build_history_context(session: Session, message: str) -> dict:
         content = (turn.get("content") or "").strip()
         if not content:
             continue
-        # Last 2 turns get the larger cap; earlier kept turns get the smaller cap.
         cap = PER_TURN_CAP_RECENT if i >= len(prior) - 2 else PER_TURN_CAP_OLD
         if len(content) > cap:
             content = content[:cap].rstrip() + "…"
@@ -109,6 +114,7 @@ def _build_history_context(session: Session, message: str) -> dict:
         "current_message": message,
         "prior_turns": cleaned,
         "summary": summary,
+        "original_problem": original_problem,
     }
 
 
@@ -116,6 +122,66 @@ async def run_pipeline(session: Session, first_message: str) -> None:
     """Run the ReACT agent pipeline."""
 
     try:
+        # Proactive turn-count compaction at the start of each turn.
+        # compact_history is a no-op when history is at or below
+        # KEEP_RECENT_TURNS (just captures the pinned original_problem
+        # on first call); past the threshold it folds older turns into
+        # a structured summary. Awaited inline so the fresh summary is
+        # available to _build_history_context below.
+        #
+        # When compaction will actually fire we emit a `compacting=true`
+        # context_usage event before + a fresh post-compaction estimate
+        # after, so the extension UI can show "Compacting…" status and
+        # drop the ring back to a healthy fill.
+        try:
+            from utils.compaction import compact_history, KEEP_RECENT_TURNS
+            from utils.llm_utils import (
+                effective_context_limit_for_model,
+                GENERAL_MODEL,
+                COMPACT_AT_FRACTION,
+            )
+
+            hist_for_count = session.store.load_chat_history(max_turns=100)
+            turn_count = sum(1 for t in hist_for_count if t.get("role") == "user")
+            will_compact = turn_count > KEEP_RECENT_TURNS
+
+            # Pick a denominator from whichever model is most likely used
+            # next; GENERAL_MODEL is a safe default at this stage because
+            # the agent-specific model_id isn't resolved until the loop
+            # starts. The meter UI just needs SOME consistent limit.
+            ctx_limit = effective_context_limit_for_model(GENERAL_MODEL)
+
+            if will_compact:
+                # Tell UI we're starting compaction — drives the pulse +
+                # "Compacting…" tooltip.
+                try:
+                    # Fill the ring proportional to turn count so it visibly
+                    # ramps up even before the LLM call returns real tokens.
+                    ramp = min(1.0, (turn_count / max(1, KEEP_RECENT_TURNS)) * COMPACT_AT_FRACTION)
+                    await session.send_context_usage(
+                        tokens_used=int(ramp * ctx_limit),
+                        tokens_limit=ctx_limit,
+                        compacting=True,
+                    )
+                except Exception:
+                    pass
+
+            summary = await compact_history(session)
+
+            if will_compact and summary:
+                # Drop the ring back to a healthy fill after compaction.
+                estimate = max(2_000, len(summary) // 4 + 4_000)
+                try:
+                    await session.send_context_usage(
+                        tokens_used=estimate,
+                        tokens_limit=ctx_limit,
+                        compacting=False,
+                    )
+                except Exception:
+                    pass
+        except Exception as compact_err:
+            log.warning("pipeline.compact_failed", error=str(compact_err))
+
         # Check for [DIRECT:agent] prefix → skip orchestrator
         direct_match = re.match(r'^\[DIRECT:(\w+)\]\s*(.*)', first_message, re.DOTALL)
 
@@ -148,6 +214,7 @@ async def run_pipeline(session: Session, first_message: str) -> None:
                 "_history_turns": history_ctx["prior_turns"],
                 "_history_summary": history_ctx["summary"],
                 "_user_instruction": history_ctx["current_message"],
+                "_original_problem": history_ctx["original_problem"],
             })
 
         else:
@@ -172,6 +239,7 @@ async def run_pipeline(session: Session, first_message: str) -> None:
                 "_history_turns": history_ctx["prior_turns"],
                 "_history_summary": history_ctx["summary"],
                 "_user_instruction": history_ctx["current_message"],
+                "_original_problem": history_ctx["original_problem"],
             })
 
         if result.error:

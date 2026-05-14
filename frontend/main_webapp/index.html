@@ -112,98 +112,6 @@
     </div>
   </section>
 
-  <!-- ===== INSTALL CARD ===== -->
-  <section class="install-card-section" id="install">
-    <div class="wrap">
-      <div class="install-card">
-        <div class="install-card-logos">
-          <div class="install-card-logos-dither" aria-hidden="true"></div>
-          <div class="install-card-logos-label">Used by</div>
-          <div class="install-card-logos-row">
-            <a class="install-card-logo-link" href="https://heywavelength.com" target="_blank" rel="noopener" aria-label="Wavelength">
-              <img class="install-card-logo" src="assets/svgs/wavelength-logo.svg" alt="Wavelength" />
-            </a>
-            <a class="install-card-logo-link" href="https://dognosis.tech" target="_blank" rel="noopener" aria-label="Dognosis">
-              <img class="install-card-logo" src="assets/svgs/dognosis-logo.svg" alt="Dognosis" />
-            </a>
-            <a class="install-card-logo-link" href="https://audria.tech" target="_blank" rel="noopener" aria-label="Audria">
-              <img class="install-card-logo" src="assets/svgs/audria-logo.svg" alt="Audria" />
-            </a>
-            <a class="install-card-logo-link" href="https://huggingface.co" target="_blank" rel="noopener" aria-label="Hugging Face">
-              <img class="install-card-logo" src="assets/svgs/hugging-face-logo.svg" alt="Hugging Face" />
-            </a>
-            <a class="install-card-logo-link" href="https://www.bits-pilani.ac.in/" target="_blank" rel="noopener" aria-label="BITS Pilani">
-              <img class="install-card-logo" src="assets/svgs/bits-pilani-logo.svg" alt="BITS Pilani" />
-            </a>
-          </div>
-        </div>
-        <div class="install-card-panel">
-          <h3 class="install-card-title">Install Noteweave on<br />your favorite IDE</h3>
-          <div class="install-card-row">
-            <div class="install-card-row-label">VS Code</div>
-            <a class="install-card-vscode-shell" href="https://marketplace.visualstudio.com/items?itemName=noteweave.noteweave" target="_blank" rel="noopener">
-              <span class="install-card-ide-pill" aria-hidden="true">
-                <img src="assets/svgs/vscode-logo.svg" alt="" />
-              </span>
-              <span class="install-card-vscode-text">
-                <span>VS Code marketplace</span>
-                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
-              </span>
-            </a>
-          </div>
-          <div class="install-card-row">
-            <div class="install-card-row-label">Cursor, Windsurf</div>
-            <div class="get-noteweave install-card-curl" data-default-cmd="curl -sL https://noteweave.io/downloads/noteweave-latest.vsix ...">
-              <button type="button" class="get-noteweave-toggle" aria-haspopup="menu" aria-expanded="false" aria-controls="get-noteweave-menu" aria-label="Choose editor">
-                <span class="install-card-ide-pill" aria-hidden="true"><img src="assets/svgs/cursor-logo.svg" alt="" /></span>
-                <span class="get-noteweave-toggle-text" hidden></span>
-                <svg class="get-noteweave-toggle-chevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-              </button>
-              <div class="get-noteweave-cmd" role="region" aria-label="Install command">
-                <code class="get-noteweave-cmd-text">curl -sL https://noteweave.io/downloads/noteweave-latest.vsix -o /tmp/noteweave.vsix &amp;&amp; cursor --install-extension /tmp/noteweave.vsix &amp;&amp; rm /tmp/noteweave.vsix</code>
-                <button type="button" class="get-noteweave-cmd-copy" aria-label="Copy install command">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-                  <span class="get-noteweave-cmd-copy-feedback" aria-hidden="true"></span>
-                </button>
-              </div>
-              <ul class="get-noteweave-menu" id="get-noteweave-menu" role="menu" hidden>
-                <li role="none">
-                  <button type="button" role="menuitem" data-ide="cursor" data-cmd-display="curl -sL https://noteweave.io/downloads/noteweave-latest.vsix -o /tmp/noteweave.vsix && cursor --install-extension /tmp/noteweave.vsix && rm /tmp/noteweave.vsix" data-mode="copy">
-                    <span class="install-card-ide-pill" aria-hidden="true"><img src="assets/svgs/cursor-logo.svg" alt="" /></span>
-                    <span>Cursor</span>
-                  </button>
-                </li>
-                <li role="none">
-                  <button type="button" role="menuitem" data-ide="windsurf" data-cmd-display="curl -sL https://noteweave.io/downloads/noteweave-latest.vsix -o /tmp/noteweave.vsix && windsurf --install-extension /tmp/noteweave.vsix && rm /tmp/noteweave.vsix" data-mode="copy">
-                    <span class="install-card-ide-pill" aria-hidden="true"><img src="assets/svgs/windsurf-logo.svg" alt="" /></span>
-                    <span>Windsurf</span>
-                  </button>
-                </li>
-              </ul>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ===== HERO IMAGE ===== -->
-  <section class="hero-image-section intersect-top">
-    <div class="hero-bg-dither" aria-hidden="true"></div>
-    <div class="wrap">
-      <div class="hero-image">
-        <iframe
-          src="https://www.youtube.com/embed/Z1jtrCW5Ync?si=FcmFu3JG3hnlKX3C&autoplay=1&mute=1&playsinline=1&loop=1&playlist=Z1jtrCW5Ync"
-          title="Noteweave demo"
-          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-          referrerpolicy="strict-origin-when-cross-origin"
-          allowfullscreen
-        ></iframe>
-      </div>
-    </div>
-    <div class="intersect-edge" aria-hidden="true"></div>
-  </section>
-
   <!-- ===== BACKED BY ===== -->
   <section class="backed-by">
     <div class="wrap">
@@ -232,6 +140,119 @@
         <div class="backed-by-item">
           <div class="backed-by-logo"><img src="assets/svgs/founders-inc-logo.svg" alt="Founders Inc" /></div>
           <div class="backed-by-caption">Canopy 2026</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== HERO IMAGE ===== -->
+  <section class="hero-image-section intersect-top">
+    <div class="hero-bg-dither" aria-hidden="true"></div>
+    <div class="wrap">
+      <div class="hero-image">
+        <iframe
+          src="https://www.youtube.com/embed/Z1jtrCW5Ync?si=FcmFu3JG3hnlKX3C&autoplay=1&mute=1&playsinline=1&loop=1&playlist=Z1jtrCW5Ync"
+          title="Noteweave demo"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          referrerpolicy="strict-origin-when-cross-origin"
+          allowfullscreen
+        ></iframe>
+      </div>
+    </div>
+    <div class="intersect-edge" aria-hidden="true"></div>
+  </section>
+
+  <!-- ===== INSTALL CARD ===== -->
+  <section class="install-card-section" id="install">
+    <div class="wrap">
+      <div class="install-card">
+        <div class="install-card-logos">
+          <div class="install-card-logos-dither" aria-hidden="true"></div>
+          <div class="install-card-logos-label">Used by</div>
+          <div class="install-card-logos-marquee" aria-label="Used by customer logos">
+            <div class="install-card-logos-track">
+              <div class="install-card-logos-row">
+                <a class="install-card-logo-link" href="https://heywavelength.com" target="_blank" rel="noopener" aria-label="Wavelength">
+                  <img class="install-card-logo" src="assets/svgs/wavelength-logo.svg" alt="Wavelength" />
+                </a>
+                <a class="install-card-logo-link" href="https://dognosis.tech" target="_blank" rel="noopener" aria-label="Dognosis">
+                  <img class="install-card-logo" src="assets/svgs/dognosis-logo.svg" alt="Dognosis" />
+                </a>
+                <a class="install-card-logo-link" href="https://audria.tech" target="_blank" rel="noopener" aria-label="Audria">
+                  <img class="install-card-logo" src="assets/svgs/audria-logo.svg" alt="Audria" />
+                </a>
+                <a class="install-card-logo-link" href="https://huggingface.co" target="_blank" rel="noopener" aria-label="Hugging Face">
+                  <img class="install-card-logo" src="assets/svgs/hugging-face-logo.svg" alt="Hugging Face" />
+                </a>
+                <a class="install-card-logo-link" href="https://www.bits-pilani.ac.in/" target="_blank" rel="noopener" aria-label="BITS Pilani">
+                  <img class="install-card-logo" src="assets/svgs/bits-pilani-logo.svg" alt="BITS Pilani" />
+                </a>
+              </div>
+              <div class="install-card-logos-row" aria-hidden="true">
+                <a class="install-card-logo-link" href="https://heywavelength.com" target="_blank" rel="noopener" tabindex="-1">
+                  <img class="install-card-logo" src="assets/svgs/wavelength-logo.svg" alt="" />
+                </a>
+                <a class="install-card-logo-link" href="https://dognosis.tech" target="_blank" rel="noopener" tabindex="-1">
+                  <img class="install-card-logo" src="assets/svgs/dognosis-logo.svg" alt="" />
+                </a>
+                <a class="install-card-logo-link" href="https://audria.tech" target="_blank" rel="noopener" tabindex="-1">
+                  <img class="install-card-logo" src="assets/svgs/audria-logo.svg" alt="" />
+                </a>
+                <a class="install-card-logo-link" href="https://huggingface.co" target="_blank" rel="noopener" tabindex="-1">
+                  <img class="install-card-logo" src="assets/svgs/hugging-face-logo.svg" alt="" />
+                </a>
+                <a class="install-card-logo-link" href="https://www.bits-pilani.ac.in/" target="_blank" rel="noopener" tabindex="-1">
+                  <img class="install-card-logo" src="assets/svgs/bits-pilani-logo.svg" alt="" />
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="install-card-panel">
+          <h3 class="install-card-title">Install Noteweave on<br />your favorite IDE</h3>
+          <div class="install-card-row">
+            <div class="install-card-row-label">VS Code</div>
+            <a class="install-card-vscode-shell" href="https://marketplace.visualstudio.com/items?itemName=noteweave.noteweave" target="_blank" rel="noopener">
+              <span class="install-card-ide-pill" aria-hidden="true">
+                <img src="assets/svgs/vscode-logo.svg" alt="" />
+              </span>
+              <span class="install-card-vscode-text">
+                <span>VS Code marketplace</span>
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
+              </span>
+            </a>
+          </div>
+          <div class="install-card-row">
+            <div class="install-card-row-label">Cursor, Windsurf</div>
+            <div class="get-noteweave install-card-curl" data-default-cmd="curl -sL https://noteweave.io/downloads/noteweave-latest.vsix -o /tmp/noteweave.vsix && cursor --install-extension /tmp/noteweave.vsix && rm /tmp/noteweave.vsix">
+              <button type="button" class="get-noteweave-toggle" aria-haspopup="menu" aria-expanded="false" aria-controls="get-noteweave-menu" aria-label="Choose editor">
+                <span class="install-card-ide-pill" aria-hidden="true"><img src="assets/svgs/cursor-logo.svg" alt="" /></span>
+                <span class="get-noteweave-toggle-text" hidden></span>
+                <svg class="get-noteweave-toggle-chevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              <div class="get-noteweave-cmd" role="region" aria-label="Install command">
+                <code class="get-noteweave-cmd-text">curl -sL https://noteweave.io/downloads/noteweave-latest.vsix -o /tmp/noteweave.vsix &amp;&amp; cursor --install-extension /tmp/noteweave.vsix &amp;&amp; rm /tmp/noteweave.vsix</code>
+                <button type="button" class="get-noteweave-cmd-copy" aria-label="Copy install command">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                  <span class="get-noteweave-cmd-copy-feedback" aria-hidden="true"></span>
+                </button>
+              </div>
+              <ul class="get-noteweave-menu" id="get-noteweave-menu" role="menu" hidden>
+                <li role="none">
+                  <button type="button" role="menuitem" data-ide="cursor" data-cmd-display="curl -sL https://noteweave.io/downloads/noteweave-latest.vsix -o /tmp/noteweave.vsix && cursor --install-extension /tmp/noteweave.vsix && rm /tmp/noteweave.vsix" data-mode="copy">
+                    <span class="install-card-ide-pill" aria-hidden="true"><img src="assets/svgs/cursor-logo.svg" alt="" /></span>
+                    <span>Cursor</span>
+                  </button>
+                </li>
+                <li role="none">
+                  <button type="button" role="menuitem" data-ide="windsurf" data-cmd-display="curl -sL https://noteweave.io/downloads/noteweave-latest.vsix -o /tmp/noteweave.vsix && windsurf --install-extension /tmp/noteweave.vsix && rm /tmp/noteweave.vsix" data-mode="copy">
+                    <span class="install-card-ide-pill" aria-hidden="true"><img src="assets/svgs/windsurf-logo.svg" alt="" /></span>
+                    <span>Windsurf</span>
+                  </button>
+                </li>
+              </ul>
+            </div>
+          </div>
         </div>
       </div>
     </div>

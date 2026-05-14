@@ -83,7 +83,8 @@ async def hypothesis_endpoint(req: HypothesisRequest, user: dict = Depends(requi
 @router.post("/coding")
 async def coding_endpoint(req: CodingRequest, user: dict = Depends(require_auth)):
     """Generate experiment code from instructions."""
-    from utils.llm_utils import llm_response
+    from services.llm.client import LLM
+    from utils.llm_utils import GENERAL_MODEL
     from services.agents.prompts.coding import CODING_SYSTEM
 
     prompt = f"## Instructions\n{req.instructions_md}"
@@ -91,14 +92,17 @@ async def coding_endpoint(req: CodingRequest, user: dict = Depends(require_auth)
         ctx = "\n\n".join(f"### {f['path']}\n```\n{f['content']}\n```" for f in req.context_files[:4])
         prompt = f"## Context Files\n{ctx}\n\n{prompt}"
 
-    text, _ = await llm_response(prompt, CODING_SYSTEM)
+    text = await LLM(GENERAL_MODEL).complete(
+        system=CODING_SYSTEM, user=prompt, label="route.coding",
+    )
     return {"code": text}
 
 
 @router.post("/draft")
 async def draft_endpoint(req: DraftRequest, user: dict = Depends(require_auth)):
     """Generate paper draft from idea + results."""
-    from utils.llm_utils import llm_response
+    from services.llm.client import LLM
+    from utils.llm_utils import GENERAL_MODEL
     from services.agents.prompts.draft import DRAFT_SYSTEM
 
     import json
@@ -106,16 +110,21 @@ async def draft_endpoint(req: DraftRequest, user: dict = Depends(require_auth)):
     if req.experiment_results:
         prompt += f"\n\n## Experiment Results\n```json\n{json.dumps(req.experiment_results, indent=2)}\n```"
 
-    text, _ = await llm_response(prompt, DRAFT_SYSTEM)
+    text = await LLM(GENERAL_MODEL).complete(
+        system=DRAFT_SYSTEM, user=prompt, label="route.draft",
+    )
     return {"draft": text}
 
 
 @router.post("/review")
 async def review_endpoint(req: ReviewRequest, user: dict = Depends(require_auth)):
     """Review a draft paper."""
-    from utils.llm_utils import llm_response
+    from services.llm.client import LLM
+    from utils.llm_utils import GENERAL_MODEL
     from services.agents.prompts.reviewer import REVIEWER_SYSTEM
 
     prompt = f"## Draft\n{req.draft}"
-    text, _ = await llm_response(prompt, REVIEWER_SYSTEM)
+    text = await LLM(GENERAL_MODEL).complete(
+        system=REVIEWER_SYSTEM, user=prompt, label="route.review",
+    )
     return {"review": text}

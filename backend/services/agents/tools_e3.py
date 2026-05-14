@@ -99,10 +99,17 @@ async def run_e3_critic(
             except Exception:
                 pass
 
+        # Carry ContextVars (Portkey trace_id, BYOK keys) into the
+        # critic's threadpool worker. Without copy_context() the critic
+        # call would land in Portkey as its own trace separate from the
+        # rest of the chat.
+        import contextvars as _cv
+        _ctx = _cv.copy_context()
         result = await loop.run_in_executor(
             None,
-            functools.partial(
-                analyze_paper, paper_json, domain=domain,
+            lambda: _ctx.run(
+                analyze_paper, paper_json,
+                domain=domain,
                 persona_override=persona_override,
                 pass2_on_chunk=_on_pass2_chunk,
             ),
@@ -132,7 +139,9 @@ async def run_e3_critic(
 
 async def _llm_fallback_review(session, text: str) -> str:
     """Fallback: LLM-based review when E3 is unavailable."""
-    from utils.llm_utils import llm_response
+    from services.llm.client import LLM
+    from utils.llm_utils import GENERAL_MODEL
+    from core.byok_context import pick_infra_model
 
     await session.send_stream("reviewer", "Using LLM-based review (E3 fallback)...\n")
 
@@ -152,7 +161,11 @@ Provide:
 Paper:
 {text[:8000]}"""
 
-    review_text, _ = await llm_response(review_prompt, "You are a critical NeurIPS reviewer.")
+    review_text = await LLM(pick_infra_model(GENERAL_MODEL)).complete(
+        system="You are a critical NeurIPS reviewer.",
+        user=review_prompt,
+        label="tools_e3.fallback_review",
+    )
     return review_text
 
 

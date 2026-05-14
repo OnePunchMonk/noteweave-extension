@@ -2631,7 +2631,7 @@
     /* ===== INSTALL CARD (hero install panel + customer logos) ===== */
     .install-card-section {
       background: var(--c-6);
-      padding: 0 0 64px;
+      padding: 64px 0 64px;
       position: relative;
       z-index: 10;
     }
@@ -2640,7 +2640,7 @@
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       gap: 0;
       border: 1px solid var(--c-4);
-      border-radius: 18px;
+      border-radius: 0;
       background: var(--c-7);
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.06);
       min-width: 0;
@@ -2648,7 +2648,6 @@
     .install-card-logos {
       position: relative;
       padding: 36px 40px;
-      aspect-ratio: 1 / 1;
       display: flex;
       flex-direction: column;
       justify-content: flex-end;
@@ -2657,7 +2656,7 @@
       overflow: hidden;
       min-width: 0;
       background: #f0c8b8;
-      border-radius: 18px 0 0 18px;
+      border-radius: 0;
     }
     .install-card-logos-dither {
       position: absolute;
@@ -2670,39 +2669,58 @@
       position: relative;
       z-index: 1;
       font-family: var(--font-body);
-      font-size: 18px;
-      font-weight: 900;
+      font-size: 15px;
+      font-weight: 800;
       letter-spacing: 0.01em;
-      color: rgba(30, 15, 15, 0.95);
+      color: rgba(30, 15, 15, 0.62);
     }
-    .install-card-logos-row {
+    .install-card-logos-marquee {
       position: relative;
       z-index: 1;
+      width: 100%;
+      overflow: hidden;
+      min-width: 0;
+    }
+    .install-card-logos-track {
       display: flex;
       align-items: center;
-      gap: 24px;
+      width: max-content;
+      animation: installCardLogosMarquee 18s linear infinite;
+      will-change: transform;
+    }
+    .install-card-logos-marquee:hover .install-card-logos-track {
+      animation-play-state: paused;
+    }
+    .install-card-logos-row {
+      display: flex;
+      align-items: center;
+      gap: 32px;
+      flex: 0 0 auto;
       flex-wrap: nowrap;
+      padding-right: 32px;
       min-width: 0;
+    }
+    @keyframes installCardLogosMarquee {
+      from { transform: translateX(0); }
+      to { transform: translateX(-50%); }
     }
     .install-card-logo-link {
       display: inline-flex;
       align-items: center;
       text-decoration: none;
       transition: opacity 180ms ease, transform 180ms ease;
-      flex: 0 1 auto;
-      min-width: 0;
+      flex: 0 0 auto;
     }
     .install-card-logo-link:hover {
       opacity: 0.7;
       transform: translateY(-1px);
     }
     .install-card-logo {
-      height: 26px;
+      height: 34px;
       width: auto;
       object-fit: contain;
       opacity: 0.95;
       display: block;
-      max-width: 100%;
     }
     .install-card-panel {
       padding: 36px 40px;
@@ -2712,7 +2730,7 @@
       gap: 22px;
       background: var(--c-7);
       min-width: 0;
-      border-radius: 0 18px 18px 0;
+      border-radius: 0;
     }
     .install-card-title {
       font-family: var(--font-head);
@@ -2790,7 +2808,8 @@
     }
     /* Cursor/Windsurf toggle: icon pill + divider + chevron, all on the white side. */
     .install-card-curl .get-noteweave-toggle {
-      padding: 4px 10px 4px 4px;
+      position: relative;
+      padding: 4px 8px 4px 4px;
       gap: 8px;
       background: var(--c-7);
       border-radius: 8px;
@@ -2808,15 +2827,22 @@
       display: none;
     }
     .install-card-curl .get-noteweave-toggle-chevron {
+      order: 3;
       width: 16px;
       height: 16px;
       color: var(--c-1);
       stroke-width: 2.5;
       flex: 0 0 auto;
-      box-sizing: content-box;
-      padding-left: 10px;
-      margin-left: 2px;
-      border-left: 1px solid var(--c-3);
+      margin-left: 0;
+    }
+    .install-card-curl .get-noteweave-toggle::after {
+      content: "";
+      order: 2;
+      width: 1px;
+      height: 24px;
+      background: var(--c-3);
+      opacity: 0.7;
+      flex: 0 0 auto;
     }
     .install-card-curl .get-noteweave-cmd-text {
       font-size: 14px;
@@ -2863,7 +2889,7 @@
       margin: 0;
     }
     .install-card-curl .get-noteweave-toggle {
-      min-width: 110px;
+      min-width: 0;
       flex-shrink: 0;
     }
     .install-card-curl .get-noteweave-cmd {
@@ -2876,6 +2902,6 @@
     }
     @media (max-width: 860px) {
       .install-card { grid-template-columns: 1fr; }
-      .install-card-logos { aspect-ratio: auto; min-height: 240px; padding: 28px; border-radius: 18px 18px 0 0; }
-      .install-card-panel { padding: 28px; border-radius: 0 0 18px 18px; }
+      .install-card-logos { padding: 28px; border-radius: 0; }
+      .install-card-panel { padding: 28px; border-radius: 0; }
     }

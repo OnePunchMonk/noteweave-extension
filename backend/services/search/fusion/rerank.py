@@ -1,21 +1,19 @@
 """
-services/search/fusion/rerank.py — LLM-based paper rerank (gpt-5-nano).
+services/search/fusion/rerank.py — LLM-based paper rerank.
 
-After fusion returns the deduped candidate list, we ask gpt-5-nano to
-rank them against the query. Cheap model = fast + ~free per call.
+After fusion returns the deduped candidate list, we ask a small cheap model
+to rank them against the query. Default is gpt-5-nano (override via env
+NW_RERANK_MODEL — e.g. "claude-haiku-4-5" works too).
 
 Returns a reordered copy of the candidate list. On error, returns the
 input unchanged (never hide results behind an LLM failure).
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
 from typing import Optional
-
-from openai import AsyncOpenAI
 
 from services.search.fusion.normalizer import UniformPaper
 
@@ -66,71 +64,65 @@ async def rerank_papers(
 
     body = "\n\n".join(_paper_line(i, p) for i, p in enumerate(ordered))
     system = (
-        "You rank academic papers by relevance to a research query. "
-        "Consider topical fit first, then recency + citations as tiebreakers. "
-        "You must respond with JSON matching the schema described in the user message."
+        "You rank academic papers by relevance to a research query for "
+        "a working researcher who wants the SHARPEST paper for their "
+        "specific problem, not generic surveys.\n\n"
+        "Ranking priorities (in strict order):\n"
+        "1. EXACT TOPICAL MATCH — papers whose title or abstract directly "
+        "addresses the query's specific concepts rank above papers that "
+        "merely share the broader domain. A paper titled "
+        "'Real-Time Detection of X' beats a survey on X even if the "
+        "survey has more citations.\n"
+        "2. METHOD/SYSTEM PAPERS over BROAD SURVEYS — surveys go near "
+        "the bottom unless the user explicitly asked for one. The "
+        "researcher usually wants concrete techniques to implement, "
+        "not literature overviews.\n"
+        "3. RECENCY — newer work on the same exact problem beats older "
+        "work, especially in fast-moving fields like ML.\n"
+        "4. CITATIONS — only as a tiebreaker between papers of comparable "
+        "topical fit + recency. A highly-cited generic survey should NOT "
+        "outrank a recent targeted method paper.\n"
+        "5. IGNORE off-domain papers — biomedical / clinical / chemistry "
+        "papers that match by token similarity but not by the user's "
+        "actual research area should be omitted entirely.\n\n"
+        "Respond with JSON matching the schema in the user message."
     )
     user = (
-        f"Research domain pill: {pill}\n"
+        f"Research domain: {pill}\n"
         f"Query: {query}\n\n"
         f"Candidates (indexed):\n{body}\n\n"
-        f'Respond with a JSON object of the form: {{"order": [<index>, <index>, ...]}} '
-        f"where the indices are candidates ranked best-first. Omit indices you "
-        f'consider irrelevant. Example: {{"order": [3, 0, 7, 1]}}'
+        f'Respond with a JSON object: {{"order": [<index>, <index>, ...]}} '
+        f"where indices are ranked best-first. OMIT indices you consider "
+        f"off-topic or low-quality — being selective is better than "
+        f"padding the list. If two papers cover the same exact method, "
+        f"prefer the newer one. Example: {{\"order\": [3, 0, 7, 1]}}"
     )
 
-    api_key = os.environ.get("OPENAI_API_KEY", "")
-    if not api_key:
-        logger.info("[rerank] OPENAI_API_KEY not set; skipping rerank")
-        return candidates
-
-    # gpt-5-nano with reasoning_effort='minimal' is ~2s typical; rank is a
-    # classification-ish task, not worth reasoning tokens.
-    create_kwargs = {
-        "model": _RERANK_MODEL,
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
-        "response_format": {"type": "json_object"},
-    }
-    if _RERANK_MODEL.startswith("gpt-5"):
-        create_kwargs["reasoning_effort"] = "minimal"
-
-    import time as _time
-    _t0 = _time.monotonic()
+    # Reasoning effort is OpenAI-only (gpt-5 family). On Claude the helper
+    # ignores it. Skipping reasoning saves tokens — rerank is classification-ish.
+    from services.llm.client import LLM
+    from utils.llm_utils import BYOKInvalidKeyError, BYOKMissingKeyError
+    from core.byok_context import pick_infra_model
+    model = pick_infra_model(_RERANK_MODEL)
     try:
-        from core.portkey import portkey_openai_kwargs
-        client = AsyncOpenAI(api_key=api_key, **portkey_openai_kwargs(api_key, is_async=True))
-        resp = await asyncio.wait_for(
-            client.chat.completions.create(**create_kwargs),
-            timeout=_TIMEOUT_S,
+        raw = await LLM(model, timeout=_TIMEOUT_S).complete(
+            system=system,
+            user=user,
+            json_mode=True,
+            reasoning_effort="minimal",
+            label="fusion.rerank",
+            extra_metadata={"pill": pill, "candidate_count": str(len(ordered))},
         )
+    except (BYOKInvalidKeyError, BYOKMissingKeyError):
+        # Surface BYOK errors to the user via the pipeline error path.
+        raise
     except Exception as e:
         logger.warning("[rerank] LLM call failed: %s %r", type(e).__name__, e)
         return candidates
 
-    # Per-session token logging (no-op outside pipeline_job entrypoint).
-    try:
-        from services.llm import record_llm_usage
-        u = getattr(resp, "usage", None)
-        if u is not None:
-            record_llm_usage(
-                provider="openai",
-                model=_RERANK_MODEL,
-                label="fusion.rerank",
-                prompt_tokens=getattr(u, "prompt_tokens", None),
-                completion_tokens=getattr(u, "completion_tokens", None),
-                total_tokens=getattr(u, "total_tokens", None),
-                elapsed_s=round(_time.monotonic() - _t0, 3),
-                extra={"pill": pill, "candidate_count": len(ordered)},
-            )
-    except Exception:
-        pass
-
-    # The model may respond either as {"order": [..]} or as a bare array wrapped
-    # by the json_object response format. Parse defensively.
-    raw = resp.choices[0].message.content if resp.choices else ""
+    # The model may respond either as {"order": [..]} or as a bare array.
+    # Parse defensively — Claude has no native JSON-mode so trailing prose
+    # is possible despite the prompt instruction.
     order_idx: list[int] = []
     try:
         parsed = json.loads(raw)

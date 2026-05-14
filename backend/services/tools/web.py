@@ -159,6 +159,30 @@ async def _read_url(
 
     total = len(text)
 
+    # Persist a record of every URL the agent fetched, so exploration's
+    # _save_stage_context can write a "## URLs consulted" section into
+    # .noteweave/context_exploration.md. Without this, read_url results
+    # only existed in the LLM tool observation and vanished once the chat
+    # ended. We store only the URL + a thin preview (the agent's actual
+    # tool observation has the full chunk).
+    try:
+        existing = session.state.setdefault("urls_read", [])
+        # Dedupe on URL — later reads of the same URL overwrite the
+        # preview with the most recent fetch.
+        existing[:] = [r for r in existing if r.get("url") != url]
+        existing.append({
+            "url": url,
+            "source": source,
+            "total_chars": total,
+            "preview": text[:300].strip(),
+        })
+        # Keep the list bounded so the context file doesn't blow up on
+        # long sessions where the agent reads many URLs.
+        if len(existing) > 25:
+            del existing[: len(existing) - 25]
+    except Exception:
+        pass
+
     if summarize:
         # Cheap, deterministic summary: first heading-ish paragraph + first ~1500 chars.
         head = text[:1500].strip()

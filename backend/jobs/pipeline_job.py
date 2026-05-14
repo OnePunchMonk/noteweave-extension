@@ -27,16 +27,23 @@ def run_pipeline_job(session_id: str, message: str, user: dict) -> None:
     configure_logging()
 
     user_id = user.get("user_id", "") if isinstance(user, dict) else ""
+    user_email = user.get("email", "") if isinstance(user, dict) else ""
+    user_plan = user.get("plan", "") if isinstance(user, dict) else ""
     bind_context(session_id=session_id, user_id=user_id)
 
     # Portkey trace context. Set here (worker process boundary, ContextVars
     # don't cross processes) so every OpenAI client created inside this job
     # gets x-portkey-trace-id + x-portkey-metadata attached on each call.
     # One chat session_id = one Portkey trace; user_id powers user filtering
-    # in their dashboard; noteweave_session_id stays as a metadata field for
-    # the rare case a Portkey trace gets split.
+    # in their dashboard; user_email is the human-readable label so the
+    # dashboard doesn't show every user as their raw UUID.
     from core.portkey_context import set_trace
-    set_trace(session_id, user_id, noteweave_session_id=session_id)
+    set_trace(
+        session_id, user_id,
+        noteweave_session_id=session_id,
+        user_email=user_email,
+        user_plan=user_plan,
+    )
     started = time.monotonic()
     log.info("session.start", message_preview=message[:120])
 
@@ -71,12 +78,68 @@ def run_pipeline_job(session_id: str, message: str, user: dict) -> None:
 
         async def _run_with_usage_ctx():
             set_usage_context(session_id=session_id, runs_dir=Path("runs"))
+            # Load BYOK keys for this user and bind the ContextVar before
+            # any agent / LLM call runs. ContextVars propagate to child
+            # tasks via asyncio, so every downstream `_resolve_key()` sees
+            # the user's keys when BYOK is active. When the user is on
+            # platform keys (default), `load_for_user` returns a BYOKKeys
+            # with use_platform=True and `_resolve_key` falls through to
+            # os.environ as before.
+            if user_id:
+                try:
+                    from core.byok_context import set_byok
+                    from core.byok_store import load_for_user
+                    byok = await load_for_user(user_id)
+                    set_byok(byok)
+                except Exception as bx:
+                    log.warning("byok.load_failed", error=str(bx))
             await run_pipeline(session, message)
 
         loop.run_until_complete(_run_with_usage_ctx())
         log.info("pipeline.complete", duration_ms=int((time.monotonic() - started) * 1000))
     except Exception as e:
         tb = traceback.format_exc()
+        # Distinguish BYOK errors so the user gets actionable UI guidance
+        # instead of the generic "something went wrong" toast.
+        from utils.llm_utils import (
+            BYOKInvalidKeyError,
+            BYOKMissingKeyError,
+            _is_auth_error,
+        )
+        from core.byok_context import get_byok
+        byok_event: dict | None = None
+        if isinstance(e, BYOKInvalidKeyError):
+            byok_event = {
+                "type": "byok_invalid_key",
+                "provider": e.provider,
+                "message": str(e),
+            }
+        elif isinstance(e, BYOKMissingKeyError):
+            byok_event = {
+                "type": "byok_missing_key",
+                "provider": e.provider,
+                "message": str(e),
+            }
+        elif _is_auth_error(e):
+            # Provider returned 401/403. If BYOK is on we know it's the user's
+            # key; otherwise it's a server config bug and we leave the generic
+            # error path to handle it.
+            b = get_byok()
+            if b is not None and b.is_active():
+                # Best-effort provider attribution from the exception class.
+                provider = "openai"
+                name = type(e).__name__.lower()
+                module = getattr(type(e), "__module__", "").lower()
+                if "anthropic" in name or "anthropic" in module:
+                    provider = "anthropic"
+                byok_event = {
+                    "type": "byok_invalid_key",
+                    "provider": provider,
+                    "message": (
+                        f"Your {provider} key was rejected by the provider. "
+                        f"Update it in Noteweave Settings or switch to platform keys."
+                    ),
+                }
         log.error(
             "pipeline.failed",
             error_type=type(e).__name__,
@@ -92,8 +155,10 @@ def run_pipeline_job(session_id: str, message: str, user: dict) -> None:
         # are in the structured log line above.
         from services.pipeline import SAFE_USER_ERROR_MESSAGE
         try:
+            if byok_event is not None:
+                store.append_event(byok_event, publish_live=True)
             store.append_event(
-                {"type": "error", "message": SAFE_USER_ERROR_MESSAGE},
+                {"type": "error", "message": (byok_event["message"] if byok_event else SAFE_USER_ERROR_MESSAGE)},
                 publish_live=True,
             )
         except Exception as buf_exc:

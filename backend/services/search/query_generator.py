@@ -22,7 +22,6 @@ import re
 from typing import List
 
 from .config import QueryGeneratorConfig, SearchConfig
-from .llm_client import LLMClient
 from .models import ResearchBrief, SearchQuery
 
 
@@ -55,10 +54,14 @@ def generate_queries(
         ValueError: If LLM output cannot be parsed after retries.
     """
     qg = cfg.query_generator
-    client = LLMClient(
-        provider=qg.provider,
-        model=qg.model,
-        api_key=_pick_key(qg.provider, cfg),
+    from services.llm.client import LLM
+    from core.byok_context import pick_infra_model
+
+    # Honor BYOK state — if user has only an Anthropic key, swap the
+    # default OpenAI model for Claude so the call doesn't fail.
+    chosen_model = pick_infra_model(qg.model)
+    client = LLM(
+        model=chosen_model,
         temperature=qg.temperature,
         max_tokens=qg.max_tokens,
     )
@@ -68,7 +71,11 @@ def generate_queries(
     last_error: Exception | None = None
     for attempt in range(3):
         try:
-            raw = client.complete(_SYSTEM_PROMPT, user_prompt)
+            raw = client.complete_sync(
+                system=_SYSTEM_PROMPT,
+                user=user_prompt,
+                label="search.query_generator",
+            )
             queries = _parse_response(raw)
             _validate_queries(queries)
             return queries
@@ -120,8 +127,8 @@ def _parse_response(raw: str) -> List[SearchQuery]:
 
 def _validate_queries(queries: List[SearchQuery]) -> None:
     """Basic sanity checks on parsed queries."""
-    if len(queries) != 8:
-        raise ValueError(f"Expected 8 queries, got {len(queries)}")
+    if len(queries) != 9:
+        raise ValueError(f"Expected 9 queries, got {len(queries)}")
     expected_types = {
         "method_improvement_a",
         "method_improvement_b",
@@ -131,6 +138,10 @@ def _validate_queries(queries: List[SearchQuery]) -> None:
         "dataset_specific",
         "efficiency",
         "survey_or_benchmark",
+        # 9th: anchored on the user's literal phrasing — guarantees that
+        # a paper matching the user's actual words gets searched even
+        # when the MECE expander drifts across runs.
+        "user_phrasing",
     }
     actual_types = {q.query_type for q in queries}
     missing = expected_types - actual_types

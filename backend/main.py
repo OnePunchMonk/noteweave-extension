@@ -37,6 +37,7 @@ from routes.users import router as users_router
 from routes.transcribe import router as transcribe_router
 from routes.research import router as research_router
 from routes.contact import router as contact_router
+from routes.byok import router as byok_router
 
 
 @asynccontextmanager
@@ -128,6 +129,7 @@ app.include_router(users_router)
 app.include_router(transcribe_router)
 app.include_router(research_router)
 app.include_router(contact_router)
+app.include_router(byok_router)
 
 
 # ── Worker management ────────────────────────────────────────────────────────

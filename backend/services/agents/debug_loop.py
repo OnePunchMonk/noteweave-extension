@@ -32,7 +32,9 @@ from services.agents.prompts.debug_loop import (
     DEBUG_PATCHER_SYSTEM,
     DEBUG_PATCHER_USER_TEMPLATE,
 )
-from utils.llm_utils import llm_response, llm_structured
+from services.llm.client import LLM
+from utils.llm_utils import GENERAL_MODEL
+from core.byok_context import pick_infra_model
 
 log = get_logger(__name__)
 
@@ -386,10 +388,10 @@ class DebugLoop:
         )
 
         try:
-            diagnosis, _ = await llm_response(
-                prompt=user_prompt,
+            diagnosis = await LLM(pick_infra_model(GENERAL_MODEL), temperature=0.2).complete(
                 system=DEBUG_ANALYZER_SYSTEM,
-                temperature=0.2,
+                user=user_prompt,
+                label="debug_loop.analyzer",
             )
         except Exception as exc:
             log.error("debug_loop.analyzer_failed", error=repr(exc))
@@ -451,11 +453,11 @@ class DebugLoop:
         )
 
         try:
-            action, _ = await llm_structured(
-                prompt=user_prompt,
-                response_model=DebugAction,
+            action = await LLM(pick_infra_model(GENERAL_MODEL), temperature=0.1).structured(
                 system=DEBUG_DECISION_SYSTEM,
-                temperature=0.1,
+                user=user_prompt,
+                response_model=DebugAction,
+                label="debug_loop.decide",
             )
         except Exception as exc:
             log.error("debug_loop.decide_failed", error=repr(exc))
@@ -568,10 +570,10 @@ class DebugLoop:
         )
 
         try:
-            fixed_text, _ = await llm_response(
-                prompt=user_prompt,
+            fixed_text = await LLM(pick_infra_model(GENERAL_MODEL), temperature=0.2).complete(
                 system=DEBUG_PATCHER_SYSTEM.format(code_dir=CODE_DIR),
-                temperature=0.2,
+                user=user_prompt,
+                label="debug_loop.patcher",
             )
         except Exception as exc:
             log.error("debug_loop.patcher_failed", error=repr(exc))

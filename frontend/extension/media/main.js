@@ -1447,13 +1447,15 @@
     });
 
     // ── Agent Models panel ────────────────────────────────────────────────────
-    // Source of truth lives in vscode.getState() under `agentModels`. Backend
-    // gets a copy on every send — see `runPipeline` callers below.
+    // Source of truth lives in the extension host's globalState (so it
+    // survives across new webview instances — opening a new chat tab used
+    // to reset the picker because per-webview vscode.getState() doesn't
+    // share across instances). Backend gets a copy on every send.
+    let _cachedAgentModels = {};
     function _loadAgentModelsFromState() {
-        const st = vscode.getState() || {};
-        const overrides = (st.agentModels && typeof st.agentModels === 'object') ? st.agentModels : {};
-        if (modelScopingSel && overrides.scoping) { modelScopingSel.value = overrides.scoping; }
-        if (modelExplorationSel && overrides.exploration) { modelExplorationSel.value = overrides.exploration; }
+        // Apply cached values (from the last extension push) to the dropdowns.
+        if (modelScopingSel && _cachedAgentModels.scoping) { modelScopingSel.value = _cachedAgentModels.scoping; }
+        if (modelExplorationSel && _cachedAgentModels.exploration) { modelExplorationSel.value = _cachedAgentModels.exploration; }
     }
     function _currentAgentModels() {
         // Read directly from the dropdowns so an unsaved change is included.
@@ -1462,6 +1464,8 @@
             exploration: modelExplorationSel ? modelExplorationSel.value : '',
         };
     }
+    // Ask the extension for the persisted overrides on startup.
+    vscode.postMessage({ type: 'load_agent_models' });
     if (btnAgentModels && agentModelsPanel) {
         btnAgentModels.addEventListener('click', () => {
             moreMenu?.classList.add('hidden');
@@ -1479,16 +1483,16 @@
     if (btnSaveAgentModels) {
         btnSaveAgentModels.addEventListener('click', () => {
             const overrides = _currentAgentModels();
-            const st = vscode.getState() || {};
-            vscode.setState({ ...st, agentModels: overrides });
+            _cachedAgentModels = overrides;
+            // Persist via the extension host (globalState) instead of
+            // vscode.getState() so the value survives new chat tabs.
+            vscode.postMessage({ type: 'save_agent_models', overrides });
             if (agentModelsStatus) {
                 agentModelsStatus.textContent = 'Saved. Applies to your next message.';
                 setTimeout(() => { if (agentModelsStatus) { agentModelsStatus.textContent = ''; } }, 2200);
             }
         });
     }
-    // Load once on startup so the dropdowns reflect persisted choices.
-    _loadAgentModelsFromState();
 
     // ── Panel close buttons ───────────────────────────────────────────────────
     document.querySelectorAll('.panel-close-btn').forEach(btn => {
@@ -1521,8 +1525,12 @@
         const anthropic = keyAnthropic.value.trim();
         const openai = keyOpenAI.value.trim();
         const s2 = keyS2.value.trim();
-        if (!usePlatform && (!anthropic || !openai || !s2)) {
-            showKeysStatus('Fill API keys', 'error');
+        // Allow per-provider BYOK: at least one key is enough. The backend
+        // stores what's provided; missing-provider errors surface as a
+        // clean popup at LLM call time. Asking users to fill all three was
+        // a footgun — most people only have OpenAI or only have Anthropic.
+        if (!usePlatform && !anthropic && !openai && !s2) {
+            showKeysStatus('Enter at least one API key, or use platform keys.', 'error');
             return;
         }
         vscode.postMessage({
@@ -2085,6 +2093,21 @@
                 break;
             }
 
+            case 'agent_models_loaded': {
+                // Extension pushed the persisted overrides from globalState.
+                // Cache + apply to the dropdowns so new chat tabs reflect
+                // the user's prior selection instead of resetting to default.
+                _cachedAgentModels = (msg.overrides && typeof msg.overrides === 'object') ? msg.overrides : {};
+                _loadAgentModelsFromState();
+                break;
+            }
+
+            case 'agent_models_saved': {
+                // No-op — the status text is already shown inline by the
+                // button click handler. Future: could surface a toast.
+                break;
+            }
+
             case 'keys_error': {
                 showKeysStatus(msg.message || 'Fill API keys', 'error');
                 break;
@@ -2257,10 +2280,9 @@
                     }
                     renderQuestionnaireCard(msg.args || {});
                     _pushSessionMsg({ type: 'questionnaire', args: msg.args || {} });
-                    // Tear down the deferred typing indicator now that the
-                    // form is on screen — eliminates the visible gap.
-                    hideTypingIndicator();
-                    finalizeStream();
+                    // renderQuestionnaireCard now tears down the typing
+                    // indicator + finalizes the stream itself, AFTER the
+                    // form is in the DOM. No need to repeat here.
                     setStatus('waiting', 'waiting for answer');
                     // Don't set _waitingForAnswer — typing in the chat input
                     // would route as a free-form ask_user reply. The card has
@@ -2479,6 +2501,7 @@
             case 'done':
                 hideTypingIndicator();
                 finalizeStream();
+                _stopAllVerbRotators();
                 _lastAskUserQuestion = '';
                 _waitingForAnswer = false;
                 sendBtn.disabled = false;
@@ -2495,6 +2518,7 @@
             case 'error':
                 hideTypingIndicator();
                 finalizeStream();
+                _stopAllVerbRotators();
                 _lastAskUserQuestion = '';
                 _waitingForAnswer = false;
                 sendBtn.disabled = false;
@@ -3300,6 +3324,7 @@
         search_datasets: { label: 'Search',   desc: 'Searching datasets' },
         run_extractor:   { label: 'Bash',     desc: 'Running extractor' },
         search_papers:   { label: 'Search',   desc: 'Searching papers' },
+        search_papers_v2:{ label: 'Search',   desc: 'Searching papers' },
         run_bfts:        { label: 'BFTS',     desc: 'Running tree search' },
         bfts_query:      { label: 'BFTS',     desc: 'Querying BFTS state' },
         bfts_stop:       { label: 'BFTS',     desc: 'Stopping BFTS' },
@@ -3365,6 +3390,7 @@
     const _TOOL_ACTIONS = {
         // ── Research-flow tools (user-oriented labels, not internal names) ──
         search_papers:        { active: 'Searching papers', done: 'Searched papers' },
+        search_papers_v2:     { active: 'Searching papers', done: 'Searched papers' },
         download_and_read:    { active: 'Downloading paper', done: 'Downloaded paper' },
         deep_analysis:        { active: 'Analyzing paper', done: 'Analyzed paper' },
         deep_analysis_batch:  { active: 'Analyzing papers', done: 'Analyzed papers' },
@@ -3394,6 +3420,120 @@
         bfts_status: { active: 'Checking',   done: 'Checked' },
         prepare_bfts:{ active: 'Preparing',  done: 'Prepared' },
     };
+
+    // ── Active-state verb rotators (same shell as the streaming card) ──────
+    //
+    // For long-running tools (paper search, deep analysis, plan write) we
+    // reuse the EXACT same shell the streaming assistant card uses —
+    // spinner dot + goofy-pill text element that crossfades between
+    // synonyms. Same look and timing as "Rizzing…" / "Bla bli blu-ing…"
+    // on the streaming card; just with a topical synonym pool per tool.
+    //
+    // First entry MUST equal `_TOOL_ACTIONS[tool].active` so the row's
+    // initial render lines up with the rotation. Synonyms stay accurate
+    // — no "Aura Farming" on a paper search.
+    const _TOOL_VERB_ROTATIONS = {
+        search_papers: [
+            'Searching papers', 'Hunting citations', 'Sweeping arXiv',
+            'Pulling abstracts', 'Scanning the literature',
+        ],
+        search_papers_v2: [
+            'Searching papers', 'Hunting citations', 'Sweeping arXiv',
+            'Pulling abstracts', 'Scanning the literature',
+        ],
+        search_datasets: [
+            'Searching datasets', 'Probing HuggingFace', 'Scouring Kaggle',
+            'Hunting benchmarks',
+        ],
+        download_and_read: [
+            'Downloading paper', 'Fetching PDF', 'Pulling full text',
+            'Reading the paper',
+        ],
+        deep_analysis: [
+            'Analyzing paper', 'Reading like a reviewer', 'Stress-testing claims',
+            'Channeling the critic', 'Cross-referencing methods',
+        ],
+        deep_analysis_batch: [
+            'Analyzing papers', 'Reading like a reviewer', 'Stress-testing claims',
+            'Channeling the critic', 'Cross-referencing methods',
+        ],
+        write_instructions: [
+            'Writing experimental plan', 'Drafting recipe', 'Synthesizing findings',
+            'Connecting the dots', 'Composing the brief',
+        ],
+        read_url: [
+            'Reading URL', 'Fetching page', 'Extracting content',
+        ],
+        read_doc: [
+            'Reading doc', 'Pulling context', 'Parsing the file',
+        ],
+    };
+
+    // Active intervals keyed on the block element so we can clear them when
+    // the row transitions to `.done` (or gets removed). WeakMap lets the
+    // GC reclaim entries if a block gets removed without going through .done.
+    const _verbRotators = new WeakMap();
+    const _VERB_ROTATE_MS = 5200;  // match GOOFY_ROTATE_MS — same cadence as streaming pill
+
+    function _startVerbRotation(block, tool) {
+        const pool = _TOOL_VERB_ROTATIONS[tool];
+        if (!pool || pool.length < 2) {
+            return;
+        }
+        const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+        if (reduceMotion) {
+            return;
+        }
+        let idx = 0;
+        const tick = () => {
+            // crossfadeGoofyPhrase looks for .nw-goofy-pill-text inside the
+            // root and swaps its content with the same opacity transition
+            // the streaming pill uses. So this rotator and the streaming
+            // pill share visual language exactly.
+            if (block.classList.contains('done') || !block.isConnected) {
+                _stopVerbRotation(block);
+                return;
+            }
+            idx = (idx + 1) % pool.length;
+            crossfadeGoofyPhrase(block, pool[idx]);
+        };
+        const handle = setInterval(tick, _VERB_ROTATE_MS);
+        _verbRotators.set(block, handle);
+    }
+
+    function _stopVerbRotation(block) {
+        const handle = _verbRotators.get(block);
+        if (handle !== undefined) {
+            clearInterval(handle);
+            _verbRotators.delete(block);
+        }
+    }
+
+    /** Stop every active rotator across the chat. Called on the pipeline
+     *  `done` / `error` event as a safety net for tool rows whose
+     *  tool_result never arrived (some backend tools — search_papers_v2,
+     *  search_datasets — return their results inline via `stream` rather
+     *  than emitting a discrete tool_result event, so the row never
+     *  transitions to `.done` and the rotator would spin forever).
+     *  WeakMap can't be iterated, so we walk the DOM for active blocks. */
+    function _stopAllVerbRotators() {
+        const blocks = document.querySelectorAll('.tool-block.nw-tool:not(.done)');
+        blocks.forEach((block) => {
+            _stopVerbRotation(block);
+            // Also visually mark the row as done so the spinner stops
+            // and the row doesn't look perpetually mid-flight in the
+            // saved transcript. We pick the verb's `.active` label since
+            // we don't know whether the tool succeeded — it's still
+            // accurate ("Searched papers" without ✓ checkmark detail).
+            const tool = block.getAttribute('data-tool') || '';
+            const argsJson = block.dataset.argsJson || '';
+            const row = block.querySelector('.nw-tool-row');
+            if (row) {
+                row.innerHTML = _renderToolActionRow(tool, argsJson, 'done', '');
+                block.classList.add('done', 'ok');
+            }
+        });
+    }
 
     // Tools whose `args` are MEANT to be the UI (questionnaire, scope brief).
     // For everything else, hide the args chip — user only sees "Searching
@@ -3471,6 +3611,22 @@
         const fileBackedTool = ['read_file', 'write_file', 'list_files', 'grep_file'].includes(tool);
         const commandBackedTool = ['bash', 'run_code'].includes(tool);
         if (!fileBackedTool && !commandBackedTool && !_TOOLS_SHOW_ARGS.has(tool)) {
+            // ACTIVE state for long-running research tools: use the same
+            // spinner-dot + crossfading-goofy-pill shell the streaming
+            // assistant card uses. The .nw-goofy-pill-text element is
+            // what _startVerbRotation crossfades through the synonym pool.
+            // DONE state: drop the spinner shell and just show the check
+            // + verb so it reads as completed.
+            if (state === 'active') {
+                return (
+                    `<div class="answer-status-stack nw-tool-pulse" aria-hidden="true">`
+                    + `<span class="answer-status-spinner"></span>`
+                    + `<div class="answer-status-pill nw-goofy-pill">`
+                    + `<span class="nw-goofy-pill-text">${escapeHtml(verb)}</span>`
+                    + `</div>`
+                    + `</div>`
+                );
+            }
             return `<span class="nw-action-verb">${checkIcon}${escapeHtml(verb)}</span>`;
         }
 
@@ -3601,11 +3757,23 @@
     //   "_skip"       → user skipped; agent should pick a sensible default
     //   "_other:..."  → user typed a custom value into the "Other..." input
     function renderQuestionnaireCard(args) {
-        hideTypingIndicator();
-        finalizeStream();
+        // Do NOT hide the typing indicator before we've built the form.
+        // Tearing it down here used to leave a blank ~100-300ms gap while
+        // the questionnaire DOM was being constructed. Order is now:
+        //   1. Build form DOM
+        //   2. Append to chat
+        //   3. THEN hide indicator + finalize stream
+        // So the user sees the typing pulse continuously until the form
+        // is on screen.
         _sealToolStreamBundle();
         const questions = Array.isArray(args.questions) ? args.questions : [];
-        if (!questions.length) { return; }
+        if (!questions.length) {
+            // No content to render — still clean up indicators so the UI
+            // isn't stuck "thinking" forever.
+            hideTypingIndicator();
+            finalizeStream();
+            return;
+        }
 
         const block = document.createElement('div');
         block.className = 'msg nw-questionnaire-block';
@@ -3623,6 +3791,11 @@
         `;
         block.innerHTML = headerHtml + `<div class="nw-questionnaire-body">${sectionsHtml}</div>` + footerHtml;
         _groupAppend(block);
+        // Now that the form is on screen, tear down the streaming shell +
+        // typing indicator. The next paint will swap them in a single
+        // frame instead of showing a gap.
+        hideTypingIndicator();
+        finalizeStream({ discardEmptyShell: true });
         scrollBottom();
 
         _wireQuestionnaireCard(block, questions);
@@ -3906,12 +4079,14 @@
         _pushSessionMsg({ type: 'tool_call', tool, agent: _agent || '', args: argsJson });
 
         // Suppress tool calls that just duplicate the actual chat response.
-        // In plan mode, keep search rows visible so the user sees progress under
-        // the plan card while the agent is gathering context.
+        // Search tools used to be hidden in auto mode because the backend
+        // also streamed "Searching papers..." as assistant text — that
+        // text stream was removed earlier this session, so the tool row
+        // is now the ONLY visual feedback during a search. Showing it
+        // gives the user a proper "Searching papers" pill with spinner
+        // instead of just the goofy phrase rotator running on an empty
+        // card.
         const HIDDEN_TOOLS = ['chat', 'route_to_agent', 'ask_user', 'ask_user_batch'];
-        if (currentMode !== 'plan') {
-            HIDDEN_TOOLS.push('search_papers', 'search_datasets');
-        }
         if (HIDDEN_TOOLS.includes(tool)) {
             _lastToolBlock = null;
             return;
@@ -3960,6 +4135,10 @@
         }
 
         _lastToolBlock = block;
+        // Kick off the verb rotator for tools that take >5s. Tools not in
+        // _TOOL_VERB_ROTATIONS (read_file, write_file, bash, etc.) skip
+        // this entirely — they finish too fast for rotation to be useful.
+        _startVerbRotation(block, tool);
         scrollBottom();
     }
 
@@ -3977,6 +4156,8 @@
         if (row) {
             row.innerHTML = _renderToolActionRow(tool, argsJson, 'done', result);
             _lastToolBlock.classList.add('done', _toolResultIsError(result) ? 'failed' : 'ok');
+            // Stop the active-verb rotator now that the row is `.done`.
+            _stopVerbRotation(_lastToolBlock);
         }
         const bundleForMeta = _lastToolBlock && _lastToolBlock.closest('.nw-tool-stream-bundle');
         _lastToolBlock = null;

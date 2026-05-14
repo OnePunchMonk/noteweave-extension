@@ -75,9 +75,9 @@ class ScopingAgent(ReACTAgent):
             try:
                 await self.session.send_stream(
                     self.name,
-                    f"Using your existing scope (pill `{existing.get('pill')}`). "
-                    f"Reply if you want to refine it, or send a message in "
-                    f"DIRECT:exploration mode to run the search.",
+                    f"Using your existing scope. "
+                    f"Reply if you want to refine it, or pick **Explore** "
+                    f"from the agent menu to start the search.",
                 )
             except Exception:
                 pass
@@ -104,16 +104,16 @@ class ScopingAgent(ReACTAgent):
         if isinstance(scope_brief, dict) and scope_brief.get("pill"):
             result.handoff_brief = scoping_handoff_brief(scope_brief)
 
-        # Direct mode = user invoked scoping from the chat input bar (e.g.
-        # `[DIRECT:scoping] ...`). They drove this manually, so they need a
-        # nudge to switch to exploration next. In orchestrator/auto mode the
-        # orchestrator chains to exploration on its own — no nudge needed.
+        # Direct mode = user invoked scoping from the agent picker. They drove
+        # this manually, so they need a nudge to switch to exploration next.
+        # In orchestrator/auto mode the orchestrator chains to exploration on
+        # its own — no nudge needed.
         if is_direct and isinstance(scope_brief, dict) and scope_brief.get("pill") and not result.error:
             try:
                 await self.session.send_stream(
                     self.name,
-                    "\n\nScope is locked in. Switch to **DIRECT:exploration** "
-                    "(or the Explore agent in the input bar) to start the search.",
+                    "\n\nScope is locked in. Pick **Explore** from the agent "
+                    "menu in the input bar to start the search.",
                 )
             except Exception:
                 pass

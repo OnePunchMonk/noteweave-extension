@@ -31,6 +31,13 @@ class Settings(BaseSettings):
     # JWT
     jwt_secret: str = "noteweave-dev-secret-change-in-prod"
 
+    # BYOK master key — base64-encoded 32 bytes. Used to derive per-user
+    # AES-GCM keys (via HKDF over a per-user salt) for encrypting stored
+    # OpenAI/Anthropic/S2 keys at rest. If unset, a dev key is auto-generated
+    # at import time and a warning is logged — DB rows encrypted with the
+    # dev key won't be readable across restarts. Set this in prod.
+    nw_byok_master_key: str = ""
+
     # PostgreSQL (replaces Supabase)
     database_url: str = "postgresql://noteweave:noteweave_pass_2024@localhost:5432/noteweave"
 
@@ -97,3 +104,9 @@ def apply_env() -> None:
         os.environ.setdefault("PORTKEY_API_KEY", s.portkey_api_key)
     if s.portkey_org_id:
         os.environ.setdefault("PORTKEY_ORG_ID", s.portkey_org_id)
+    # BYOK master key — byok_crypto.py reads it from os.environ, so we have to
+    # forward the .env-loaded value here. Without this, the crypto module
+    # generates an ephemeral dev key per process and stored BYOK rows become
+    # undecryptable on every restart.
+    if s.nw_byok_master_key:
+        os.environ.setdefault("NW_BYOK_MASTER_KEY", s.nw_byok_master_key)

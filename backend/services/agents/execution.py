@@ -36,7 +36,9 @@ from services.agents.prompts.execution import (
     STAGE_USER_TEMPLATE,
 )
 from services.agents.types import AgentResult
-from utils.llm_utils import llm_response, llm_structured
+from services.llm.client import LLM
+from utils.llm_utils import GENERAL_MODEL
+from core.byok_context import pick_infra_model
 
 log = get_logger(__name__)
 
@@ -612,11 +614,11 @@ class ExecutionAgent:
         )
 
         try:
-            decision, _ = await llm_structured(
-                prompt=user_prompt,
-                response_model=ContextFilterDecision,
+            decision = await LLM(pick_infra_model(GENERAL_MODEL), temperature=0.1).structured(
                 system=CONTEXT_FILTER_SYSTEM,
-                temperature=0.1,
+                user=user_prompt,
+                response_model=ContextFilterDecision,
+                label="execution.context_filter",
             )
         except Exception as exc:
             # Fail-open: on LLM error, keep everything. Filter is an optimization,
@@ -741,11 +743,11 @@ class ExecutionAgent:
 
         t0 = time.monotonic()
         try:
-            spec_obj, _ = await llm_structured(
-                prompt=user,
-                response_model=ExecutionSpec,
+            spec_obj = await LLM(pick_infra_model(GENERAL_MODEL), temperature=0.2).structured(
                 system=PLANNER_SYSTEM,
-                temperature=0.2,
+                user=user,
+                response_model=ExecutionSpec,
+                label="execution.planner",
             )
         except Exception as exc:
             log.exception("execution.planner.failed", error=repr(exc))
@@ -962,7 +964,9 @@ class ExecutionAgent:
             errors_block="\n".join(f"- {e}" for e in errors) or "(none)",
         )
         try:
-            text, _ = await llm_response(prompt=user, system=REPORT_SYSTEM, temperature=0.3)
+            text = await LLM(pick_infra_model(GENERAL_MODEL), temperature=0.3).complete(
+                system=REPORT_SYSTEM, user=user, label="execution.report",
+            )
         except Exception as exc:
             log.exception("execution.report.llm_failed", error=repr(exc))
             text = "# Execution report\n\n(could not generate summary — see artifacts)\n"
@@ -983,10 +987,10 @@ class ExecutionAgent:
             gaps=", ".join(spec.get("gaps", [])) or "(none)",
         )
         try:
-            text, _ = await llm_response(
-                prompt=user,
+            text = await LLM(pick_infra_model(GENERAL_MODEL), temperature=0.2).complete(
                 system=RETRIEVAL_SYSTEM.format(workspace=state["workspace"], data_dir=DATA_DIR),
-                temperature=0.2,
+                user=user,
+                label="execution.retrieval",
             )
         except Exception as exc:
             log.error("execution.retrieval.llm_failed", error=repr(exc))
@@ -1018,13 +1022,13 @@ class ExecutionAgent:
         )
         t0 = time.monotonic()
         try:
-            text, _ = await llm_response(
-                prompt=user,
+            text = await LLM(pick_infra_model(GENERAL_MODEL), temperature=0.2).complete(
                 system=STAGE_SYSTEM.format(
                     code_dir=CODE_DIR, data_dir=DATA_DIR,
                     sys_info_block="(hardware info not available — use torch.cuda.is_available() for device selection)",
                 ),
-                temperature=0.2,
+                user=user,
+                label="execution.code_stage",
             )
         except Exception as exc:
             log.error("execution.stage.llm_failed", stage=stage, error=repr(exc))

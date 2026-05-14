@@ -23,7 +23,14 @@ case "$MODE" in
     # Symlink the latest VSIX into ./downloads/ so the Cursor/Windsurf
     # one-liner on the homepage resolves on :3006 too. Picks the highest
     # semver-sorted .vsix in ../extension/.
-    LATEST_VSIX=$(ls -1 ../extension/noteweave-*.vsix 2>/dev/null | sort -V | tail -n 1 || true)
+    #
+    # IMPORTANT: exclude any *-dev*.vsix (built with localhost defaults for
+    # internal testing). A dev .vsix in ../extension/ must never be picked
+    # up here, otherwise it gets published to /downloads/noteweave-latest.vsix
+    # and any user who hits the marketing site would install a broken build.
+    LATEST_VSIX=$(ls -1 ../extension/noteweave-*.vsix 2>/dev/null \
+                  | grep -v -- '-dev' \
+                  | sort -V | tail -n 1 || true)
     if [[ -n "${LATEST_VSIX:-}" ]]; then
       mkdir -p downloads
       # serve@14 refuses symlinks for security — use a hardlink (cp -l) so

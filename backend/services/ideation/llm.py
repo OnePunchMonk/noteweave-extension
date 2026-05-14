@@ -162,44 +162,75 @@ def _openai_chat(
     temperature: float = 1.0,
     format_schema: dict | None = None,
 ) -> str:
-    """Call OpenAI gpt-5.4 with streaming. Tokens printed to stderr as they arrive."""
-    from services.ideation.backends.openai_backend import (
-        _get_sync_client,
-        OPENAI_GENERAL_MODEL,
-    )
-    client = _get_sync_client()
-    kwargs: dict[str, Any] = {
-        "model": OPENAI_GENERAL_MODEL,
-        "messages": messages,
-        "max_completion_tokens": MAX_NUM_TOKENS,
-    }
-    if format_schema is not None:
-        # Structured output: streaming not supported with json_schema response_format
-        kwargs["stream"] = False
-        kwargs["response_format"] = {
-            "type": "json_schema",
-            "json_schema": {
-                "name": "structured_output",
-                "schema": format_schema,
-                "strict": False,
-            },
-        }
-        response = client.chat.completions.create(**kwargs)
-        return response.choices[0].message.content or ""
+    """Call OpenAI gpt-5.4 (default). Tokens stream to stderr for CLI visibility.
 
-    # Plain text: stream tokens to stderr for live visibility
-    kwargs["stream"] = True
-    full_content = ""
-    with client.chat.completions.create(**kwargs) as stream:
-        for chunk in stream:
-            delta = chunk.choices[0].delta.content if chunk.choices else None
-            if delta:
-                full_content += delta
-                sys.stderr.write(delta)
-                sys.stderr.flush()
+    When `format_schema` is provided, uses structured-output (no streaming).
+    """
+    from services.llm.client import LLM
+    from utils.llm_utils import GENERAL_MODEL
+
+    # Coalesce the messages list back into system + user. The existing
+    # callers pass a single-user message; tolerate a system message too.
+    system = ""
+    user_parts: list[str] = []
+    for m in messages:
+        role = m.get("role")
+        content = m.get("content")
+        if isinstance(content, list):
+            # multipart (vision) — flatten text blocks
+            content = "".join(b.get("text", "") for b in content if isinstance(b, dict))
+        content = content or ""
+        if role == "system":
+            system = (system + "\n\n" if system else "") + content
+        elif role == "assistant":
+            # ideation rarely uses prior assistant turns here; concat as user context
+            user_parts.append(f"[earlier assistant]: {content}")
+        else:
+            user_parts.append(content)
+    user_text = "\n\n".join(user_parts)
+
+    llm = LLM(GENERAL_MODEL, max_tokens=MAX_NUM_TOKENS)
+
+    if format_schema is not None:
+        # Structured output via OpenAI json_schema response_format — the new
+        # LLM class' structured() requires a Pydantic class. Here we got a
+        # raw schema dict, so call OpenAI directly through a tiny helper.
+        from utils.llm_utils import _resolve_key, _async_openai_client, require_key
+        from core.portkey import portkey_extra_headers
+        import asyncio as _asyncio
+        api_key = require_key("OPENAI_API_KEY", provider_label="openai")
+        client = _async_openai_client(api_key)
+        async def _structured_call() -> str:
+            kwargs: dict = {
+                "model": GENERAL_MODEL,
+                "messages": messages,
+                "max_completion_tokens": MAX_NUM_TOKENS,
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": "structured_output",
+                        "schema": format_schema,
+                        "strict": False,
+                    },
+                },
+            }
+            pk = portkey_extra_headers("openai")
+            if pk:
+                kwargs["extra_headers"] = pk
+            resp = await client.chat.completions.create(**kwargs)
+            return (resp.choices[0].message.content or "") if resp.choices else ""
+        return _asyncio.run(_structured_call())
+
+    # Plain text: stream tokens to stderr for live CLI visibility.
+    def _cb(delta: str) -> None:
+        sys.stderr.write(delta)
+        sys.stderr.flush()
+    text = llm.stream_sync(
+        system=system, user=user_text, on_chunk=_cb, label="ideation.openai_chat",
+    )
     sys.stderr.write("\n")
     sys.stderr.flush()
-    return full_content
+    return text
 
 
 # ══════════════════════════════════════════════════════════════════════════════

@@ -23,7 +23,6 @@ import re
 from typing import List
 
 from .config import PaperSelectorConfig, SearchConfig
-from .llm_client import LLMClient
 from .models import Paper, ResearchBrief
 
 logger = logging.getLogger(__name__)
@@ -66,10 +65,9 @@ def select_papers(
         logger.info("Only %d papers available (≤ min %d), keeping all.", len(papers), ps.min_papers)
         return papers
 
-    client = LLMClient(
-        provider=ps.provider,
+    from services.llm.client import LLM
+    client = LLM(
         model=ps.model,
-        api_key=_pick_key(ps.provider, cfg),
         temperature=ps.temperature,
         max_tokens=ps.max_tokens,
     )
@@ -89,7 +87,9 @@ def select_papers(
     selected_indices: List[int] = []
     for attempt in range(3):
         try:
-            raw = client.complete(system, user)
+            raw = client.complete_sync(
+                system=system, user=user, label="search.paper_selector",
+            )
             selected_indices = _parse_selection(raw, len(papers), ps.min_papers, ps.max_papers)
             break
         except (json.JSONDecodeError, KeyError, ValueError) as e:

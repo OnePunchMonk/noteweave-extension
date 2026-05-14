@@ -24,7 +24,6 @@ import re
 from typing import List
 
 from .config import RerankerConfig, SearchConfig
-from .llm_client import LLMClient
 from .models import Paper, ResearchBrief
 
 
@@ -62,10 +61,9 @@ def rerank(
         return []
 
     rr = cfg.reranker
-    client = LLMClient(
-        provider=rr.provider,
+    from services.llm.client import LLM
+    client = LLM(
         model=rr.model,
-        api_key=_pick_key(rr.provider, cfg),
         temperature=rr.temperature,
         max_tokens=rr.max_tokens,
     )
@@ -82,7 +80,9 @@ def rerank(
     success = False
     for attempt in range(3):
         try:
-            raw = client.complete(_SYSTEM_PROMPT, user_prompt)
+            raw = client.complete_sync(
+                system=_SYSTEM_PROMPT, user=user_prompt, label="search.reranker",
+            )
             rankings = _parse_rankings(raw)
             _apply_scores(papers, rankings)
             success = True

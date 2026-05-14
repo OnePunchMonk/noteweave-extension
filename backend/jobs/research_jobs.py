@@ -161,13 +161,71 @@ def job_search_papers_v2(
         async def _run_search() -> dict:
             from services.search.paperclip_router import plan_query, split_plans
             from services.search import paperclip_client
+            from services.search.config import load_config as _load_search_cfg
+            from services.search.models import ResearchBrief
+            from services.search.query_generator import generate_queries
             from services.tools.web import _tavily_general
             from services.tools.exploration_tools import (
                 _paperclip_to_found_dict,
                 _web_result_to_found_dict,
             )
 
-            plans, rationale = await plan_query(query)
+            # Stage 1: expand the raw query into 8 MECE typed sub-queries
+            # using the research-strategy prompt
+            # (services.agents.prompts.search.query_generator). The brief
+            # is intentionally thin — paperclip enters with a freeform
+            # query, not a structured 10-pointer.
+            brief = ResearchBrief(
+                system_description=query,
+                primary_metric="unspecified",
+                current_value=0.0,
+                target_value=0.0,
+                dataset="unspecified",
+                tried_so_far="unspecified",
+                prior_results="unspecified",
+                hardware="unspecified",
+                timeline_days=0,
+                failure_condition="unspecified",
+            )
+            try:
+                search_cfg = _load_search_cfg()
+                loop = asyncio.get_event_loop()
+                # Carry ContextVars (Portkey trace_id, BYOK keys, etc.)
+                # across the threadpool boundary — without this snapshot
+                # the executor thread would generate its own trace_id.
+                import contextvars
+                _ctx = contextvars.copy_context()
+                mece_queries = await loop.run_in_executor(
+                    None,
+                    lambda: _ctx.run(generate_queries, brief, search_cfg),
+                )
+                expanded = [q.text for q in mece_queries if q.text.strip()]
+            except Exception as e:
+                log.warning(
+                    "query_generator failed (%s); falling back to raw query",
+                    e,
+                )
+                mece_queries = []
+                expanded = [query]
+
+            # Stage 2: route each expanded query through paperclip_router
+            # and fan out all plans concurrently.
+            router_outputs = await asyncio.gather(
+                *[plan_query(q) for q in expanded],
+                return_exceptions=True,
+            )
+            plans: list[dict] = []
+            rationales: list[str] = []
+            for q, out in zip(expanded, router_outputs):
+                if isinstance(out, Exception):
+                    log.warning("plan_query failed for %r: %s", q, out)
+                    continue
+                sub_plans, sub_rationale = out
+                plans.extend(sub_plans)
+                if sub_rationale:
+                    rationales.append(f"[{q}] {sub_rationale}")
+            rationale = " | ".join(rationales)
+
             paperclip_plans, web_plans = split_plans(plans)
             for pl in paperclip_plans:
                 if pl.get("op") == "search":
@@ -539,7 +597,7 @@ def job_write_instructions(
         async def _run_instructions():
             from services.search.models import ResearchBrief, PaperRecord
             from services.recommender.engine import RecommenderEngine
-            from services.llm.llm_provider import LLMProvider
+            from services.llm.client import LLM
             from services.llm.config import load_config as _load_app_config
 
             # Validate that analyses are present
@@ -581,8 +639,14 @@ def job_write_instructions(
             ]
 
             app_config = _load_app_config()
-            provider = LLMProvider.from_config(app_config, app_config.recommendation.llm)
-            engine = RecommenderEngine(provider)
+            # Use the recommendation model from app config.
+            rec_llm_cfg = app_config.recommendation.llm
+            llm = LLM(
+                model=rec_llm_cfg.model,
+                temperature=rec_llm_cfg.temperature,
+                max_tokens=rec_llm_cfg.max_tokens,
+            )
+            engine = RecommenderEngine(llm)
             session_id = str(uuid.uuid4())
 
             loop = asyncio.get_event_loop()

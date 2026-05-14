@@ -31,6 +31,11 @@ from services.agents.prompts.utils import CHAT_TITLE_SYSTEM_PROMPT as _SYSTEM_PR
 def _clean_title(raw: str) -> str:
     """Strip quotes, labels, and trailing punctuation from an LLM title."""
     s = (raw or "").strip()
+    # Strip the [DIRECT:agent] routing marker that exploration/scoping direct
+    # mode prepends to user messages. Without this strip, fallback titles
+    # (and even some LLM-generated ones that quote the user verbatim) read
+    # "[DIRECT:exploration] help me find…" — leaking internal jargon.
+    s = re.sub(r"^\s*\[DIRECT:[^\]]+\]\s*", "", s, flags=re.IGNORECASE)
     # Strip leading label like "Title:" / "Chat:" that small models love to emit.
     s = re.sub(r"^(title|chat)\s*:\s*", "", s, flags=re.IGNORECASE)
     # Strip surrounding quotes (single, double, smart).
@@ -82,6 +87,12 @@ async def generate_title_for_session(session) -> str | None:
         content = (turn.get("content") or "").strip()
         if not content:
             continue
+        # Strip [DIRECT:agent] routing prefix from user messages so the
+        # title model never sees it (or it'd echo it back verbatim).
+        if role == "user":
+            content = re.sub(r"^\s*\[DIRECT:[^\]]+\]\s*", "", content, flags=re.IGNORECASE)
+            if not content:
+                continue
         if len(content) > _MAX_CHARS_PER_TURN:
             content = content[:_MAX_CHARS_PER_TURN] + "…"
         prefix = "User" if role == "user" else "Assistant"
@@ -94,13 +105,12 @@ async def generate_title_for_session(session) -> str | None:
     # Best-effort LLM call. We don't want this to surface errors to the user.
     title = ""
     try:
-        from utils.llm_utils import llm_response
+        from services.llm.client import LLM
+        from utils.llm_utils import GENERAL_MODEL
 
-        raw, _ = await llm_response(
-            prompt=user_prompt,
+        raw = await LLM(GENERAL_MODEL, temperature=0.3).complete(
             system=_SYSTEM_PROMPT,
-            history=None,
-            temperature=0.3,
+            user=user_prompt,
             label="chat_title",
         )
         title = _clean_title(raw)

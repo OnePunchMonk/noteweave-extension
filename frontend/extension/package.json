@@ -74,7 +74,7 @@
         "noteweave.serverUrl": {
           "type": "string",
           "default": "https://api.noteweave.io",
-          "description": "Noteweave backend server URL (wss:// for WebSocket)"
+          "description": "Noteweave backend server URL (wss:// for WebSocket)."
         },
         "noteweave.dashboardUrl": {
           "type": "string",

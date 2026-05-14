@@ -35,6 +35,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Iterable, Literal, Sequence
@@ -487,16 +488,32 @@ async def search(
     if recent: extra_argv += ["--recent"]
     if tag: extra_argv += ["--tag", tag]
 
+    _t0 = time.monotonic()
     try:
         rid, rows = await asyncio.to_thread(_do_search_sync, query, kwargs, extra_argv)
     except _SDK_ERRORS as e:
         _record_error(e)
+        log.info(
+            "paperclip.search FAILED query=%r kwargs=%s extra=%s err=%s:%s",
+            query[:120], kwargs, extra_argv, type(e).__name__, e,
+        )
         return ((None, []) if return_result_id else [])
     except Exception as e:
         log.warning("paperclip.search unexpected error: %s: %s", type(e).__name__, e)
         return ((None, []) if return_result_id else [])
 
     papers = [p for p in (_paper_from_search_row(r) for r in rows) if p.get("title")]
+    elapsed_ms = int((time.monotonic() - _t0) * 1000)
+    # Log what came back so it's diff-able against agent inputs — paperclip
+    # is regular HTTP (not an LLM), so it never appears in Portkey traces.
+    # This is the only place to see "what did paperclip actually return".
+    sample_titles = [
+        (p.get("title") or "")[:80] for p in papers[:3]
+    ]
+    log.info(
+        "paperclip.search query=%r limit=%d -> %d results in %dms; sample=%s",
+        query[:120], kwargs.get("limit", limit), len(papers), elapsed_ms, sample_titles,
+    )
     return ((rid, papers) if return_result_id else papers)
 
 
@@ -711,7 +728,11 @@ async def fanout(plans: Iterable[dict]) -> list[dict]:
         log.warning("paperclip.fanout: unknown op %r — skipping", op)
         return []
 
+    _fanout_t0 = time.monotonic()
     sublists = await asyncio.gather(*[_run(p) for p in plans], return_exceptions=False)
+
+    per_plan_counts = [len(s) for s in sublists]
+    raw_total = sum(per_plan_counts)
 
     # Reciprocal Rank Fusion (k=60 is standard) across sublists.
     K = 60
@@ -732,6 +753,15 @@ async def fanout(plans: Iterable[dict]) -> list[dict]:
         paper["rrf_score"] = scores[key]
         paper["rank"] = i + 1
         out.append(paper)
+
+    elapsed_ms = int((time.monotonic() - _fanout_t0) * 1000)
+    # Single line per fanout summarizing all plans + the deduped merged
+    # count. Look for it in backend logs / tmux to confirm paperclip
+    # actually returned papers (vs the agent hallucinating them).
+    log.info(
+        "paperclip.fanout plans=%d per_plan=%s raw_total=%d merged=%d %dms",
+        len(plans), per_plan_counts, raw_total, len(out), elapsed_ms,
+    )
     return out
 
 

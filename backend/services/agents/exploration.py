@@ -182,6 +182,8 @@ class ExplorationAgent(ReACTAgent):
         found = self.session.state.get("found_papers", [])
         instructions = self.session.state.get("instructions_md", "")
         analyses = self.session.state.get("analyses", {})
+        datasets = self.session.state.get("dataset_search_results", []) or []
+        urls_read = self.session.state.get("urls_read", []) or []
 
         # --- Write .noteweave/context_exploration.md (combined) ---
         lines = [
@@ -213,9 +215,47 @@ class ExplorationAgent(ReACTAgent):
                 title = p.get("title", "Untitled")
                 year = p.get("year", "?")
                 lines.append(f"{i}. **{title}** ({year})")
-                abstract = p.get("abstract", "")
+                abstract = (p.get("abstract") or "").strip()
                 if abstract:
-                    lines.append(f"   {abstract[:200]}...")
+                    # Full abstract, indented to render as the list item's
+                    # continuation paragraph. No artificial truncation —
+                    # an abstract is bounded (~250 words / 2000 chars), so
+                    # the markdown file stays reasonable in size even with
+                    # 30 papers.
+                    lines.append(f"   {abstract}")
+                lines.append("")
+
+        if datasets:
+            # `search_datasets` writes its hits to session.state["dataset_search_results"].
+            # Surface them here so the context file shows the same datasets the
+            # agent saw — was previously stored but never persisted to disk.
+            lines.append(f"## Datasets considered ({len(datasets)})")
+            for i, d in enumerate(datasets[:20], 1):
+                source = d.get("source", "?")
+                ds_id = d.get("id", "")
+                title = (d.get("title") or "").strip()
+                snippet = (d.get("snippet") or "").strip()
+                lines.append(f"{i}. **[{source}]** `{ds_id}`")
+                if title:
+                    lines.append(f"   {title}")
+                if snippet:
+                    lines.append(f"   {snippet}")
+                lines.append("")
+
+        if urls_read:
+            # Every read_url call records {url, source, total_chars, preview}
+            # on session.state["urls_read"]. We persist the URL list + a thin
+            # preview so the user can re-open them later; the full page
+            # content stays only in the LLM tool-call history.
+            lines.append(f"## URLs consulted ({len(urls_read)})")
+            for i, u in enumerate(urls_read[-20:], 1):
+                url = u.get("url", "")
+                src = u.get("source", "?")
+                size = u.get("total_chars", 0)
+                preview = (u.get("preview") or "").replace("\n", " ").strip()
+                lines.append(f"{i}. [{url}]({url}) — `{src}`, {size} chars")
+                if preview:
+                    lines.append(f"   {preview[:200]}…" if len(preview) > 200 else f"   {preview}")
                 lines.append("")
 
         if analyses:

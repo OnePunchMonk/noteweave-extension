@@ -51,6 +51,14 @@ def is_enabled_for_openai() -> bool:
     return os.environ.get("PORTKEY_ROUTE_OPENAI", "1") != "0"
 
 
+def is_enabled_for_anthropic() -> bool:
+    """Anthropic routing is on when PORTKEY_API_KEY is set and the per-provider
+    kill switch hasn't been flipped off (default-on)."""
+    if not _portkey_api_key():
+        return False
+    return os.environ.get("PORTKEY_ROUTE_ANTHROPIC", "1") != "0"
+
+
 def _base_default_headers(provider: str = "openai") -> dict[str, str]:
     """Static headers that go on every request (no per-call context)."""
     pk = _portkey_api_key()
@@ -63,6 +71,26 @@ def _base_default_headers(provider: str = "openai") -> dict[str, str]:
         "x-portkey-provider": provider,
     }
     return headers
+
+
+def portkey_anthropic_kwargs(api_key: str | None = None, *, is_async: bool = False) -> dict[str, Any]:
+    """Kwargs to merge into an Anthropic()/AsyncAnthropic() constructor.
+
+    Returns {} when Portkey is disabled — the Anthropic SDK then talks
+    directly to api.anthropic.com. When enabled, the SDK talks to
+    api.portkey.ai/v1 with x-portkey-provider: anthropic, and Portkey
+    forwards to Anthropic while recording the exchange.
+
+    Per-call context (trace_id, metadata) is layered on by extra_headers
+    on each .messages.create() call — see portkey_extra_headers().
+    """
+    if not is_enabled_for_anthropic():
+        return {}
+    return {
+        "base_url": PORTKEY_GATEWAY_BASE_URL,
+        "default_headers": _base_default_headers("anthropic"),
+        "http_client": _build_logging_async_http_client() if is_async else _build_logging_http_client(),
+    }
 
 
 def portkey_openai_kwargs(api_key: str | None = None, *, is_async: bool = False) -> dict[str, Any]:
@@ -204,17 +232,22 @@ def _to_int(v: Any) -> int | None:
         return None
 
 
-def portkey_extra_headers() -> dict[str, str]:
+def portkey_extra_headers(provider: str = "openai") -> dict[str, str]:
     """Per-request headers carrying the current trace_id + metadata.
 
-    Pass as `extra_headers=` on the .chat.completions.create() call:
-        client.chat.completions.create(..., extra_headers=portkey_extra_headers())
+    Pass as `extra_headers=` on the LLM call:
+        client.chat.completions.create(..., extra_headers=portkey_extra_headers())          # OpenAI
+        client.messages.create(..., extra_headers=portkey_extra_headers("anthropic"))      # Anthropic
 
     Safe to call unconditionally — returns {} when Portkey is disabled or
     when no trace_id has been bound in the current task.
     """
-    if not is_enabled_for_openai():
-        return {}
+    if provider == "anthropic":
+        if not is_enabled_for_anthropic():
+            return {}
+    else:
+        if not is_enabled_for_openai():
+            return {}
     headers: dict[str, str] = {}
     trace_id = get_trace_id()
     if trace_id:
