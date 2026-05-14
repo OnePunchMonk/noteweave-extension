@@ -2674,35 +2674,13 @@
       letter-spacing: 0.01em;
       color: rgba(30, 15, 15, 0.62);
     }
-    .install-card-logos-marquee {
+    .install-card-logos-row {
       position: relative;
       z-index: 1;
-      width: 100%;
-      overflow: hidden;
-      min-width: 0;
-    }
-    .install-card-logos-track {
       display: flex;
       align-items: center;
-      width: max-content;
-      animation: installCardLogosMarquee 18s linear infinite;
-      will-change: transform;
-    }
-    .install-card-logos-marquee:hover .install-card-logos-track {
-      animation-play-state: paused;
-    }
-    .install-card-logos-row {
-      display: flex;
-      align-items: center;
-      gap: 32px;
-      flex: 0 0 auto;
-      flex-wrap: nowrap;
-      padding-right: 32px;
-      min-width: 0;
-    }
-    @keyframes installCardLogosMarquee {
-      from { transform: translateX(0); }
-      to { transform: translateX(-50%); }
+      gap: 28px;
+      flex-wrap: wrap;
     }
     .install-card-logo-link {
       display: inline-flex;
