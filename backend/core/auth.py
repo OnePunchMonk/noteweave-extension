@@ -353,6 +353,122 @@ async def send_verification_email(to_email: str, code: str) -> None:
         raise AuthError("Failed to send verification email")
 
 
+async def send_org_verification_email(to_email: str, code: str, org_name: str) -> None:
+    """Send the org-verification code to a user's claimed work email.
+
+    Mirrors send_verification_email but with copy that explains the 1M-token
+    upgrade so the recipient knows what they're verifying and why.
+    """
+    s = get_settings()
+    if not s.smtp_host:
+        logger.warning("SMTP not configured — org code for %s is: %s", to_email, code)
+        return
+
+    safe_org = (org_name or "your organization").strip() or "your organization"
+
+    plain = (
+        f"Verify {safe_org} on Noteweave\n\n"
+        f"Your org verification code is:\n\n"
+        f"  {code}\n\n"
+        f"Enter this code on Noteweave to confirm you belong to {safe_org}.\n"
+        f"Verifying unlocks the 1M-token tier (up from the 100k default).\n\n"
+        f"This code expires in 15 minutes.\n"
+        f"If you didn't request this, ignore this email.\n\n"
+        f"— Noteweave\nhttps://noteweave.io"
+    )
+
+    digit_cells = "".join(
+        (
+            '<td align="center" valign="middle" '
+            'style="width:48px;height:56px;'
+            'background:#FBFBFB;'
+            'border:1px solid #D3D3D4;'
+            'border-radius:6px;'
+            'font-family:\'SF Mono\',ui-monospace,Menlo,Consolas,monospace;'
+            'font-size:28px;font-weight:700;color:#252526;'
+            'letter-spacing:0;">'
+            f'{d}'
+            '</td>'
+            '<td style="width:8px;font-size:0;line-height:0;">&nbsp;</td>'
+        )
+        for d in code
+    )
+
+    html = f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Verify {safe_org} on Noteweave</title>
+</head>
+<body style="margin:0;padding:0;background:#E5E5E5;font-family:'Helvetica Neue',Arial,sans-serif;color:#252526;">
+  <div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:#E5E5E5;">
+    Your Noteweave org-verification code is {code}. Unlocks 1M tokens.
+  </div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#E5E5E5;">
+    <tr><td align="center" style="padding:40px 20px;">
+      <table role="presentation" width="520" cellpadding="0" cellspacing="0" border="0"
+             style="max-width:520px;width:100%;background:#FBFBFB;border:1px solid #D3D3D4;border-radius:10px;">
+        <tr><td style="padding:32px 36px 8px 36px;">
+          <div style="font-weight:700;font-size:18px;letter-spacing:-0.02em;color:#252526;">noteweave</div>
+        </td></tr>
+        <tr><td style="padding:0 36px 8px 36px;">
+          <h1 style="margin:24px 0 8px 0;font-weight:600;font-size:22px;line-height:1.25;color:#252526;letter-spacing:-0.01em;">
+            Verify {safe_org}
+          </h1>
+          <p style="margin:0;font-size:15px;line-height:1.5;color:#7C7C7D;">
+            Enter this code on Noteweave to confirm you belong to <strong style="color:#252526;">{safe_org}</strong>.
+            Verifying unlocks the <strong style="color:#252526;">1M-token tier</strong>.
+          </p>
+        </td></tr>
+        <tr><td style="padding:28px 36px 8px 36px;">
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center">
+            <tr>{digit_cells}</tr>
+          </table>
+        </td></tr>
+        <tr><td style="padding:8px 36px 32px 36px;text-align:center;">
+          <p style="margin:0;font-size:13px;line-height:1.5;color:#7C7C7D;">
+            This code expires in <strong style="color:#252526;">15 minutes</strong>.
+            If you didn't request it, you can safely ignore this email.
+          </p>
+        </td></tr>
+        <tr><td style="padding:0 36px;">
+          <div style="height:1px;background:#D3D3D4;line-height:1px;font-size:0;">&nbsp;</div>
+        </td></tr>
+        <tr><td style="padding:20px 36px 28px 36px;">
+          <p style="margin:0;font-size:12px;line-height:1.5;color:#7C7C7D;">
+            Noteweave — Intelligent Research Machines.<br />
+            <a href="https://noteweave.io" style="color:#B75D57;text-decoration:none;">noteweave.io</a>
+            &nbsp;·&nbsp;
+            <a href="mailto:contact@noteweave.io" style="color:#B75D57;text-decoration:none;">contact@noteweave.io</a>
+          </p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>"""
+
+    msg = EmailMessage()
+    msg["Subject"] = f"Verify {safe_org} on Noteweave: {code}"
+    msg["From"] = s.smtp_from
+    msg["To"] = to_email
+    msg.set_content(plain)
+    msg.add_alternative(html, subtype="html")
+
+    try:
+        with smtplib.SMTP(s.smtp_host, s.smtp_port) as server:
+            if s.smtp_port == 587:
+                server.starttls()
+            if s.smtp_user:
+                server.login(s.smtp_user, s.smtp_pass)
+            server.send_message(msg)
+        logger.info("Org-verification email sent to %s (org=%s)", to_email, safe_org)
+    except Exception as e:
+        logger.error("Failed to send org-verification email to %s: %s", to_email, e)
+        raise AuthError("Failed to send verification email")
+
+
 # ── Google OAuth ─────────────────────────────────────────────────────────────
 
 async def google_exchange_code(code: str, redirect_uri: str) -> dict:

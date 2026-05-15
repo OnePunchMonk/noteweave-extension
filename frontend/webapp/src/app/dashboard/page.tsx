@@ -8,6 +8,7 @@ import { getActivity, getExtensionStatus } from "@/lib/api";
 import { PlanCards } from "@/components/plan-cards";
 import { ActivityHeatmap } from "@/components/activity-heatmap";
 import { InstallCard } from "@/components/install-card";
+import { HealthPill } from "@/components/health-pill";
 
 type ActivityPoint = { date: string; count: number };
 type ExtStatus = { connected: boolean; last_seen: string | null; host_apps: string[] };
@@ -76,12 +77,15 @@ export default function OverviewPage() {
       {/* Header */}
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-xl font-semibold text-neutral-900">Overview</h1>
-        <div
-          className={`flex items-center gap-2 text-sm ${pillClass}`}
-          title={extStatus?.last_seen ? `Last seen ${extStatus.last_seen}` : undefined}
-        >
-          <span className={`h-2 w-2 rounded-full ${dotClass}`} />
-          {pillLabel}
+        <div className="flex items-center gap-4">
+          <HealthPill />
+          <div
+            className={`flex items-center gap-2 text-sm ${pillClass}`}
+            title={extStatus?.last_seen ? `Last seen ${extStatus.last_seen}` : undefined}
+          >
+            <span className={`h-2 w-2 rounded-full ${dotClass}`} />
+            {pillLabel}
+          </div>
         </div>
       </div>
 

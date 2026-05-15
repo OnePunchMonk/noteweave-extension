@@ -22,6 +22,7 @@ import { useAuth } from "@/lib/auth-context";
 import { verifyToken } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { UserAvatar } from "@/components/user-avatar";
+import { VerifyOrgBanner } from "@/components/verify-org-banner";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -292,6 +293,21 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
 
         {/* Main */}
         <main className="flex-1 min-w-0 overflow-auto">
+          {/* Unverified-org nag. Renders only when org_verified=false AND
+              the user hasn't clicked Skip within the last 7 days. After
+              verify, we re-call /auth/verify-token so the profile reflects
+              the new tokens_limit. */}
+          <VerifyOrgBanner
+            token={token}
+            onVerified={async () => {
+              try {
+                const fresh = await verifyToken(token);
+                setProfile(fresh as unknown as Profile);
+              } catch {
+                /* fall through — banner already refetched its own status */
+              }
+            }}
+          />
           {children}
         </main>
       </div>

@@ -33,7 +33,72 @@ export async function verifyToken(token: string) {
     valid: boolean; user_id: string; email: string; plan: string;
     name: string; organization: string; email_verified: boolean;
     tokens_used: number; tokens_limit: number;
+    // Added by org-verification feature (2026-05-15): the dashboard banner
+    // and the verify flow read these to decide whether to nag the user.
+    claimed_org?: string | null;
+    org_verified?: boolean;
+    org_email?: string | null;
   }>("/auth/verify-token", { method: "POST", token });
+}
+
+// ── Org verification (100k → 1M token unlock) ───────────────────────────
+
+export type OrgStatus = {
+  org_verified: boolean;
+  claimed_org: string | null;
+  org_email: string | null;
+  tokens_limit: number;
+  tokens_used: number;
+  banner_suppressed: boolean;
+};
+
+export async function getOrgStatus(token: string) {
+  return api<OrgStatus>("/org/status", { token });
+}
+
+export async function requestOrgCode(
+  token: string,
+  org_email: string,
+  claimed_org?: string,
+) {
+  return api<{
+    message: string;
+    org_email_masked: string;
+    expires_in_minutes: number;
+  }>(
+    "/org/request-code",
+    { method: "POST", body: { org_email, claimed_org }, token },
+  );
+}
+
+export async function verifyOrgCode(token: string, code: string) {
+  return api<{
+    message: string;
+    org_verified: boolean;
+    org_email: string | null;
+    tokens_limit: number;
+    tokens_used: number;
+  }>(
+    "/org/verify-code",
+    { method: "POST", body: { code }, token },
+  );
+}
+
+export async function skipOrgVerification(token: string) {
+  return api<{ message: string; suppress_banner_days: number }>(
+    "/org/skip",
+    { method: "POST", token },
+  );
+}
+
+// ── Health (live/down pill) ─────────────────────────────────────────────
+
+export async function getHealth() {
+  // Public, unauthed. Returns {status: "ok" | "degraded", ...}.
+  // Throws on network failure → caller treats as "down".
+  const res = await fetch(`${API_URL}/health`);
+  if (!res.ok) throw new Error(`health ${res.status}`);
+  return res.json() as Promise<{ status: string; redis?: string; queue?: string; queued_jobs?: number }>;
 }
 
 // ── Users ────────────────────────────────────────────────────────────────

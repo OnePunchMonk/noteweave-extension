@@ -38,6 +38,7 @@ from routes.transcribe import router as transcribe_router
 from routes.research import router as research_router
 from routes.contact import router as contact_router
 from routes.byok import router as byok_router
+from routes.org_verification import router as org_verification_router
 
 
 @asynccontextmanager
@@ -130,6 +131,7 @@ app.include_router(transcribe_router)
 app.include_router(research_router)
 app.include_router(contact_router)
 app.include_router(byok_router)
+app.include_router(org_verification_router)
 
 
 # ── Worker management ────────────────────────────────────────────────────────

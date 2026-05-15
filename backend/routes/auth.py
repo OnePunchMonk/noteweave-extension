@@ -33,6 +33,7 @@ from core.database import (
     get_user_by_id,
     update_user,
 )
+from core.disposable_emails import is_disposable_email
 from core.rate_limit import RateLimitExceeded, check_rate_limit_by_ip
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -76,6 +77,10 @@ class VerifyEmailRequest(BaseModel):
 class GoogleAuthRequest(BaseModel):
     code: str
     redirect_uri: str = ""
+    # Optional: org the user typed during signup ("Tell us about you" screen).
+    # Stored as claimed_org (unverified). To unlock the 1M-token tier the user
+    # must then verify via /org/request-code → /org/verify-code.
+    claimed_org: str | None = None
 
 class ResendCodeRequest(BaseModel):
     email: EmailStr
@@ -103,6 +108,12 @@ async def signup(req: SignupRequest, request: Request):
 
     if len(req.password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+
+    if is_disposable_email(req.email):
+        raise HTTPException(
+            status_code=400,
+            detail="Disposable email addresses are not allowed.",
+        )
 
     pw_hash = hash_password(req.password)
     code = generate_email_code()
@@ -270,6 +281,16 @@ async def google_auth(req: GoogleAuthRequest):
     except AuthError as e:
         raise HTTPException(status_code=401, detail=str(e))
 
+    # Block disposable-email Google accounts (rare but possible with workspace
+    # domains pointed at throwaway services).
+    if is_disposable_email(info["email"]):
+        raise HTTPException(
+            status_code=400,
+            detail="Disposable email addresses are not allowed.",
+        )
+
+    claimed_org = (req.claimed_org or "").strip() or None
+
     # Find or create user
     user = await get_user_by_email(info["email"])
     if user:
@@ -283,11 +304,18 @@ async def google_auth(req: GoogleAuthRequest):
             updates["avatar_url"] = info["avatar_url"]
         if not user.get("email_verified"):
             updates["email_verified"] = True
+        # Capture claimed_org on returning users who didn't have one yet
+        # (covers the "I signed up before this feature shipped" case).
+        if claimed_org and not user.get("claimed_org"):
+            updates["claimed_org"] = claimed_org
+            if not user.get("organization"):
+                updates["organization"] = claimed_org
         if updates:
             await update_user(user["id"], **updates)
             user.update(updates)
     else:
-        # Create new user from Google
+        # Create new user from Google. Default to 100k tokens, org_verified=false.
+        # The user must verify with an org email via /org/verify-code to upgrade.
         from core.database import get_pool
         import uuid
         pool = await get_pool()
@@ -295,11 +323,14 @@ async def google_auth(req: GoogleAuthRequest):
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
                 """INSERT INTO users (id, email, google_id, name, avatar_url,
-                                      auth_provider, email_verified, plan, tokens_used, tokens_limit)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                                      auth_provider, email_verified, plan,
+                                      tokens_used, tokens_limit,
+                                      claimed_org, organization, org_verified)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                    RETURNING *""",
                 uuid.UUID(user_id), info["email"], info["google_id"], info["name"],
                 info["avatar_url"], "google", True, "free", 0, 100_000,
+                claimed_org, claimed_org or "", False,
             )
         user = dict(row)
         for k, v in user.items():
@@ -314,7 +345,10 @@ async def google_auth(req: GoogleAuthRequest):
         "name": user.get("name", ""),
         "avatar_url": user.get("avatar_url", ""),
         "plan": user.get("plan", "free"),
-        "needs_onboarding": not bool(user.get("organization")),
+        "needs_onboarding": not bool(user.get("claimed_org") or user.get("organization")),
+        "org_verified": bool(user.get("org_verified")),
+        "claimed_org": user.get("claimed_org") or user.get("organization") or None,
+        "tokens_limit": user.get("tokens_limit", 100_000),
     }
 
 
@@ -377,6 +411,10 @@ async def verify_token_endpoint(request: Request):
             "name": full.get("name", "") if full else "",
             "avatar_url": full.get("avatar_url", "") if full else "",
             "organization": full.get("organization", "") if full else "",
+            "claimed_org": (full.get("claimed_org") if full else None) or
+                           (full.get("organization") if full else None) or None,
+            "org_verified": bool(full.get("org_verified")) if full else False,
+            "org_email": full.get("org_email") if full else None,
             "email_verified": full.get("email_verified", False) if full else False,
             "tokens_used": full.get("tokens_used", 0) if full else 0,
             "tokens_limit": full.get("tokens_limit", 0) if full else 0,
