@@ -410,6 +410,19 @@ class ReACTAgent:
         user_id = (self.session.user or {}).get("user_id") or ""
         if not user_id:
             return None
+
+        # BYOK escape hatch: when the user is on their own provider keys, the
+        # LLM spend hits their account, not ours — our platform-side token
+        # budget is irrelevant. Skip the check entirely so they're never told
+        # "token limit exceeded" for tokens we didn't pay for.
+        try:
+            from core.byok_context import get_byok
+            byok = get_byok()
+            if byok is not None and byok.is_active():
+                return None
+        except Exception:
+            pass
+
         try:
             from core.database import get_user_usage
             usage = await get_user_usage(user_id)

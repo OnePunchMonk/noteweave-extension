@@ -351,16 +351,29 @@ async def websocket_endpoint(
                         logger.warning("[ws:%s] set_model_overrides failed: %s",
                                        resolved_id, e)
 
-                # Check quota before running pipeline
-                from core.database import check_quota
-                has_quota = await check_quota(user.get("user_id", ""))
-                if not has_quota:
-                    logger.warning("[ws:%s] Quota exceeded — rejecting message", resolved_id)
-                    await bridge.store.append_event(
-                        {"type": "quota_exceeded",
-                         "message": "You've used all your tokens. Upgrade your plan or contact support."},
-                        publish_live=True)
-                    continue
+                # Check quota before running pipeline — but ONLY when the
+                # user is on platform keys. If they have BYOK active, the LLM
+                # calls hit their own provider account, so our platform-side
+                # token quota doesn't apply.
+                uid = user.get("user_id", "")
+                byok_active = False
+                if uid:
+                    try:
+                        from core.byok_store import load_for_user as _load_byok
+                        byok_active = (await _load_byok(uid)).is_active()
+                    except Exception as bx:
+                        logger.warning("[ws:%s] byok lookup failed (treating as platform): %s",
+                                       resolved_id, bx)
+                if not byok_active:
+                    from core.database import check_quota
+                    has_quota = await check_quota(uid)
+                    if not has_quota:
+                        logger.warning("[ws:%s] Quota exceeded — rejecting message", resolved_id)
+                        await bridge.store.append_event(
+                            {"type": "quota_exceeded",
+                             "message": "You've used all your tokens. Upgrade your plan or contact support."},
+                            publish_live=True)
+                        continue
 
                 await bridge.record_user_message(text, source="message")
 
