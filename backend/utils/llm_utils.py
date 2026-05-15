@@ -149,22 +149,29 @@ def effective_context_limit_for_model(model: str) -> int:
     return DEFAULT_EFFECTIVE_CONTEXT_LIMIT
 
 
-# Models that REJECT a custom `temperature` value. The OpenAI API for these
-# returns: "Unsupported value: 'temperature' does not support X with this
-# model. Only the default (1) value is supported." For these models we
-# must omit the temperature parameter entirely.
+# Models that REJECT a custom `temperature` value. The OpenAI API returns
+# "Unsupported value: 'temperature' does not support X with this model.
+# Only the default (1) value is supported." Anthropic returns "`temperature`
+# is deprecated for this model." For these we must omit `temperature`.
 #
-# Empirically (see backend/.env curl tests, April 2026):
-#   gpt-5      / gpt-5-mini / gpt-5-nano / gpt-5.5  → temperature locked to 1
-#   gpt-5.4                                          → custom temperature OK
-#   claude-*                                         → custom temperature OK
+# Per OpenAI docs (May 2026): all gpt-5 reasoning models disable sampling
+# (temperature, top_p) because generation involves multiple rounds of
+# internal reasoning/verification that break under external sampling. Use
+# reasoning_effort + verbosity to steer output instead.
 #
-# Add new entries here when OpenAI ships another temperature-locked model.
+# Per Anthropic docs (May 2026): Opus 4.7 samples adaptively and deprecates
+# temperature. Sonnet 4.6 and Haiku 4.5 still accept custom temperature.
+#
+#   gpt-5 / gpt-5-mini / gpt-5-nano / gpt-5.4 / gpt-5.5 → locked to 1
+#   claude-opus-4-7                                     → locked (deprecated)
+#   claude-sonnet-4-6 / claude-haiku-4-5                → custom temp OK
 _TEMPERATURE_LOCKED_MODELS: set[str] = {
     "gpt-5",
     "gpt-5-mini",
     "gpt-5-nano",
+    "gpt-5.4",
     "gpt-5.5",
+    "claude-opus-4-7",
 }
 
 

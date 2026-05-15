@@ -36,6 +36,12 @@ import asyncio
 import logging
 import re
 import time
+# `search()` below takes a kwarg literally named `type=` (maps to paperclip's
+# --article-type filter). Inside that function the builtin `type` is shadowed,
+# so any `type(e).__name__` call in its exception handlers raises
+# "NoneType not callable" and masks the real underlying error (e.g. RateLimitError).
+# We bind the builtin under a non-shadowed alias for use in all handlers.
+from builtins import type as _builtin_type
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Iterable, Literal, Sequence
@@ -495,11 +501,11 @@ async def search(
         _record_error(e)
         log.info(
             "paperclip.search FAILED query=%r kwargs=%s extra=%s err=%s:%s",
-            query[:120], kwargs, extra_argv, type(e).__name__, e,
+            query[:120], kwargs, extra_argv, _builtin_type(e).__name__, e,
         )
         return ((None, []) if return_result_id else [])
     except Exception as e:
-        log.warning("paperclip.search unexpected error: %s: %s", type(e).__name__, e)
+        log.warning("paperclip.search unexpected error: %s: %s", _builtin_type(e).__name__, e)
         return ((None, []) if return_result_id else [])
 
     papers = [p for p in (_paper_from_search_row(r) for r in rows) if p.get("title")]

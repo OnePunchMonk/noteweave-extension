@@ -122,17 +122,12 @@ async def run_pipeline(session: Session, first_message: str) -> None:
     """Run the ReACT agent pipeline."""
 
     try:
-        # Proactive turn-count compaction at the start of each turn.
-        # compact_history is a no-op when history is at or below
-        # KEEP_RECENT_TURNS (just captures the pinned original_problem
-        # on first call); past the threshold it folds older turns into
-        # a structured summary. Awaited inline so the fresh summary is
-        # available to _build_history_context below.
-        #
-        # When compaction will actually fire we emit a `compacting=true`
-        # context_usage event before + a fresh post-compaction estimate
-        # after, so the extension UI can show "Compacting…" status and
-        # drop the ring back to a healthy fill.
+        # Fire-and-forget compaction. The summary it produces lands in
+        # session.state['history_summary'] and is read by the NEXT turn's
+        # _build_history_context — paying the 5-10s LLM cost in the
+        # background instead of blocking first-token latency on this turn.
+        # The current turn uses whatever summary the previous turn left
+        # behind (slightly stale, acceptable).
         try:
             from utils.compaction import compact_history, KEEP_RECENT_TURNS
             from utils.llm_utils import (
@@ -144,19 +139,10 @@ async def run_pipeline(session: Session, first_message: str) -> None:
             hist_for_count = session.store.load_chat_history(max_turns=100)
             turn_count = sum(1 for t in hist_for_count if t.get("role") == "user")
             will_compact = turn_count > KEEP_RECENT_TURNS
-
-            # Pick a denominator from whichever model is most likely used
-            # next; GENERAL_MODEL is a safe default at this stage because
-            # the agent-specific model_id isn't resolved until the loop
-            # starts. The meter UI just needs SOME consistent limit.
             ctx_limit = effective_context_limit_for_model(GENERAL_MODEL)
 
             if will_compact:
-                # Tell UI we're starting compaction — drives the pulse +
-                # "Compacting…" tooltip.
                 try:
-                    # Fill the ring proportional to turn count so it visibly
-                    # ramps up even before the LLM call returns real tokens.
                     ramp = min(1.0, (turn_count / max(1, KEEP_RECENT_TURNS)) * COMPACT_AT_FRACTION)
                     await session.send_context_usage(
                         tokens_used=int(ramp * ctx_limit),
@@ -166,17 +152,28 @@ async def run_pipeline(session: Session, first_message: str) -> None:
                 except Exception:
                     pass
 
-            summary = await compact_history(session)
+                async def _bg_compact():
+                    try:
+                        summary = await compact_history(session)
+                        if summary:
+                            estimate = max(2_000, len(summary) // 4 + 4_000)
+                            try:
+                                await session.send_context_usage(
+                                    tokens_used=estimate,
+                                    tokens_limit=ctx_limit,
+                                    compacting=False,
+                                )
+                            except Exception:
+                                pass
+                    except Exception as e:
+                        log.warning("pipeline.compact_bg_failed", error=str(e))
 
-            if will_compact and summary:
-                # Drop the ring back to a healthy fill after compaction.
-                estimate = max(2_000, len(summary) // 4 + 4_000)
+                asyncio.create_task(_bg_compact())
+            else:
+                # Still capture original_problem cheaply (no LLM call when
+                # below threshold).
                 try:
-                    await session.send_context_usage(
-                        tokens_used=estimate,
-                        tokens_limit=ctx_limit,
-                        compacting=False,
-                    )
+                    await compact_history(session)
                 except Exception:
                     pass
         except Exception as compact_err:

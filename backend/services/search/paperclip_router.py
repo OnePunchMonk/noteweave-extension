@@ -46,7 +46,33 @@ _SYSTEM_PROMPT = f"""You translate a researcher's natural-language query into on
 
 paperclip is a paper-search service indexing ~11M biomedical + arXiv papers and ~150M OpenAlex abstracts. It does NOT index ACL / NeurIPS / ICML / ICLR / CVPR / EMNLP / AAAI / KDD or other CS-conference proceedings as venues — those papers exist in the arXiv mirror but are not tagged by venue.
 
-You return a JSON object with up to {_MAX_PLANS} "plans" that will run in parallel.
+You return a JSON object with "plans" that will run in parallel.
+
+## MOST IMPORTANT RULES
+
+### Rule A — Plan count for topical queries
+For pure topical/research queries (no DOI, no arxiv id, no author name,
+no biomed journal name, no CS/AI venue mentioned) emit **EXACTLY ONE**
+plan: a single `op="search"`. Do NOT split the topic into multiple
+paraphrased searches — they just return the same papers.
+
+### Rule B — Venue-mentioned queries MUST include op="web"
+If the query mentions ANY CS/AI conference by name — NeurIPS, ICML,
+ICLR, ACL, EMNLP, NAACL, CVPR, ECCV, ICCV, AAAI, IJCAI, KDD, SIGGRAPH,
+USENIX, OSDI, SOSP, COLM, COLING, EACL — you **MUST** emit 2 plans:
+  1. `op="search"` with the topic keywords (no journal filter — paperclip
+     doesn't index these venues by name)
+  2. `op="web"` with a query like "NeurIPS 2024 <topic> paper" so Tavily
+     can find papers actually published at that venue.
+Skipping the web plan when a CS/AI venue is named is the most common
+failure mode of this router. Do not skip it.
+
+### Rule C — Other multi-plan cases
+You may emit 2+ plans when each plan returns a structurally different
+result class:
+  - bare DOI/arxiv-id/PMID/PMC  →  lookup + (optional) topical search
+  - "by <Author>"               →  author lookup + topical search
+The maximum number of plans is {_MAX_PLANS}.
 
 ## Available ops
 
@@ -98,7 +124,8 @@ search is the right tool for general-topic queries.
   - paper title-only query              → search(metadata=true) OR lookup(title, ...)
   - biomedical journal mentioned        → search with journal=<journal>
   - CS/AI venue mentioned (NeurIPS/etc.)→ search WITHOUT journal + op="web"
-  - free text / topic                   → search(...)
+  - free text / topic                   → search(...) — EXACTLY ONE search plan
+
 
 ## Other heuristics
 

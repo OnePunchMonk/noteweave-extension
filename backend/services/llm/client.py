@@ -514,7 +514,10 @@ class LLM:
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
         if reasoning_effort and self.model.startswith("gpt-5"):
-            kwargs["reasoning_effort"] = reasoning_effort
+            eff = reasoning_effort
+            if eff == "minimal" and self.model in ("gpt-5.4", "gpt-5.5"):
+                eff = "low"
+            kwargs["reasoning_effort"] = eff
         if max_tokens:
             # gpt-5 family rejects `max_tokens`; use `max_completion_tokens`.
             param = "max_completion_tokens" if self.model.startswith("gpt-5") else "max_tokens"

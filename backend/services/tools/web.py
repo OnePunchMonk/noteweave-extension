@@ -42,23 +42,182 @@ async def _web_search(session, query: str = "", max_results: int = 5) -> str:
     return "\n---\n".join(formatted)
 
 
-def _tavily_general(query: str, max_results: int = 5) -> list[dict]:
-    api_key = os.environ.get("TAVILY_API_KEY", "")
-    if not api_key:
-        return []
-    payload = json.dumps({
-        "api_key": api_key, "query": query, "max_results": max_results,
-        "search_depth": "basic", "include_answer": False,
-    })
+# Academic-only domain allowlist. The web fallback is used by
+# search_papers_v2 to find papers at CS/AI venues paperclip can't filter
+# (NeurIPS, ICLR, ACL, etc.). LinkedIn / Twitter / Medium results from a
+# free web search are noise — restrict to paper/conference/preprint hosts.
+_ACADEMIC_DOMAINS: list[str] = [
+    "arxiv.org",
+    "openreview.net",
+    "papers.nips.cc",
+    "neurips.cc",
+    "proceedings.mlr.press",
+    "aclanthology.org",
+    "ieeexplore.ieee.org",
+    "dl.acm.org",
+    "openaccess.thecvf.com",
+    "cvf.com",
+    "papers.cool",
+    "papercopilot.com",
+    "semanticscholar.org",
+    "biorxiv.org",
+    "medrxiv.org",
+    "pubmed.ncbi.nlm.nih.gov",
+    "ncbi.nlm.nih.gov",
+    "nature.com",
+    "science.org",
+    "sciencedirect.com",
+    "springer.com",
+    "link.springer.com",
+    "wiley.com",
+    "onlinelibrary.wiley.com",
+    "plos.org",
+    "journals.plos.org",
+    "frontiersin.org",
+    "mdpi.com",
+    "tandfonline.com",
+    "iopscience.iop.org",
+    "cambridge.org",
+    "oup.com",
+    "academic.oup.com",
+    "dblp.org",
+    "scholar.google.com",
+    "researchgate.net",
+    "lance.fortnow.com",  # personal research pages (academic)
+]
+
+
+def _is_academic_url(url: str) -> bool:
+    """True if the URL is on an academic / paper / preprint domain."""
+    if not url:
+        return False
+    u = url.lower()
+    # Strip protocol + path for fast check
     try:
-        out = subprocess.check_output(
-            ["curl", "-s", "-X", "POST", "https://api.tavily.com/search",
-             "-H", "Content-Type: application/json", "-d", payload],
-            timeout=15,
-        ).decode()
-        return json.loads(out).get("results", [])
+        # crude but cheap: keep just the host part
+        host = u.split("//", 1)[-1].split("/", 1)[0]
+    except Exception:
+        return False
+    return any(host == d or host.endswith("." + d) or host == d for d in _ACADEMIC_DOMAINS)
+
+
+def _tavily_general(query: str, max_results: int = 5) -> list[dict]:
+    """Tavily-primary, DuckDuckGo-fallback web search, restricted to
+    academic / paper / preprint domains.
+
+    Tavily gives us cleaner snippets but has a paid quota that runs out.
+    When it 402s (or any other error), fall back to DuckDuckGo's free
+    HTML interface so venue-targeted queries (e.g. "NeurIPS 2024
+    transformer paper") still return SOMETHING instead of silently
+    empty. Both return the same {title, url, content} shape callers
+    already consume.
+
+    Both backends are filtered to academic hosts only (arxiv, OpenReview,
+    nips.cc, ACL Anthology, etc.) — LinkedIn / Twitter / Medium snippets
+    are noise for paper-search use cases.
+    """
+    api_key = os.environ.get("TAVILY_API_KEY", "")
+    if api_key:
+        # Tavily supports server-side domain filtering — ask for 2x the
+        # results so we still get enough after any post-filtering.
+        payload = json.dumps({
+            "api_key": api_key,
+            "query": query,
+            "max_results": max_results * 2,
+            "search_depth": "basic",
+            "include_answer": False,
+            "include_domains": _ACADEMIC_DOMAINS,
+        })
+        try:
+            out = subprocess.check_output(
+                ["curl", "-s", "-X", "POST", "https://api.tavily.com/search",
+                 "-H", "Content-Type: application/json", "-d", payload],
+                timeout=15,
+            ).decode()
+            parsed = json.loads(out)
+            if "results" in parsed and isinstance(parsed["results"], list) and parsed["results"]:
+                # Defensive post-filter — Tavily occasionally returns
+                # an off-list URL even with include_domains set.
+                filtered = [r for r in parsed["results"] if _is_academic_url(r.get("url", ""))]
+                if filtered:
+                    return filtered[:max_results]
+            if "detail" in parsed or "error" in parsed:
+                import logging
+                logging.getLogger(__name__).warning(
+                    "tavily error, falling back to DuckDuckGo: %s",
+                    str(parsed.get("detail") or parsed.get("error"))[:200],
+                )
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(
+                "tavily request failed (%s); falling back to DuckDuckGo",
+                type(e).__name__,
+            )
+
+    # ---- DuckDuckGo HTML fallback (no API key required) ----
+    try:
+        raw = _ddg_general(query, max_results * 3)  # fetch more, post-filter
+        filtered = [r for r in raw if _is_academic_url(r.get("url", ""))]
+        return filtered[:max_results]
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(
+            "ddg fallback failed (%s)", type(e).__name__,
+        )
+        return []
+
+
+def _ddg_general(query: str, max_results: int = 5) -> list[dict]:
+    """DuckDuckGo HTML scraper. Returns {title, url, content} dicts shaped
+    like Tavily's response so existing callers work unchanged.
+
+    Uses https://html.duckduckgo.com/html/ which is the public-facing
+    fallback for headless / scripted clients. No JS, no rate limits we've
+    hit in practice for low-volume use. Honors a 10s timeout.
+    """
+    import html
+    import re
+    import urllib.parse
+
+    q = urllib.parse.quote_plus(query)
+    url = f"https://html.duckduckgo.com/html/?q={q}"
+    try:
+        body = subprocess.check_output(
+            ["curl", "-s", "-A", "Mozilla/5.0 (X11; Linux x86_64) Gecko/Firefox/120.0",
+             "-H", "Accept: text/html",
+             "--max-time", "10", url],
+            timeout=12,
+        ).decode("utf-8", errors="ignore")
     except Exception:
         return []
+
+    # DDG result block:
+    #   <a class="result__a" href="//duckduckgo.com/l/?uddg=<encoded-target>&...">Title</a>
+    #   <a class="result__snippet">snippet text</a>
+    results: list[dict] = []
+    pattern = re.compile(
+        r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>'
+        r'.*?<a[^>]+class="result__snippet"[^>]*>(.*?)</a>',
+        re.DOTALL,
+    )
+    for m in pattern.finditer(body):
+        if len(results) >= max_results:
+            break
+        href = m.group(1)
+        # Resolve DDG redirector → real URL
+        if "uddg=" in href:
+            real = re.search(r"uddg=([^&]+)", href)
+            if real:
+                href = urllib.parse.unquote(real.group(1))
+        # Strip HTML tags + entities from title/snippet
+        def _clean(s: str) -> str:
+            return html.unescape(re.sub(r"<[^>]+>", "", s)).strip()
+        title = _clean(m.group(2))
+        snippet = _clean(m.group(3))
+        if not title or not href:
+            continue
+        results.append({"title": title, "url": href, "content": snippet})
+    return results
 
 
 # ---------------------------------------------------------------------------

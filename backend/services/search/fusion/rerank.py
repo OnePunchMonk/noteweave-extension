@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 _RERANK_MODEL = os.environ.get("NW_RERANK_MODEL", "gpt-5-nano")
 _MAX_TITLE_CHARS = 140
 _MAX_ABSTRACT_CHARS = 350
-_MAX_CANDIDATES = 40
+_MAX_CANDIDATES = 100  # bumped from 40: search_papers_v2 now sends 1 deep query (limit=100); rerank should see all of them
 _TIMEOUT_S = 45.0
 
 
@@ -64,38 +64,18 @@ async def rerank_papers(
 
     body = "\n\n".join(_paper_line(i, p) for i, p in enumerate(ordered))
     system = (
-        "You rank academic papers by relevance to a research query for "
-        "a working researcher who wants the SHARPEST paper for their "
-        "specific problem, not generic surveys.\n\n"
-        "Ranking priorities (in strict order):\n"
-        "1. EXACT TOPICAL MATCH — papers whose title or abstract directly "
-        "addresses the query's specific concepts rank above papers that "
-        "merely share the broader domain. A paper titled "
-        "'Real-Time Detection of X' beats a survey on X even if the "
-        "survey has more citations.\n"
-        "2. METHOD/SYSTEM PAPERS over BROAD SURVEYS — surveys go near "
-        "the bottom unless the user explicitly asked for one. The "
-        "researcher usually wants concrete techniques to implement, "
-        "not literature overviews.\n"
-        "3. RECENCY — newer work on the same exact problem beats older "
-        "work, especially in fast-moving fields like ML.\n"
-        "4. CITATIONS — only as a tiebreaker between papers of comparable "
-        "topical fit + recency. A highly-cited generic survey should NOT "
-        "outrank a recent targeted method paper.\n"
-        "5. IGNORE off-domain papers — biomedical / clinical / chemistry "
-        "papers that match by token similarity but not by the user's "
-        "actual research area should be omitted entirely.\n\n"
-        "Respond with JSON matching the schema in the user message."
+        "Rank papers by relevance to the user's query.\n"
+        "Prefer papers whose title or abstract DIRECTLY answers the query "
+        "over papers that are merely in the same area. Older direct hits "
+        "beat newer adjacent work — recency only matters as a tiebreaker "
+        "between papers of comparable topical fit.\n"
+        'Respond with JSON: {"order": [<index>, ...]} best-first. '
+        "Include ALL indices — do not omit any. Place lower-confidence "
+        "papers later rather than dropping them."
     )
     user = (
-        f"Research domain: {pill}\n"
         f"Query: {query}\n\n"
-        f"Candidates (indexed):\n{body}\n\n"
-        f'Respond with a JSON object: {{"order": [<index>, <index>, ...]}} '
-        f"where indices are ranked best-first. OMIT indices you consider "
-        f"off-topic or low-quality — being selective is better than "
-        f"padding the list. If two papers cover the same exact method, "
-        f"prefer the newer one. Example: {{\"order\": [3, 0, 7, 1]}}"
+        f"Candidates (indexed):\n{body}"
     )
 
     # Reasoning effort is OpenAI-only (gpt-5 family). On Claude the helper
@@ -141,11 +121,11 @@ async def rerank_papers(
         logger.info("[rerank] LLM returned empty order; keeping fusion order")
         return candidates
 
-    # Validate + reorder. The prompt tells the LLM to omit irrelevant
-    # indices, so we treat omissions as a real "below relevance bar" signal
-    # — but only if the LLM gave us enough kept results to be meaningful.
-    # Otherwise (lazy/buggy response) fall back to appending omitted ones in
-    # fusion order, so we never blank out a search.
+    # Validate + reorder. The prompt now tells the LLM to include ALL
+    # indices, so partial responses are treated as "model was lazy" not
+    # "model thinks the rest are irrelevant" — we always preserve omitted
+    # papers in their fusion-rank order at the tail. A single weak rerank
+    # prompt should never silently drop matches the user came to find.
     seen: set[int] = set()
     kept: list[UniformPaper] = []
     for i in order_idx:
@@ -153,24 +133,17 @@ async def rerank_papers(
             kept.append(ordered[i])
             seen.add(i)
 
-    # Threshold: if the LLM kept at least min(3, half) results, trust the omit.
-    min_kept_to_trust = min(3, max(1, len(ordered) // 2))
-    trust_omit = len(kept) >= min_kept_to_trust
-
-    if trust_omit:
-        omitted = len(ordered) - len(kept)
-        if omitted:
-            logger.info("[rerank] dropping %d candidates flagged irrelevant by LLM", omitted)
-        out = kept
-    else:
+    out = list(kept)
+    omitted_count = 0
+    for i, p in enumerate(ordered):
+        if i not in seen:
+            out.append(p)
+            omitted_count += 1
+    if omitted_count:
         logger.info(
-            "[rerank] LLM kept only %d/%d — appending omitted in fusion order",
-            len(kept), len(ordered),
+            "[rerank] LLM ranked %d/%d; appending %d omitted in fusion order",
+            len(kept), len(ordered), omitted_count,
         )
-        out = list(kept)
-        for i, p in enumerate(ordered):
-            if i not in seen:
-                out.append(p)
 
     # Preserve any candidates we clipped off (beyond _MAX_CANDIDATES). These
     # never went to the LLM, so they're not "judged irrelevant" — keep them.

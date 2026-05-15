@@ -828,18 +828,11 @@ class WebSocketBridge:
     async def _generate_resume_summary(self, messages: list) -> None:
         """One-shot LLM compaction of the resumed transcript → history_summary.
 
-        Cheapest model (gpt-5-nano), reasoning_effort=minimal, ~1-2s typical.
-        Stored on session.state so the next pipeline turn picks it up via
-        the existing `summary` branch in `_build_task_with_history`.
+        Routes through LLM + pick_infra_model so BYOK-only users hit their
+        own key (Anthropic Haiku fallback) and the call is logged via the
+        normal usage pipeline. Stored on session.state so the next pipeline
+        turn picks it up via _build_task_with_history's `summary` branch.
         """
-        import os
-        import asyncio as _asyncio
-        from openai import AsyncOpenAI
-
-        api_key = os.environ.get("OPENAI_API_KEY", "")
-        if not api_key:
-            return
-
         # Render the transcript as plain text for the summarizer.
         lines: list[str] = []
         for m in messages:
@@ -863,48 +856,19 @@ class WebSocketBridge:
             "Capture: what the user is researching, what's already been searched/"
             "analyzed/decided, and any open questions. Be specific, no fluff."
         )
-        from core.portkey import portkey_openai_kwargs
-        client = AsyncOpenAI(api_key=api_key, **portkey_openai_kwargs(api_key, is_async=True))
-        import time as _t
-        _started = _t.monotonic()
-        model_name = os.environ.get("NW_RESUME_SUMMARY_MODEL", "gpt-5-nano")
+
         try:
-            resp = await _asyncio.wait_for(
-                client.chat.completions.create(
-                    model=model_name,
-                    messages=[
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": body},
-                    ],
-                    reasoning_effort="minimal",
-                ),
-                timeout=15.0,
+            from services.llm.client import LLM
+            from core.byok_context import pick_infra_model
+            model = pick_infra_model("gpt-5-nano")
+            text = await LLM(model, timeout=15.0).complete(
+                system=system,
+                user=body,
+                reasoning_effort="minimal",
+                label="resume_summary",
             )
-            # Record token usage. Note: this fires from the WS-relay process
-            # (web side, not the RQ worker), so set_usage_context isn't set
-            # here — the call will be a no-op. If we ever want resume summary
-            # tokens tracked too, we'd need to also call set_usage_context
-            # in the WS message handler before this. For now: deliberate.
-            try:
-                from services.llm import record_llm_usage
-                u = getattr(resp, "usage", None)
-                if u is not None:
-                    record_llm_usage(
-                        provider="openai",
-                        model=model_name,
-                        label="resume_summary",
-                        prompt_tokens=getattr(u, "prompt_tokens", None),
-                        completion_tokens=getattr(u, "completion_tokens", None),
-                        total_tokens=getattr(u, "total_tokens", None),
-                        elapsed_s=round(_t.monotonic() - _started, 3),
-                    )
-            except Exception:
-                pass
-            text = (resp.choices[0].message.content or "").strip() if resp.choices else ""
+            text = (text or "").strip()
             if text:
-                # Merge into pipeline_state JSON (the same blob the worker
-                # reads via load_pipeline_state on agent boot). AsyncStore
-                # has no helper for this so we go through redis directly.
                 from core.session_store import pipeline_state_key, SESSION_TTL
                 key = pipeline_state_key(self.session_id)
                 raw = await self._redis.get(key)

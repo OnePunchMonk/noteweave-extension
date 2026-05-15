@@ -1304,93 +1304,86 @@ def search_papers_v2_tool(agent_name: str) -> Tool:
 
         from services.search.paperclip_router import plan_query, split_plans
         from services.search import paperclip_client
-        from services.search.config import load_config as _load_search_cfg
-        from services.search.models import ResearchBrief
-        from services.search.query_generator import generate_queries
         from services.tools.web import _tavily_general
 
-        # 1a. MECE expansion: turn the raw user query into up to 8 typed
-        # sub-queries (method / dataset / metric / contrarian / etc.) using
-        # the research-strategy prompt at
-        # services.agents.prompts.search.query_generator. Each sub-query
-        # then goes through paperclip_router separately, dramatically
-        # widening coverage compared to a single-shot plan_query call.
-        #
-        # Wrap the freeform user query in a thin ResearchBrief — the
-        # query_generator just reads system_description for ideation, so
-        # the other fields can stay "unspecified". On failure, fall back
-        # to the raw query so search still works.
-        brief = ResearchBrief(
-            system_description=query,
-            primary_metric="unspecified",
-            current_value=0.0,
-            target_value=0.0,
-            dataset="unspecified",
-            tried_so_far="unspecified",
-            prior_results="unspecified",
-            hardware="unspecified",
-            timeline_days=0,
-            failure_condition="unspecified",
-        )
+        # Query enrichment. Users paste messy queries with typos, filler
+        # ("help me find…"), redundancy ("spanwise/sentencewise/wordwise"
+        # repeated), and narrow framings that exclude what they actually
+        # want ("benchmarks" when they want methods + benchmarks). A tiny
+        # LLM pass cleans this into a focused keyword query AND broadens
+        # narrow framings into adjacent useful results. The enriched
+        # query is used for BOTH paperclip retrieval AND the LLM rerank,
+        # so the broadened intent is honored end-to-end. The original
+        # user query is still saved for display.
+        original_query = query
+        search_query = query
         try:
-            search_cfg = _load_search_cfg()
-            loop = asyncio.get_event_loop()
-            # Capture the worker's ContextVar state BEFORE crossing the
-            # threadpool boundary. asyncio's run_in_executor doesn't carry
-            # context across; without this snapshot the executor thread
-            # sees empty ContextVars and Portkey would mint a fresh
-            # trace_id per generate_queries call (separating the MECE
-            # expansion trace from the rest of the chat session).
-            import contextvars
-            _ctx = contextvars.copy_context()
-            mece_queries = await loop.run_in_executor(
-                None,
-                lambda: _ctx.run(generate_queries, brief, search_cfg),
+            from services.llm.client import LLM
+            from core.byok_context import pick_infra_model
+            _enrich_model = pick_infra_model("gpt-5-nano")
+            cleaned = await LLM(_enrich_model, timeout=10.0).complete(
+                system=(
+                    "Rewrite the user's research query into a focused "
+                    "keyword search query for an academic paper engine. "
+                    "Rules:\n"
+                    "1. Fix typos. Drop filler ('help me find', 'can you', "
+                    "'please'). Collapse redundant synonyms.\n"
+                    "2. PRESERVE EVERY TECHNICAL TERM, ACRONYM, AND "
+                    "ABBREVIATION exactly as written, even if you don't "
+                    "recognize it (S1DZ, BQP, MERS-CoV, fMRI, GLP-1, "
+                    "CRISPR-Cas9, etc.). These are critical disambiguators "
+                    "and rare-token matches in the search index. Never "
+                    "drop, expand, or paraphrase them.\n"
+                    "3. Keep all named entities: datasets, methods, "
+                    "venues, years, model names, gene/protein names.\n"
+                    "4. Output ONLY the rewritten query — no explanation, "
+                    "no quotes, no prefix. 5-20 words."
+                ),
+                user=query,
+                reasoning_effort="minimal",
+                label="search_papers_v2.enrich",
             )
-            expanded = [q.text for q in mece_queries if q.text.strip()]
-            if not expanded:
-                expanded = [query]
+            cleaned = (cleaned or "").strip().strip('"').strip()
+            if cleaned and 4 <= len(cleaned.split()) <= 40:
+                search_query = cleaned
+                logger.info(
+                    "[search_papers_v2] enriched query: %r -> %r",
+                    original_query[:120], search_query,
+                )
         except Exception as e:
-            logger.warning(
-                "[search_papers_v2] query_generator failed (%s); falling back to raw query",
-                e,
-            )
-            expanded = [query]
+            logger.warning("[search_papers_v2] query enrichment failed (%s); using raw", e)
+        query = search_query  # downstream router + paperclip use the enriched version
 
-        # 1b. Route each expanded query through paperclip_router and
-        # fan out all plans concurrently. paperclip_router itself emits
-        # up to 3 plans per query, so 8 expanded queries × 3 plans = up
-        # to 24 parallel search/lookup/web ops in the worst case.
+        # Single-query, retrieval-only strategy. Paperclip's hybrid
+        # (BM25 + vector) RRF ordering at limit=100 is the final ranking.
+        # We previously ran an LLM rerank on top but it routinely demoted
+        # the right paper for "find me the paper that proves X" queries —
+        # the LLM rewarded broader/more-cited surveys over precise
+        # theorem papers, and silently dropped candidates it judged
+        # off-topic. Paperclip's order is more predictable, and the user
+        # sees all 40 results anyway. Router gives us:
+        #   - Bare-identifier fast-path (arxiv-id / DOI / PMID → lookup)
+        #   - Topical search at limit=100 (truncated to 40 below)
+        #   - Web fallback for CS/AI venues (NeurIPS / ACL / ICML) via
+        #     split_plans → web_plans
+        _DEEP_LIMIT = 100
         try:
-            router_outputs = await asyncio.gather(
-                *[plan_query(q) for q in expanded],
-                return_exceptions=True,
-            )
+            sub_plans, rationale = await plan_query(query)
         except Exception as e:
-            logger.exception("paperclip router fan-out failed")
+            logger.exception("paperclip router failed")
             return f"Error: paperclip router failed ({e.__class__.__name__}: {e})"
 
-        plans: list[dict] = []
-        rationales: list[str] = []
-        for q, out in zip(expanded, router_outputs):
-            if isinstance(out, Exception):
-                logger.warning("[search_papers_v2] plan_query(%r) failed: %s", q, out)
-                continue
-            sub_plans, sub_rationale = out
-            plans.extend(sub_plans)
-            if sub_rationale:
-                rationales.append(f"[{q[:60]}] {sub_rationale}")
-        rationale = " | ".join(rationales)
-        paperclip_plans, web_plans = split_plans(plans)
+        paperclip_plans, web_plans = split_plans(sub_plans)
         logger.info(
-            "[search_papers_v2] q=%r expanded=%d paperclip_plans=%d web_plans=%d",
-            query, len(expanded), len(paperclip_plans), len(web_plans),
+            "[search_papers_v2] q=%r single_query paperclip_plans=%d web_plans=%d",
+            query, len(paperclip_plans), len(web_plans),
         )
 
-        # Honor caller-supplied limit on each plan
+        # Force the search plans to deep-pool (limit=100). The LLM rerank
+        # then runs over the full 100 to surface the sharpest paper at top.
         for pl in paperclip_plans:
             if pl.get("op") == "search":
-                pl.setdefault("limit", int(limit))
+                pl["limit"] = max(int(pl.get("limit", _DEEP_LIMIT)), _DEEP_LIMIT)
 
         # 2. Fan out paperclip + web in parallel
         async def _run_web_plans() -> list[dict]:
@@ -1445,34 +1438,56 @@ def search_papers_v2_tool(agent_name: str) -> Tool:
             seen.add(k)
             merged.append(d)
 
-        # 3b. LLM rerank. Paperclip's RRF math rewards papers that match
-        # MULTIPLE sub-queries — which penalizes precision papers that
-        # only one sub-query angle surfaces. The LLM rerank applies a
-        # semantic-fit pass over the top 40 RRF-merged candidates so that
-        # a paper titled e.g. "Real-Time Detection of X" beats a generic
-        # survey of X that scored higher in RRF only because three
-        # paraphrase queries all picked it up.
-        if len(merged) >= 3:
-            try:
-                from services.search.fusion.rerank import rerank_papers
-                # rerank reads `publication_year` from the schema; our
-                # found_dict shape uses `year`. Adapt in place for the
-                # rerank call (does not mutate the persistence layer).
-                rerank_in: list[dict] = []
+        # 3a. Truncate to top 40 — paperclip's hybrid (BM25 + vector) RRF
+        # order is the final ranking. Empirically: paperclip's order is
+        # consistent with what the user wants, and the LLM rerank we
+        # used to run on top of this frequently demoted the right answer
+        # (e.g. for a "find me the paper that proves X" query, the rerank
+        # rewarded broader/more-cited surveys over the precise theorem
+        # paper). Keeping retrieval-only ordering is more predictable.
+        _SHOW_TOP = 40
+        merged = merged[:_SHOW_TOP]
+
+        # 3b. Enrich abstracts from local arxiv ES index. Paperclip ships
+        # AI-summarized 200-char abstracts that drop specific results
+        # (e.g. Fortnow-Rogers 1998's paperclip abstract mentions
+        # "BQP is low for PP" but cuts the actual oracle separation
+        # result). Our local ES at :9200 has the real arxiv abstracts —
+        # typically 600-1500 chars, free, no rate-limit pressure. Batch
+        # mget for the top-40 we're returning.
+        try:
+            from elasticsearch import AsyncElasticsearch
+            _es = AsyncElasticsearch("http://localhost:9200")
+            ids_to_lookup: list[str] = []
+            for d in merged:
+                aid = (d.get("arxiv_id") or "").strip()
+                if aid:
+                    ids_to_lookup.append(aid)
+            if ids_to_lookup:
+                resp = await _es.mget(
+                    index="arxiv_papers",
+                    body={"ids": ids_to_lookup},
+                )
+                by_id = {}
+                for doc in resp.get("docs", []):
+                    if doc.get("found"):
+                        by_id[doc["_id"]] = doc["_source"]
+                enriched_count = 0
                 for d in merged:
-                    view = dict(d)
-                    view.setdefault("publication_year", d.get("year"))
-                    rerank_in.append(view)
-                ranked = await rerank_papers(query, rerank_in, pill=pill)
-                # rerank returns the same dicts (with publication_year
-                # added). Strip that extra key before persisting so
-                # found_papers stays clean.
-                merged = []
-                for d in ranked:
-                    d.pop("publication_year", None)
-                    merged.append(d)
-            except Exception as e:
-                logger.warning("[search_papers_v2] rerank failed (%s); keeping RRF order", e)
+                    aid = (d.get("arxiv_id") or "").strip()
+                    if aid in by_id:
+                        es_ab = (by_id[aid].get("abstract") or "").strip()
+                        pc_ab = (d.get("abstract") or "").strip()
+                        if es_ab and len(es_ab) > len(pc_ab):
+                            d["abstract"] = es_ab
+                            enriched_count += 1
+                logger.info(
+                    "[search_papers_v2] enriched %d/%d abstracts from local ES",
+                    enriched_count, len(ids_to_lookup),
+                )
+            await _es.close()
+        except Exception as e:
+            logger.warning("[search_papers_v2] ES enrichment failed (%s); using paperclip abstracts", e)
 
         if not merged:
             err = paperclip_client.last_error()
@@ -1488,21 +1503,96 @@ def search_papers_v2_tool(agent_name: str) -> Tool:
         new_papers = [d for d in merged if d["dedup_key"] not in existing_keys]
         session.state["found_papers"] = existing + new_papers
 
-        # 5. Render observation
+        # 5. Write .noteweave/papers_found.md — the canonical workspace
+        # index of every paper we surfaced this turn. Each chat-sidebar
+        # entry links to an anchor in this file so the user can jump from
+        # a one-line summary in the chat to the full title + abstract +
+        # arxiv URL on disk.
+        def _slug(d: dict) -> str:
+            """Stable anchor id per paper. Prefer arxiv_id, then doi,
+            then a sanitized title fragment."""
+            for k in ("arxiv_id", "doi"):
+                v = (d.get(k) or "").strip()
+                if v:
+                    return re.sub(r"[^a-z0-9]+", "-", v.lower()).strip("-")
+            t = (d.get("title") or "")[:40].lower()
+            return re.sub(r"[^a-z0-9]+", "-", t).strip("-") or "paper"
+
+        # merged is already truncated to _SHOW_TOP at step 3a, so the
+        # shortlist IS the full returned set.
+        shortlist = merged
+        try:
+            md_lines: list[str] = [
+                f"# Search results: \"{original_query}\"",
+                "",
+                f"_Generated by search_papers_v2 — {len(shortlist)} papers shown._",
+                f"_Search query (cleaned): `{query}`_" if query != original_query else "",
+                "",
+            ]
+            for i, d in enumerate(shortlist, 1):
+                slug = _slug(d)
+                title = (d.get("title") or "").strip() or "(untitled)"
+                year = d.get("year") or "?"
+                venue = (d.get("venue") or "").strip() or "?"
+                authors = ", ".join((d.get("authors") or [])[:6])
+                if d.get("authors") and len(d["authors"]) > 6:
+                    authors += ", …"
+                url = (d.get("url") or "").strip()
+                if not url and d.get("arxiv_id"):
+                    url = f"https://arxiv.org/abs/{d['arxiv_id']}"
+                pdf_url = (d.get("pdf_url") or "").strip()
+                abstract = (d.get("abstract") or "").strip() or "_(no abstract)_"
+
+                md_lines.append(f"## {i}. {title}")
+                md_lines.append("")
+                md_lines.append(f'<a id="paper-{slug}"></a>')
+                md_lines.append("")
+                md_lines.append(f"- **Year:** {year}")
+                md_lines.append(f"- **Venue:** {venue}")
+                if authors:
+                    md_lines.append(f"- **Authors:** {authors}")
+                if url:
+                    md_lines.append(f"- **Link:** [{url}]({url})")
+                if pdf_url and pdf_url != url:
+                    md_lines.append(f"- **PDF:** [{pdf_url}]({pdf_url})")
+                md_lines.append("")
+                md_lines.append("**Abstract:**")
+                md_lines.append("")
+                md_lines.append(abstract)
+                md_lines.append("")
+                md_lines.append("---")
+                md_lines.append("")
+            md_content = "\n".join(md_lines)
+            await session.send_action(agent_name, "write_file", {
+                "path": ".noteweave/papers_found.md",
+                "content": md_content,
+            })
+            try:
+                await session.wait_observation("write_file", timeout=10)
+            except Exception:
+                pass
+        except Exception as e:
+            logger.warning("[search_papers_v2] papers_found.md write failed: %s", e)
+
+        # 6. Render observation. Show all 40 papers — agent and chat
+        # sidebar both see the full shortlist (no LLM rerank truncation).
+        # Each line links into papers_found.md so the user can click
+        # through to the full abstract.
         lines = [
-            f"Found {len(merged)} papers via paperclip "
-            f"(paperclip={len(pc_dicts)}, web={len(web_dicts)}, new={len(new_papers)}). "
+            f"Found {len(merged)} papers (paperclip={len(pc_dicts)}, "
+            f"web={len(web_dicts)}, new={len(new_papers)}). "
+            f"Full list saved to `.noteweave/papers_found.md`. "
             f"Plan: {rationale[:120]}"
         ]
         by_venue: dict[str, int] = {}
         for d in merged:
             v = d.get("venue") or "?"
             by_venue[v] = by_venue.get(v, 0) + 1
-        # Show top 6 venues
         top_venues = sorted(by_venue.items(), key=lambda kv: -kv[1])[:6]
         lines.append("Venues: " + ", ".join(f"{k}={v}" for k, v in top_venues))
         lines.append("")
-        for i, d in enumerate(merged[:15], 1):
+        for i, d in enumerate(shortlist, 1):
+            slug = _slug(d)
             year = d.get("year") or "?"
             venue = d.get("venue") or "?"
             aid = f", arxiv:{d['arxiv_id']}" if d.get("arxiv_id") else ""
@@ -1510,12 +1600,16 @@ def search_papers_v2_tool(agent_name: str) -> Tool:
             authors_blurb = ""
             if d.get("authors"):
                 first = d["authors"][0]
-                more = f" et al." if len(d["authors"]) > 1 else ""
+                more = " et al." if len(d["authors"]) > 1 else ""
                 authors_blurb = f" — {first}{more}"
-            abstract_preview = (d.get("abstract") or "")[:150].replace("\n", " ")
-            lines.append(f"**{i}.** [{venue}] {d.get('title', '')} ({year}{aid}{doi}){authors_blurb}")
+            # Longer abstract preview (was 150 chars) so the agent has
+            # enough signal to triage. The full abstract is in
+            # papers_found.md.
+            abstract_preview = (d.get("abstract") or "")[:400].replace("\n", " ")
+            link = f" ([details](.noteweave/papers_found.md#paper-{slug}))"
+            lines.append(f"**{i}.** [{venue}] {d.get('title', '')} ({year}{aid}{doi}){authors_blurb}{link}")
             if abstract_preview:
-                lines.append(f"    {abstract_preview}...")
+                lines.append(f"    {abstract_preview}…")
 
         total = len(session.state["found_papers"])
         lines.append(f"\nTotal papers accumulated: {total}")
@@ -1568,5 +1662,8 @@ def search_papers_v2_tool(agent_name: str) -> Tool:
             "required": ["query"],
         },
         execute=_search_papers_v2,
-        obs_chars=4000,
+        # 35 papers × ~500 chars/entry (with 400-char abstract preview) ≈ 17K.
+        # Bumped from 4000 → 20000 so the full shortlist reaches the agent;
+        # the long-form abstracts live in .noteweave/papers_found.md.
+        obs_chars=20000,
     )

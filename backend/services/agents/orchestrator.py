@@ -157,12 +157,21 @@ class OrchestratorAgent(ReACTAgent):
         # message names a NEW paper vs one we already have. Without this,
         # gpt-5-* sees "papers: SET" and assumes any title-shaped user
         # message refers to those papers, even when it doesn't.
+        #
+        # Decision-relevant keys are ALWAYS emitted (SET or empty), even
+        # when absent from state. The orchestrator prompt branches on
+        # `scope_brief` to decide between routing to scoping vs exploration;
+        # if scope_brief never appears in the list (because it was never
+        # set), gpt-5-mini frequently misroutes straight to exploration.
+        DECISION_KEYS = ("scope_brief", "papers", "found_papers", "analyses", "instructions_md")
+        seen: set[str] = set()
         lines: list[str] = []
         for k, v in state.items():
             if k in ("paper_records", "review_raw"):
                 continue  # skip verbose
             if k.startswith("_"):
                 continue  # internal plumbing (e.g. _last_user_message)
+            seen.add(k)
             if k in ("papers", "found_papers") and isinstance(v, list) and v:
                 titles = []
                 for p in v[:8]:  # cap at 8 titles to keep prompt tight
@@ -175,6 +184,10 @@ class OrchestratorAgent(ReACTAgent):
                     lines.append(f"- {k}: SET ({len(v)} items, no titles)")
             else:
                 lines.append(f"- {k}: {'SET' if v else 'empty'}")
+        # Force-emit any decision-relevant key that wasn't in state.
+        for k in DECISION_KEYS:
+            if k not in seen:
+                lines.append(f"- {k}: empty")
         state_summary = "\n".join(lines)
 
         full_task = (
