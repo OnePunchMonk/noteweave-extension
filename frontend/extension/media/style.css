@@ -66,6 +66,14 @@
     --overlay-border:  var(--nw-3);
     /* Composer surface: #515151 @ 25% opacity over page background */
     --composer-surface: rgba(81, 81, 81, 0.25);
+    /* Composer ink + toolbar (defaults track overlay — dark-theme menus stay on overlay-*). */
+    --composer-fg:     var(--overlay-fg);
+    --composer-muted:  var(--overlay-muted);
+    --composer-faint:  var(--overlay-faint);
+    --composer-btn-hover:    rgba(255, 255, 255, 0.08);
+    --composer-btn-active:   rgba(255, 255, 255, 0.14);
+    --composer-btn-selected: rgba(255, 255, 255, 0.10);
+    --composer-voice-bg:     rgba(255, 255, 255, 0.06);
     --overlay-fg:      var(--nw-6);
     --overlay-muted:   var(--nw-4);
     --overlay-faint:   var(--nw-3);
@@ -123,29 +131,37 @@
 
 }
 
-/* ── Light mode — header lightest, body slightly darker, overlays charcoal ─── */
+/* ── Light mode — high-contrast neutrals; composer uses dedicated tokens (not overlay-*). */
 body.vscode-light,
 body[data-vscode-theme-kind="vscode-light"] {
-    --bg:              var(--nw-6);
-    --surface:         var(--nw-7);
+    --bg:              var(--nw-7);
+    --surface:         #ffffff;
     --surface-1:       var(--nw-6);
     --surface-2:       var(--nw-5);
     --surface-3:       var(--nw-4);
 
     --overlay-bg:      var(--nw-1);
     --overlay-border:  var(--nw-2);
-    --composer-surface: rgba(81, 81, 81, 0.25);
+    /* Solid white chat bar — readable dark ink (overlay-* stays light for charcoal menus). */
+    --composer-surface: #ffffff;
+    --composer-fg:     #141414;
+    --composer-muted:  #4f4f4f;
+    --composer-faint:  #696969;
+    --composer-btn-hover:    rgba(0, 0, 0, 0.07);
+    --composer-btn-active:   rgba(0, 0, 0, 0.11);
+    --composer-btn-selected: rgba(0, 0, 0, 0.09);
+    --composer-voice-bg:     rgba(0, 0, 0, 0.06);
 
-    --border:          rgba(37, 37, 38, 0.12);
-    --border-soft:     rgba(37, 37, 38, 0.08);
-    --text:            var(--nw-1);
-    --muted:           var(--nw-2);
-    --faint:           var(--nw-3);
-    --dim:             var(--nw-3);
+    --border:          rgba(0, 0, 0, 0.11);
+    --border-soft:     rgba(0, 0, 0, 0.07);
+    --text:            #141414;
+    --muted:           #454545;
+    --faint:           #5a5a5a;
+    --dim:             #5f5f5f;
 
     --primary:         var(--nw-2);
     --primary-dk:      var(--nw-1);
-    --primary-dim:     rgba(37, 37, 38, 0.08);
+    --primary-dim:     rgba(0, 0, 0, 0.06);
     --primary-lt:      var(--nw-2);
     --primary-pale:    var(--nw-3);
 
@@ -156,21 +172,47 @@ body[data-vscode-theme-kind="vscode-light"] {
     --peach:           var(--nw-2);
     --cream:           var(--nw-1);
 
-    --user-bg:         rgba(37, 37, 38, 0.06);
+    --user-bg:         rgba(0, 0, 0, 0.06);
     --user-text:       var(--nw-1);
-    --success:         var(--nw-2);
-    --error:           var(--nw-2);
-    --danger:          var(--nw-2);
+    --success:         #2e7d32;
+    --error:           #c62828;
+    --danger:          #c62828;
 
     --text-1:          var(--text);
     --text-2:          var(--muted);
 
-    --btn-hover-bg:     rgba(37, 37, 38, 0.06);
-    --btn-active-bg:    rgba(37, 37, 38, 0.1);
-    --btn-selected-bg:  rgba(37, 37, 38, 0.08);
+    --btn-hover-bg:     rgba(0, 0, 0, 0.07);
+    --btn-active-bg:    rgba(0, 0, 0, 0.11);
+    --btn-selected-bg:  rgba(0, 0, 0, 0.09);
 
     --nw-field-border: 1px solid var(--border);
-    --nw-field-placeholder: var(--dim);
+    --nw-field-placeholder: #757575;
+
+    --nw-caps-color: #5c5c5c;
+}
+
+/* Light mode: dark translucent fills on pale chrome (replacing white-on-white). */
+body.vscode-light .user-file-chip,
+body[data-vscode-theme-kind="vscode-light"] .user-file-chip {
+    background: rgba(0, 0, 0, 0.06);
+    border: 1px solid rgba(0, 0, 0, 0.12);
+}
+body.vscode-light .file-chip,
+body[data-vscode-theme-kind="vscode-light"] .file-chip {
+    background: rgba(0, 0, 0, 0.05);
+    border: 1px solid rgba(0, 0, 0, 0.12);
+}
+body.vscode-light .nw-tool-stream-bundle,
+body[data-vscode-theme-kind="vscode-light"] .nw-tool-stream-bundle {
+    background: rgba(0, 0, 0, 0.03);
+}
+body.vscode-light .nw-tool-stream-bundle-toggle:hover,
+body[data-vscode-theme-kind="vscode-light"] .nw-tool-stream-bundle-toggle:hover {
+    background: rgba(0, 0, 0, 0.06);
+}
+body.vscode-light .msg-body.formatted-answer .answer-tldr,
+body[data-vscode-theme-kind="vscode-light"] .msg-body.formatted-answer .answer-tldr {
+    border-color: rgba(0, 0, 0, 0.1);
 }
 
 /* ── Base ──────────────────────────────────────────────────────────────────── */
@@ -3580,7 +3622,7 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
     color: var(--overlay-muted);
 }
 #input-area .ctx-meter {
-    color: var(--overlay-muted);
+    color: var(--composer-muted);
     padding: var(--composer-btn-inset);
     height: 30px;
     min-height: 30px;
@@ -3610,18 +3652,18 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
     transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 #input-area .ctx-meter:hover {
-    color: var(--overlay-fg);
-    background: rgba(255, 255, 255, 0.08);
+    color: var(--composer-fg);
+    background: var(--composer-btn-hover);
     border-color: transparent;
 }
 #input-area .ctx-meter:active {
-    color: var(--overlay-fg);
-    background: rgba(255, 255, 255, 0.12);
+    color: var(--composer-fg);
+    background: var(--composer-btn-active);
     border-color: transparent;
 }
 #input-area .ctx-meter.open {
-    background: var(--btn-selected-bg);
-    color: var(--overlay-fg);
+    background: var(--composer-btn-selected);
+    color: var(--composer-fg);
     border-color: transparent;
 }
 .ctx-meter.hidden { display: none; }
@@ -3629,7 +3671,7 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
    Render the ring outline only (no fill) so the user can still hover. */
 .ctx-meter.idle .ctx-meter-fill { stroke: var(--border-soft, rgba(255,255,255,0.16)); }
 .ctx-meter.idle .ctx-meter-pct  { color: var(--muted); }
-#input-area .ctx-meter.idle .ctx-meter-pct { color: var(--overlay-muted); }
+#input-area .ctx-meter.idle .ctx-meter-pct { color: var(--composer-muted); }
 .ctx-meter-ring { display: block; }
 .ctx-meter-track { stroke: var(--border-soft); }
 .ctx-meter-fill {
@@ -3817,7 +3859,7 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
 
 #input-area #file-chips {
     background: transparent;
-    border-bottom: 1px solid var(--overlay-border);
+    border-bottom: 1px solid var(--border);
     padding: 4px 0 0;
     margin: 0;
 }
@@ -3956,7 +3998,7 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
     background: var(--composer-surface);
     margin: 0 12px 12px;
     padding: 8px;
-    border: 1px solid var(--overlay-border);
+    border: 1px solid var(--border);
     border-radius: var(--radius-composer);
     flex-shrink: 0;
     /* Flex item: allow shrink below intrinsic min-content so the bar never overflows #app */
@@ -3967,14 +4009,14 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
     container-name: composer;
     overflow: visible;
     transition: border-color 0.2s, background 0.2s;
-    color: var(--overlay-fg);
-    --muted: var(--overlay-muted);
-    --faint: var(--overlay-muted);
-    --dim: var(--overlay-faint);
-    --text: var(--overlay-fg);
-    --btn-hover-bg: rgba(255, 255, 255, 0.08);
-    --btn-active-bg: rgba(255, 255, 255, 0.14);
-    --btn-selected-bg: rgba(255, 255, 255, 0.1);
+    color: var(--composer-fg);
+    --muted: var(--composer-muted);
+    --faint: var(--composer-muted);
+    --dim: var(--composer-faint);
+    --text: var(--composer-fg);
+    --btn-hover-bg: var(--composer-btn-hover);
+    --btn-active-bg: var(--composer-btn-active);
+    --btn-selected-bg: var(--composer-btn-selected);
     /* Toolbar: L/R padding == T/B padding of #btn-attach (icon-only uses this inset all around) */
     --composer-btn-inset: 4px;
 }
@@ -3986,7 +4028,7 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
 }
 
 #input-area.mode-ask {
-    border-color: var(--overlay-border);
+    border-color: var(--border);
 }
 #input-area.mode-ask:hover,
 #input-area.mode-ask:focus-within {
@@ -3994,7 +4036,7 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
 }
 
 #input-area.mode-plan {
-    border-color: var(--overlay-border);
+    border-color: var(--border);
 }
 #input-area.mode-plan:hover,
 #input-area.mode-plan:focus-within {
@@ -4039,10 +4081,10 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
     font-size: 14px;
     font-weight: 600;
     line-height: 1.25;
-    color: var(--overlay-muted);
+    color: var(--composer-muted);
 }
 #input-area .file-context svg {
-    color: var(--overlay-muted);
+    color: var(--composer-muted);
 }
 
 .input-text-row {
@@ -4081,7 +4123,7 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
     max-height: 128px;
     box-sizing: border-box;
 }
-#input::placeholder { color: var(--overlay-muted); }
+#input::placeholder { color: var(--composer-muted); }
 
 .voice-status {
     display: inline-flex;
@@ -4090,13 +4132,13 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
     gap: 8px;
     margin: 6px 0 0;
     padding: 6px 10px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid var(--overlay-border);
+    background: var(--composer-voice-bg);
+    border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     font-family: var(--font);
     font-size: 12px;
     font-weight: 600;
-    color: var(--overlay-fg);
+    color: var(--composer-fg);
 }
 
 .voice-status::before {
@@ -4202,47 +4244,47 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
     line-height: normal;
     box-sizing: border-box;
 }
-.input-tool-btn:hover { background: var(--btn-hover-bg); border-color: transparent; color: var(--overlay-fg); }
-.input-tool-btn:active { background: var(--btn-active-bg); }
-.input-tool-btn.selected { background: var(--btn-selected-bg); color: var(--overlay-fg); border-color: transparent; }
-.input-tool-btn.open { background: var(--btn-hover-bg); border-color: transparent; color: var(--overlay-fg); }
+.input-tool-btn:hover { background: var(--composer-btn-hover); border-color: transparent; color: var(--composer-fg); }
+.input-tool-btn:active { background: var(--composer-btn-active); }
+.input-tool-btn.selected { background: var(--composer-btn-selected); color: var(--composer-fg); border-color: transparent; }
+.input-tool-btn.open { background: var(--composer-btn-hover); border-color: transparent; color: var(--composer-fg); }
 .input-tool-btn:disabled { opacity: var(--btn-disabled-opacity); cursor: not-allowed; pointer-events: none; }
 .input-tool-btn svg { flex-shrink: 0; }
 
 /* #btn-mode uses .mode-btn + .input-tool-btn — match + / Auto chrome (no hover border). */
 .input-tool-btn.mode-btn.auto:hover,
 .input-tool-btn.mode-btn.auto.open {
-    color: var(--overlay-fg);
+    color: var(--composer-fg);
     border-color: transparent;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--composer-btn-hover);
 }
 .input-tool-btn.mode-btn.auto:active {
-    background: rgba(255, 255, 255, 0.12);
+    background: var(--composer-btn-active);
 }
 .input-tool-btn.mode-btn.ask:hover,
 .input-tool-btn.mode-btn.ask.open {
-    color: var(--overlay-fg);
+    color: var(--composer-fg);
     border-color: transparent;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--composer-btn-hover);
 }
 .input-tool-btn.mode-btn.ask:active {
-    background: rgba(255, 255, 255, 0.12);
+    background: var(--composer-btn-active);
 }
 .input-tool-btn.mode-btn.plan:hover,
 .input-tool-btn.mode-btn.plan.open {
-    color: var(--overlay-fg);
+    color: var(--composer-fg);
     border-color: transparent;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--composer-btn-hover);
 }
 .input-tool-btn.mode-btn.plan:active {
-    background: rgba(255, 255, 255, 0.12);
+    background: var(--composer-btn-active);
 }
 
 #btn-attach,
 #btn-slash,
 #btn-mic,
 #btn-mode {
-    color: var(--overlay-muted);
+    color: var(--composer-muted);
     border-color: transparent;
     background: transparent;
 }
@@ -4251,8 +4293,8 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
 #btn-slash:hover,
 #btn-mic:hover,
 #btn-mode:hover {
-    color: var(--overlay-fg);
-    background: rgba(255, 255, 255, 0.08);
+    color: var(--composer-fg);
+    background: var(--composer-btn-hover);
     border-color: transparent;
 }
 
@@ -4260,8 +4302,8 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
 #btn-slash:active,
 #btn-mic:active,
 #btn-mode:active {
-    color: var(--overlay-fg);
-    background: rgba(255, 255, 255, 0.12);
+    color: var(--composer-fg);
+    background: var(--composer-btn-active);
     border-color: transparent;
 }
 
@@ -4272,14 +4314,14 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
 #btn-mic.open,
 #btn-mic.selected,
 #btn-mode.open {
-    color: var(--overlay-fg);
-    background: rgba(255, 255, 255, 0.1);
+    color: var(--composer-fg);
+    background: var(--composer-btn-selected);
     border-color: transparent;
 }
 
 /* Voice recording states */
-#btn-mic.recording { color: var(--overlay-fg); background: rgba(255, 255, 255, 0.12); border-color: transparent; animation: pulse-recording 1s ease-in-out infinite; }
-#btn-mic.transcribing { color: var(--overlay-fg); background: rgba(255, 255, 255, 0.08); border-color: transparent; opacity: 0.85; cursor: wait; }
+#btn-mic.recording { color: var(--composer-fg); background: var(--composer-btn-active); border-color: transparent; animation: pulse-recording 1s ease-in-out infinite; }
+#btn-mic.transcribing { color: var(--composer-fg); background: var(--composer-btn-hover); border-color: transparent; opacity: 0.85; cursor: wait; }
 @keyframes pulse-recording {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.5; }
@@ -4473,6 +4515,12 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
     flex-wrap: wrap;
     width: 100%;
     margin-top: 4px;
+}
+
+/* Single primary CTA on login / workspace banners — full width. */
+.session-choice-actions > button:only-of-type {
+    flex: 1;
+    min-width: 0;
 }
 
 /* Primary actions on session / login / workspace banners (accent fill). */
