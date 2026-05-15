@@ -163,10 +163,32 @@ export class AgentClient {
 
     private _doConnect(): Promise<boolean> {
         const wsUrl = this.serverUrl.replace('http://', 'ws://').replace('https://', 'wss://');
-        // vscode.env.appName is 'Visual Studio Code' in VS Code, 'Cursor' in
-        // Cursor, 'Windsurf' in Windsurf. Pass it as a query param so the
-        // backend can persist it for the dashboard's "Plugin active on X" pill.
-        const hostApp = (vscode.env && vscode.env.appName) || '';
+        // Identifying the host IDE is fiddly because Cursor / Windsurf / VSCodium
+        // are VS Code forks that sometimes leave vscode.env.appName as
+        // "Visual Studio Code" — so naive appName lookups collapse all forks
+        // onto the same label and the dashboard pill only ever shows "VS Code".
+        //
+        // vscode.env.uriScheme is the fork's deep-link scheme — it's set by the
+        // build (electron-builder / product.json) and is stable across versions:
+        //   VS Code     → 'vscode'
+        //   Cursor      → 'cursor'
+        //   Windsurf    → 'windsurf'
+        //   VSCodium    → 'vscodium'
+        //   code-server → 'code-server'
+        // We map it to a friendly label; if the scheme is unknown we fall back
+        // to appName so a brand-new fork still shows up as itself.
+        const uriScheme = (vscode.env && vscode.env.uriScheme) || '';
+        const appName = (vscode.env && vscode.env.appName) || '';
+        const SCHEME_TO_LABEL: Record<string, string> = {
+            'vscode': 'Visual Studio Code',
+            'vscode-insiders': 'VS Code Insiders',
+            'cursor': 'Cursor',
+            'windsurf': 'Windsurf',
+            'vscodium': 'VSCodium',
+            'code-server': 'code-server',
+            'trae': 'Trae',
+        };
+        const hostApp = SCHEME_TO_LABEL[uriScheme.toLowerCase()] || appName || uriScheme || 'Unknown';
         const url = `${wsUrl}/ws/${this.sessionId}?token=${this.authToken}&last_index=${this._lastMsgIndex}&instance_id=${encodeURIComponent(this.instanceId)}&host_app=${encodeURIComponent(hostApp)}`;
         console.log(`[NW][ws] Connecting: session=${this.sessionId} last_index=${this._lastMsgIndex} attempt=${this._reconnectAttempt}`);
 

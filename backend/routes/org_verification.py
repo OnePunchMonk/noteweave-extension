@@ -42,7 +42,7 @@ from core.auth import (
     generate_email_code,
     send_org_verification_email,
 )
-from core.database import get_user_by_id, update_user
+from core.database import get_pool, get_user_by_id, update_user
 from core.disposable_emails import is_disposable_email, is_free_mail_domain
 from core.rate_limit import RateLimitExceeded, check_rate_limit_by_ip
 from routes._deps import require_auth
@@ -88,6 +88,32 @@ async def _enforce_rate_limit(request: Request, endpoint: str) -> None:
             detail=str(e),
             headers={"Retry-After": str(e.retry_after)},
         )
+
+
+async def _org_email_claimed_by_other_user(org_email: str, current_user_id: str) -> bool:
+    """True if another (verified) user has already claimed this org_email.
+
+    Stops the same human from double-dipping the 1M tier by signing up with
+    multiple personal emails and verifying each one against the same work
+    address. Case-insensitive — emails are not case-sensitive in practice.
+
+    Why "verified" only: leaves room for the same user to retry verification
+    after a failed attempt without tripping over their own in-flight code.
+    An unverified `org_email` row is just a draft.
+    """
+    import uuid as _uuid
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """SELECT id FROM users
+               WHERE lower(org_email) = lower($1)
+                 AND org_verified = TRUE
+                 AND id <> $2
+               LIMIT 1""",
+            org_email,
+            _uuid.UUID(current_user_id),
+        )
+    return row is not None
 
 
 def _mask_email(email: str) -> str:
@@ -138,6 +164,18 @@ async def request_code(
     # the user back to dashboard instead of letting them re-send a code.
     if user.get("org_verified"):
         raise HTTPException(status_code=409, detail="Org already verified")
+
+    # Dedup: one verified-org-email per real person. Block early so we don't
+    # spend an SMTP send on an address that can't be used to upgrade anyway.
+    if await _org_email_claimed_by_other_user(org_email, user["id"]):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This work email is already verified on another Noteweave "
+                "account. Sign in to that account to use the 1M-token tier, "
+                "or contact contact@noteweave.io if you've lost access."
+            ),
+        )
 
     code = generate_email_code()
     expires = datetime.now(timezone.utc) + timedelta(minutes=CODE_TTL_MINUTES)
@@ -235,6 +273,19 @@ async def verify_code(
             expires = None
     if expires and expires < datetime.now(timezone.utc):
         raise HTTPException(status_code=400, detail="Verification code expired")
+
+    # Re-check dedup at the actual verification moment. Belt-and-suspenders
+    # against a race where two users requested codes for the same org_email
+    # simultaneously and one of them verified first.
+    org_email = user.get("org_email") or ""
+    if org_email and await _org_email_claimed_by_other_user(org_email, user["id"]):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This work email is already verified on another Noteweave "
+                "account. Sign in to that account to use the 1M-token tier."
+            ),
+        )
 
     # Decide new tokens_limit: only bump if the user is currently at-or-below
     # the free-tier default. Admin-issued overrides (5M, 2B, etc.) are never

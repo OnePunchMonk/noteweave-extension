@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { SidebarProvider } from './SidebarProvider';
 import { ChatPanel } from './ChatPanel';
 import { track } from './analytics';
+import { checkForExtensionUpdate } from './UpdateChecker';
 
 const SEEN_INSTALL_KEY = 'noteweave.seenInstall';
 
@@ -9,6 +10,12 @@ export function activate(context: vscode.ExtensionContext) {
     const provider = new SidebarProvider(context);
 
     track(context, 'extension_activated');
+
+    // Forks installed via curl (Cursor, Windsurf, VSCodium, code-server) have
+    // no marketplace channel for updates. Check on every activate, but the
+    // check itself caches for 24h so we hit /extension/latest at most daily.
+    // Non-blocking and never throws.
+    void checkForExtensionUpdate(context);
 
     context.subscriptions.push(
         vscode.window.registerWebviewViewProvider('noteweave.chatView', provider)

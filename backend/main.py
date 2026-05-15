@@ -39,6 +39,7 @@ from routes.research import router as research_router
 from routes.contact import router as contact_router
 from routes.byok import router as byok_router
 from routes.org_verification import router as org_verification_router
+from routes.extension_meta import router as extension_meta_router
 
 
 @asynccontextmanager
@@ -132,6 +133,7 @@ app.include_router(research_router)
 app.include_router(contact_router)
 app.include_router(byok_router)
 app.include_router(org_verification_router)
+app.include_router(extension_meta_router)
 
 
 # ── Worker management ────────────────────────────────────────────────────────
