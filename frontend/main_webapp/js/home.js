@@ -199,7 +199,7 @@
       var cmd = root.querySelector('.get-noteweave-cmd');
       var cmdText = root.querySelector('.get-noteweave-cmd-text');
       var copyBtn = root.querySelector('.get-noteweave-cmd-copy');
-      var togglePill = toggle.querySelector('.install-card-ide-pill');
+      var toggleIcon = toggle.querySelector('.install-card-ide-pill img');
       var toggleText = toggle.querySelector('.get-noteweave-toggle-text');
       var defaultCmd = root.getAttribute('data-default-cmd') || cmdText.textContent;
       var items = Array.prototype.slice.call(menu.querySelectorAll('button[role="menuitem"]'));
@@ -217,21 +217,7 @@
       function setToggleFor(item) {
         var itemIcon = item.querySelector('.install-card-ide-pill img');
         var itemLabel = item.querySelector('span:last-child');
-        var ide = item.getAttribute('data-ide') || '';
-        // Replace the pill's contents wholesale rather than mutating the
-        // child <img>'s src attribute. setAttribute('src', ...) sporadically
-        // failed to repaint in some browsers when the new src had already
-        // been fetched (cached) — swapping the node forces a re-render and
-        // also keeps alt text aligned with the new IDE.
-        if (togglePill && itemIcon) {
-          var src = itemIcon.getAttribute('src');
-          togglePill.innerHTML = '';
-          var img = document.createElement('img');
-          img.setAttribute('src', src);
-          img.setAttribute('alt', itemLabel ? (itemLabel.textContent || '') : '');
-          togglePill.appendChild(img);
-        }
-        if (ide) toggle.setAttribute('data-active-ide', ide);
+        if (toggleIcon && itemIcon) toggleIcon.setAttribute('src', itemIcon.getAttribute('src'));
         if (toggleText && itemLabel) toggleText.textContent = itemLabel.textContent || '';
       }
 
