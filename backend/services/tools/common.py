@@ -333,9 +333,25 @@ def plan_update_tool(agent_name: str) -> Tool:
 
 
 def chat_tool(agent_name: str) -> Tool:
-    """Send a message to the user (no response expected)."""
+    """Send a message to the user (no response expected).
+
+    Auto-linkifies paper titles mentioned in the message against the
+    session's known papers so the FE renders clickable pills.
+    """
     async def _chat(session, message: str = "") -> str:
-        await session.send_stream(agent_name, message)
+        text = message or ""
+        try:
+            from utils.paper_linkify import linkify_paper_mentions
+            sources: list[dict] = []
+            for key in ("found_papers", "paper_records", "papers"):
+                v = session.state.get(key) if hasattr(session, "state") else None
+                if isinstance(v, list):
+                    sources.extend(v)
+            if sources:
+                text = linkify_paper_mentions(text, sources)
+        except Exception:
+            pass
+        await session.send_stream(agent_name, text)
         return "Message sent."
 
     return Tool(
@@ -344,7 +360,21 @@ def chat_tool(agent_name: str) -> Tool:
         parameters={
             "type": "object",
             "properties": {
-                "message": {"type": "string", "description": "Message to send"},
+                "message": {
+                    "type": "string",
+                    "description": (
+                        "Message to send. When you cite a paper that has an "
+                        "arxiv id or DOI in the session's papers list, append "
+                        "the identifier in parentheses using the literal "
+                        "tokens `arxiv:<id>` or `doi:<id>` — e.g. 'World "
+                        "Models (arxiv:1803.10122)'. The frontend auto-renders "
+                        "these as clickable pills. Do NOT use author-year "
+                        "citation format like '(Ha & Schmidhuber, 2018)' for "
+                        "papers we have ids for — it's not clickable. Use "
+                        "the author-year format only as a fallback when no "
+                        "arxiv/doi id is available."
+                    ),
+                },
             },
             "required": ["message"],
         },

@@ -210,6 +210,56 @@ class ReACTAgent:
         """Clear the scrubber's per-turn buffer state."""
         self._scrub_buffer: str = ""
         self._scrub_in_drop_block: bool = False
+        # Per-turn linkify dedup: arxiv/doi anchors we've already injected
+        # into the streamed text. Without this, a generic short title like
+        # "World Models" would re-link on every line where the LLM mentions
+        # it (and worse, hijack longer-title lines whose full title only
+        # CONTAINS "World Models"). One link per paper per turn.
+        self._scrub_linked_anchors: set[str] = set()
+
+    def _linkify_line(self, line: str) -> str:
+        """Inject `(arxiv:<id>)` tokens after first paper-title mentions
+        on a single completed line so the FE renders clickable pills.
+
+        Runs per-line in the stream path (titles almost always fit on
+        one line, so per-line matching is sound). Each anchor is injected
+        AT MOST ONCE per turn — short generic titles like "World Models"
+        would otherwise hijack longer titles that contain them as a
+        substring on later lines.
+        """
+        if not line.strip():
+            return line
+        try:
+            sources: list[dict] = []
+            if hasattr(self, "session") and hasattr(self.session, "state"):
+                for key in ("found_papers", "paper_records", "papers"):
+                    v = self.session.state.get(key)
+                    if isinstance(v, list):
+                        sources.extend(v)
+            if not sources:
+                return line
+            from utils.paper_linkify import linkify_paper_mentions, _paper_anchor
+            already = getattr(self, "_scrub_linked_anchors", set())
+            # Strip papers we've already linked this turn so a short
+            # title like "World Models" can't keep firing.
+            remaining = [
+                p for p in sources
+                if _paper_anchor(p) and _paper_anchor(p) not in already
+            ]
+            if not remaining:
+                return line
+            new_line = linkify_paper_mentions(line, remaining)
+            # Detect which anchors got injected this call so we can
+            # exclude them on future lines.
+            if new_line != line:
+                for p in remaining:
+                    a = _paper_anchor(p)
+                    if a and a.replace("(", "").replace(")", "") in new_line and a.replace("(", "").replace(")", "") not in line:
+                        already.add(a)
+                self._scrub_linked_anchors = already
+            return new_line
+        except Exception:
+            return line
 
     def _scrub_stream_delta(self, delta: str) -> str:
         """Buffer text deltas; emit only lines that aren't internal-reasoning
@@ -256,7 +306,7 @@ class ReACTAgent:
             if any(s.lower() in stripped_lower for s in self._SCRUBBER_LINE_SUBSTRINGS):
                 continue
 
-            out_parts.append(line_with_nl)
+            out_parts.append(self._linkify_line(line) + "\n")
         return "".join(out_parts)
 
     def _flush_stream_scrubber(self) -> str:
@@ -276,7 +326,7 @@ class ReACTAgent:
         if self._scrub_in_drop_block:
             self._scrub_in_drop_block = False
             return ""
-        return line
+        return self._linkify_line(line)
 
     # ── Tool schemas ─────────────────────────────────────────────────────────
 

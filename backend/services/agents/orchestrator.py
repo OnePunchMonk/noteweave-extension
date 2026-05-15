@@ -48,8 +48,14 @@ class OrchestratorAgent(ReACTAgent):
         # If the user already pinned an override (unusual but possible
         # via a future power-user surface), respect that.
         if not self.model_id:
-            self.model_id = "gpt-5-mini"
-            self.llm_provider = "openai"
+            # Default = gpt-5-mini. But if the user is on BYOK with
+            # ONLY their Anthropic key set, an OpenAI default would
+            # immediately throw BYOKMissingKeyError. Fall back to a
+            # cheap Claude model so routing still works — Haiku is
+            # comparable quality for this 5k-token classification job.
+            from core.byok_context import pick_infra_model
+            self.model_id = pick_infra_model("gpt-5-mini", claude_default="claude-haiku-4-5")
+            self.llm_provider = "anthropic" if self.model_id.lower().startswith("claude") else "openai"
         self._agent_registry: dict = {}
 
         # Strip everything ReACTAgent.__init__ auto-registered (read_url,

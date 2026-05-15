@@ -116,11 +116,21 @@ async def run_e3_critic(
         )
 
         review_text = _format_review(result)
-        # NOTE: we intentionally don't send the first 500 chars again here —
-        # Pass 2 already streamed its text live via `_on_pass2_chunk`. The
-        # `_format_review` wraps the Pass 2 output in a synthesis header;
-        # the synthesis header is short and the review body is the streamed
-        # content, so returning the formatted text is enough.
+        # Linkify paper mentions: scan the review for titles of papers
+        # already in this session's found_papers / paper_records and
+        # inject `(arxiv:<id>)` tokens so the FE auto-linker turns them
+        # into clickable pills. Idempotent — doesn't double-link.
+        try:
+            from utils.paper_linkify import linkify_paper_mentions
+            sources: list[dict] = []
+            for key in ("found_papers", "paper_records", "papers"):
+                v = session.state.get(key) if hasattr(session, "state") else None
+                if isinstance(v, list):
+                    sources.extend(v)
+            if sources:
+                review_text = linkify_paper_mentions(review_text, sources)
+        except Exception as e:
+            logger.warning("linkify failed (%s); returning raw review", e)
         return review_text
 
     except ImportError as e:

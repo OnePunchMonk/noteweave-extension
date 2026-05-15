@@ -55,6 +55,63 @@ def _make_direct_agent(name: str, session: Session):
     raise KeyError(name)
 
 
+async def _emit_suggested_actions(session: Session) -> None:
+    """Emit CTA buttons after the pipeline finishes a turn.
+
+    Picks 1-3 next-step actions based on which pipeline-state keys are
+    SET. The frontend renders these as inline pill-buttons; clicking
+    submits the `command` as a new user message (use `[DIRECT:agent]`
+    prefix to bypass the orchestrator's routing pass).
+
+    State-to-CTA mapping:
+      scope_brief SET + papers empty    → "Start Exploration"
+      papers SET + analyses empty       → "Read top 3" / "Read top 5 deep"
+      analyses SET + instructions empty → "Generate plan"
+      instructions_md SET               → "Open instructions" / "Hand to Claude Code"
+    """
+    state = session.state
+    scope_brief = state.get("scope_brief") or {}
+    has_scope = isinstance(scope_brief, dict) and bool(scope_brief.get("pill"))
+    has_papers = bool(state.get("papers") or state.get("found_papers"))
+    has_analyses = bool(state.get("analyses"))
+    has_instructions = bool(state.get("instructions_md"))
+
+    actions: list[dict] = []
+    if has_instructions:
+        actions.append({
+            "label": "Open instructions.md",
+            "command": "[DIRECT:exploration] Open .noteweave/instructions.md and summarize the plan.",
+            "hint": "View the master experimental plan",
+        })
+    elif has_analyses:
+        actions.append({
+            "label": "Generate plan",
+            "command": "[DIRECT:exploration] Generate the master instructions.md from the existing analyses.",
+            "hint": "Synthesize all analyses into one actionable plan",
+        })
+    elif has_papers:
+        actions.append({
+            "label": "Read top 3 papers",
+            "command": "[DIRECT:exploration] Download and read the top 3 papers from found_papers, then run deep_analysis_batch on all of them.",
+            "hint": "Skim the most relevant papers (balanced)",
+        })
+        actions.append({
+            "label": "Deep analysis on top 5",
+            "command": "[DIRECT:exploration] Download and read the top 5 papers from found_papers, then run deep_analysis_batch (E3) on all 5.",
+            "hint": "Most thorough — full E3 critique per paper",
+        })
+    elif has_scope:
+        actions.append({
+            "label": "Start Exploration",
+            "command": "[DIRECT:exploration] Execute the scope brief.",
+            "hint": "Search papers using the brief we just finalized",
+        })
+
+    if not actions:
+        return
+    await session.send_suggested_actions("pipeline", actions)
+
+
 def _build_history_context(session: Session, message: str) -> dict:
     """Return the context bundle agent loops consume to seed their messages.
 
@@ -246,6 +303,13 @@ async def run_pipeline(session: Session, first_message: str) -> None:
             log.error("pipeline.agent_error", error=str(result.error)[:500])
             await session.send_error(SAFE_USER_ERROR_MESSAGE)
         else:
+            # Emit CTA buttons based on the session state we ended in.
+            # The user can click these to continue without typing a
+            # follow-up like "now generate the plan".
+            try:
+                await _emit_suggested_actions(session)
+            except Exception as e:
+                log.warning("pipeline.suggested_actions_failed", error=str(e))
             await session.send_done("Complete.")
 
     except asyncio.CancelledError:

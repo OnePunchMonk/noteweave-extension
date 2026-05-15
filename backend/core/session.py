@@ -58,6 +58,9 @@ class BaseSession(ABC):
     async def send_stream(self, agent: str, text: str) -> None: ...
 
     @abstractmethod
+    async def send_suggested_actions(self, agent: str, actions: list[dict]) -> None: ...
+
+    @abstractmethod
     async def send_paper_progress(
         self, *, slug: str, title: str, phase: str,
         percent: int = 0, md_path: str = "",
@@ -208,6 +211,41 @@ class RedisSession(BaseSession):
     async def send_stream(self, agent: str, text: str) -> None:
         self.store.update_runtime(status="running", current_agent=agent)
         self._publish({"type": "stream", "agent": agent, "text": text})
+
+    async def send_suggested_actions(self, agent: str, actions: list[dict]) -> None:
+        """Emit a row of CTA buttons after an agent finishes.
+
+        Each action is `{label: str, command: str, [hint: str]}`:
+          - `label`: button text shown to the user (e.g. "Start Exploration")
+          - `command`: the message that gets sent on click. Use the
+            `[DIRECT:<agent>] ...` prefix to bypass the orchestrator.
+          - `hint`: optional one-line tooltip.
+
+        The frontend renders these as inline pill-buttons in the chat
+        thread; clicking submits `command` as a new user message.
+        """
+        if not actions:
+            return
+        cleaned: list[dict] = []
+        for a in actions:
+            if not isinstance(a, dict):
+                continue
+            label = (a.get("label") or "").strip()
+            command = (a.get("command") or "").strip()
+            if not label or not command:
+                continue
+            entry = {"label": label[:80], "command": command[:2000]}
+            hint = (a.get("hint") or "").strip()
+            if hint:
+                entry["hint"] = hint[:200]
+            cleaned.append(entry)
+        if not cleaned:
+            return
+        self._publish({
+            "type": "suggested_actions",
+            "agent": agent,
+            "actions": cleaned,
+        })
 
     async def send_paper_progress(
         self, *, slug: str, title: str, phase: str,

@@ -2418,6 +2418,16 @@
                 }
                 break;
 
+            case 'suggested_actions':
+                // CTA pill-buttons rendered inline after an agent finishes.
+                // Each entry: {label, command, hint?}. Click sends `command`
+                // as a new user message (use `[DIRECT:agent]` prefix to
+                // bypass the orchestrator).
+                if (Array.isArray(msg.actions) && msg.actions.length) {
+                    appendSuggestedActions(msg.actions);
+                }
+                break;
+
             case 'chat_done':
                 hideTypingIndicator();
                 finalizeStream();
@@ -2905,6 +2915,59 @@
         (_currentGroupContent || messagesEl).appendChild(el);
     }
 
+    function appendSuggestedActions(actions) {
+        // Inline CTA pills emitted by the backend after a pipeline turn.
+        // Each {label, command, hint?} renders as a clickable button; on
+        // click the `command` is submitted as a user message.
+        //
+        // Style mirrors the ask_user option chips for visual consistency.
+        if (!Array.isArray(actions) || actions.length === 0) return;
+        finalizeStream();
+        _sealToolStreamBundle();
+
+        const wrap = document.createElement('div');
+        wrap.className = 'nw-suggested-actions';
+        wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px 0;padding:8px 0;border-top:1px solid var(--vscode-panel-border,#3c3c3c);';
+
+        const label = document.createElement('span');
+        label.style.cssText = 'font-size:11px;opacity:0.6;align-self:center;margin-right:4px;text-transform:uppercase;letter-spacing:0.5px;';
+        label.textContent = 'Next';
+        wrap.appendChild(label);
+
+        actions.forEach((a) => {
+            if (!a || !a.label || !a.command) return;
+            const btn = document.createElement('button');
+            btn.className = 'nw-suggested-action';
+            btn.type = 'button';
+            btn.textContent = a.label;
+            if (a.hint) btn.title = a.hint;
+            btn.style.cssText = 'padding:5px 12px;border-radius:14px;border:1px solid var(--vscode-button-border,var(--vscode-button-background,#0e639c));background:transparent;color:var(--vscode-button-foreground,#fff);cursor:pointer;font-size:12px;font-family:inherit;transition:background 0.12s;';
+            btn.addEventListener('mouseenter', () => {
+                btn.style.background = 'var(--vscode-button-hoverBackground,#1177bb)';
+            });
+            btn.addEventListener('mouseleave', () => {
+                btn.style.background = 'transparent';
+            });
+            btn.addEventListener('click', () => {
+                // Disable all action buttons in this group so the user
+                // can't double-submit, then submit the command via the
+                // normal sendMessage flow (which handles ask_user
+                // routing, BYOK guards, history append, etc.).
+                wrap.querySelectorAll('button').forEach((b) => {
+                    b.disabled = true;
+                    b.style.opacity = '0.55';
+                    b.style.cursor = 'default';
+                });
+                inputEl.value = a.command;
+                sendMessage();
+            });
+            wrap.appendChild(btn);
+        });
+
+        _groupAppend(wrap);
+        scrollBottom();
+    }
+
     function appendAgentSwitch(agent, description) {
         hideTypingIndicator();
         finalizeStream();
@@ -3257,8 +3320,21 @@
         _openToolStreamBundle = null;
     }
 
-    function _isWorkspaceFileStreamTool(tool) {
-        return ['read_file', 'list_files', 'write_file', 'write_file_binary', 'grep_file'].includes(tool);
+    function _isWorkspaceFileStreamTool(tool, argsJson) {
+        // Tools that get grouped under the collapsible "Workspace files"
+        // bundle. .md writes are the agent's primary deliverable per turn
+        // (scoping context, instructions, papers_found, per-paper analysis)
+        // so we surface them INLINE as standalone pills — never inside the
+        // bundle. Everything else (reads, lists, greps, non-md writes) is
+        // chatter that the user usually only cares about in aggregate.
+        if (tool === 'write_file' || tool === 'write_file_binary') {
+            try {
+                const p = (JSON.parse(argsJson || '{}').path || '').toLowerCase();
+                if (p.endsWith('.md')) return false;  // inline pill
+            } catch (_) { /* fall through */ }
+            return true;
+        }
+        return ['read_file', 'list_files', 'grep_file'].includes(tool);
     }
 
     function _sealToolStreamBundle() {
@@ -4092,7 +4168,7 @@
             return;
         }
 
-        if (!_isWorkspaceFileStreamTool(tool)) {
+        if (!_isWorkspaceFileStreamTool(tool, argsJson)) {
             _sealToolStreamBundle();
         }
 
@@ -4116,7 +4192,7 @@
 
         block.innerHTML = `<div class="nw-tool-row">${_renderToolActionRow(tool, argsJson, 'active')}</div>`;
 
-        if (_isWorkspaceFileStreamTool(tool)) {
+        if (_isWorkspaceFileStreamTool(tool, argsJson)) {
             let rowsHost = null;
             if (_openToolStreamBundle && _openToolStreamBundle.isConnected) {
                 rowsHost = _openToolStreamBundle.querySelector('.nw-tool-stream-bundle-rows');
@@ -5413,6 +5489,28 @@
         normalized = normalized.replace(
             /^(\s*\d+\.\s+)(.+?)(\s+[—-]\s+(?:doi|arxiv|https?:\/\/))/gim,
             (_m, lead, title, tail) => `${lead}**${title.trim()}**${tail}`,
+        );
+
+        // Convert `arxiv:XXXX.XXXXX` and `doi:10.XXXX/...` tokens into
+        // proper markdown links BEFORE handing to markdown-it. The backend
+        // (paper_linkify.py) injects these tokens to make paper citations
+        // clickable, but they sit inside bold runs like
+        // "**TextArena (arxiv:2504.11442)**" where the post-render arxiv
+        // pill replacer doesn't reach. Pre-converting to markdown-link
+        // syntax lets markdown-it produce a proper <a> inside the bold.
+        //
+        // Skip tokens already inside an explicit markdown link
+        // [...](...) — those are user-written and should be left alone.
+        normalized = normalized.replace(
+            /(^|[^\w\/\[\(])arxiv\s*[:\-]?\s*(\d{4}\.\d{4,5}(?:v\d+)?)/gi,
+            (_full, lead, aid) => {
+                const clean = aid.replace(/v\d+$/, '');
+                return `${lead}[arxiv:${aid}](https://arxiv.org/abs/${clean})`;
+            },
+        );
+        normalized = normalized.replace(
+            /(^|[^\w\/\[\(])doi\s*[:\-]?\s*(10\.\d{4,9}\/[^\s<>"',()\[\]]+)/gi,
+            (_full, lead, doi) => `${lead}[doi:${doi}](https://doi.org/${doi})`,
         );
 
         let html;
