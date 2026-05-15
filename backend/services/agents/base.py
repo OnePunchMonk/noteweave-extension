@@ -92,6 +92,11 @@ class ReACTAgent:
         self.session = session
         self._tools: dict[str, Tool] = {}
 
+        # Stream-scrubber state. Lazily reset at the start of each LLM call,
+        # but initialized here so callbacks never see uninitialized attrs.
+        self._scrub_buffer: str = ""
+        self._scrub_in_drop_block: bool = False
+
         # Multi-turn context (set in run() if pipeline passed it; defaults
         # here so sub-agents called without context still work).
         self._history_turns: list[dict] = []
@@ -143,6 +148,135 @@ class ReACTAgent:
 
     def register_tool(self, tool: Tool) -> None:
         self._tools[tool.name] = tool
+
+    # ── Stream scrubber ──────────────────────────────────────────────────────
+    #
+    # gpt-5-mini (and other reasoning models) emit ReAct-style narration text
+    # BEFORE tool calls — e.g.:
+    #   "Thought: scope_brief is already set, so I'll route to exploration\n"
+    # That text would normally stream straight to the user via send_stream and
+    # leak internal jargon (scope_brief, found_papers, pipeline state, etc.).
+    # We buffer deltas until newlines, then drop any line that matches a
+    # "this is the model thinking aloud" pattern. Partial trailing text is
+    # held in the buffer until the next newline arrives — never streamed.
+    #
+    # State is per-agent-turn: reset by `_reset_stream_scrubber()` before
+    # each model call so a fresh turn starts with an empty buffer.
+
+    # Patterns that indicate a line is internal reasoning, not user content.
+    # Match case-insensitively at the start of a line (after whitespace).
+    _SCRUBBER_LINE_PREFIXES = (
+        "thought:",
+        "reasoning:",
+        "thinking:",
+        "internal:",
+        "scratchpad:",
+        "deliberation:",
+        "plan:",
+        "step ",
+        "step:",
+    )
+
+    # Substrings that, if present anywhere in a line, mark the line as leak
+    # of internal state-block jargon. Conservative — only words that have no
+    # legitimate place in a user-facing reply.
+    _SCRUBBER_LINE_SUBSTRINGS = (
+        "scope_brief",
+        "found_papers",
+        "paper_records",
+        "paper_texts",
+        "instructions_md",
+        "pipeline state",
+        "current pipeline state",
+        "state suggests",
+        "state_keys",
+        "orchestrator_task_history",
+        "_last_user_message",
+        "_last_handoff_brief",
+        "model_overrides",
+        "original_problem",
+        "history_summary",
+        "preferred_providers",
+        "preferred_venue",
+        "dataset_search_results",
+        "query_session_id",
+        "is set\n",
+        "is SET\n",
+        ": SET",
+        ": empty",
+    )
+
+    def _reset_stream_scrubber(self) -> None:
+        """Clear the scrubber's per-turn buffer state."""
+        self._scrub_buffer: str = ""
+        self._scrub_in_drop_block: bool = False
+
+    def _scrub_stream_delta(self, delta: str) -> str:
+        """Buffer text deltas; emit only lines that aren't internal-reasoning
+        leaks. Returns the cleaned text to actually stream to the user.
+
+        Strategy:
+          - Accumulate delta into self._scrub_buffer.
+          - Pop complete lines (text up to and including '\n'); for each,
+            decide whether to keep or drop, then concatenate kept lines.
+          - Leave any partial trailing text in the buffer — never stream it
+            mid-line, because we can't decide until we see the newline.
+          - 'Thought:' line drops itself plus any INDENTED continuation
+            lines. A line that starts at column 0 with normal text
+            terminates the drop block — that's a new paragraph and we
+            want to keep it.
+        """
+        if not delta:
+            return ""
+        self._scrub_buffer += delta
+        out_parts: list[str] = []
+        while "\n" in self._scrub_buffer:
+            line, self._scrub_buffer = self._scrub_buffer.split("\n", 1)
+            line_with_nl = line + "\n"
+            stripped = line.lstrip()
+            stripped_lower = stripped.lower()
+            is_indented = bool(line) and line[0] in (" ", "\t")
+            is_blank = not stripped
+
+            # In-drop-block: keep dropping ONLY indented continuations or
+            # blank lines. The first non-indented, non-blank line ends the
+            # block and is processed as a fresh line below.
+            if self._scrub_in_drop_block:
+                if is_indented or is_blank:
+                    continue
+                self._scrub_in_drop_block = False
+                # fall through — line gets evaluated below
+
+            # Line-prefix match (case-insensitive). Starts a drop block.
+            if any(stripped_lower.startswith(p) for p in self._SCRUBBER_LINE_PREFIXES):
+                self._scrub_in_drop_block = True
+                continue
+
+            # Substring match for known internal-state jargon.
+            if any(s.lower() in stripped_lower for s in self._SCRUBBER_LINE_SUBSTRINGS):
+                continue
+
+            out_parts.append(line_with_nl)
+        return "".join(out_parts)
+
+    def _flush_stream_scrubber(self) -> str:
+        """Emit any buffered text that didn't end with a newline. Called
+        once per turn after the model finishes streaming, so trailing
+        content that's NOT a Thought-style preamble still reaches the user.
+        Returns the cleaned residual."""
+        if not self._scrub_buffer:
+            return ""
+        line = self._scrub_buffer
+        self._scrub_buffer = ""
+        stripped = line.lstrip().lower()
+        if any(stripped.startswith(p) for p in self._SCRUBBER_LINE_PREFIXES):
+            return ""
+        if any(s.lower() in stripped for s in self._SCRUBBER_LINE_SUBSTRINGS):
+            return ""
+        if self._scrub_in_drop_block:
+            self._scrub_in_drop_block = False
+            return ""
+        return line
 
     # ── Tool schemas ─────────────────────────────────────────────────────────
 
@@ -669,9 +803,12 @@ class ReACTAgent:
             # .cancelled, .elapsed_ms.
             from services.llm.client import LLM
 
+            self._reset_stream_scrubber()
             async def _on_text(delta: str) -> None:
                 try:
-                    await self.session.send_stream(self.name, delta)
+                    cleaned = self._scrub_stream_delta(delta)
+                    if cleaned:
+                        await self.session.send_stream(self.name, cleaned)
                 except Exception:
                     pass
 
@@ -691,6 +828,15 @@ class ReACTAgent:
             except Exception as e:
                 # The helper has already retried — surface failure.
                 raise
+
+            # Flush any partial trailing text the scrubber held back
+            # waiting for a newline.
+            try:
+                tail = self._flush_stream_scrubber()
+                if tail:
+                    await self.session.send_stream(self.name, tail)
+            except Exception:
+                pass
 
             if tsr.cancelled:
                 log.info("agent.stream_cancelled", agent=self.name, provider="openai")
@@ -1090,9 +1236,12 @@ class ReACTAgent:
             # already expects.
             from services.llm.client import LLM
 
+            self._reset_stream_scrubber()
             async def _on_text_anth(delta: str) -> None:
                 try:
-                    await self.session.send_stream(self.name, delta)
+                    cleaned = self._scrub_stream_delta(delta)
+                    if cleaned:
+                        await self.session.send_stream(self.name, cleaned)
                 except Exception:
                     pass
 
@@ -1106,6 +1255,13 @@ class ReACTAgent:
                 cancel_check=lambda: self.session.store.is_cancelled(),
                 label=f"agent:{self.name}",
             )
+            # Flush any partial trailing text held by the scrubber.
+            try:
+                tail = self._flush_stream_scrubber()
+                if tail:
+                    await self.session.send_stream(self.name, tail)
+            except Exception:
+                pass
             if tsr.cancelled:
                 log.info("agent.stream_cancelled", agent=self.name, provider="anthropic")
                 return AgentResult(output="Pipeline stopped by user.", error="")

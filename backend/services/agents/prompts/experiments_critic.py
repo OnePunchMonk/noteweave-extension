@@ -140,9 +140,6 @@ Must include a direct reference to the paper.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ## ACCEPTANCE RECOMMENDATION
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-**Score:** X/10
-**Decision:** Accept / Borderline / Reject / Strong Reject
-**Tier prediction:** oral / accepted / conditional / rejected
 **Reasoning:** <1 sentence citing specific evidence from the paper>
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

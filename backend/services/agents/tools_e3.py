@@ -124,49 +124,22 @@ async def run_e3_critic(
         return review_text
 
     except ImportError as e:
-        logger.warning(f"E3 critic not available: {e}")
-        return await _llm_fallback_review(session, text)
+        # E3 module not importable — surface as a hard error rather than
+        # falling back to an inline prompt. The experiments_critic.py
+        # prompt is the only source of truth for deep analysis output;
+        # a side-channel fallback prompt would reintroduce scoring text
+        # the user explicitly removed.
+        logger.error("E3 critic not available: %s", e)
+        return f"Error: deep analysis unavailable (E3 import failed: {e})."
 
     except Exception as e:
         # If cancellation surfaced here (raised from _on_pass2_chunk), don't
-        # silently fall back to the LLM critic — the user pressed Stop.
+        # treat it as a real failure — the user pressed Stop.
         if session.store.is_cancelled() or "cancelled by user" in str(e).lower():
             logger.info("E3 review cancelled by user")
             return "Analysis stopped."
         logger.exception("E3 review failed")
-        return await _llm_fallback_review(session, text)
-
-
-async def _llm_fallback_review(session, text: str) -> str:
-    """Fallback: LLM-based review when E3 is unavailable."""
-    from services.llm.client import LLM
-    from utils.llm_utils import GENERAL_MODEL
-    from core.byok_context import pick_infra_model
-
-    await session.send_stream("reviewer", "Using LLM-based review (E3 fallback)...\n")
-
-    review_prompt = f"""Review this research paper using NeurIPS conference standards.
-
-Score each dimension 1-10:
-- Novelty, Soundness, Clarity, Significance
-
-Provide:
-1. Summary of contributions
-2. Strengths (bullet points)
-3. Weaknesses (bullet points)
-4. Missing evaluations
-5. Sharpest flaw
-6. Overall recommendation (accept/revise/reject)
-
-Paper:
-{text[:8000]}"""
-
-    review_text = await LLM(pick_infra_model(GENERAL_MODEL)).complete(
-        system="You are a critical NeurIPS reviewer.",
-        user=review_prompt,
-        label="tools_e3.fallback_review",
-    )
-    return review_text
+        return f"Error: deep analysis failed ({type(e).__name__}: {e})."
 
 
 def _text_to_sections(text: str) -> dict:
@@ -196,25 +169,20 @@ def _text_to_sections(text: str) -> dict:
 
 
 def _format_review(result: dict) -> str:
-    """Format E3 review result into readable text."""
-    synthesis = result.get("synthesis", {})
-    lines = ["## E3 Review\n"]
+    """Format E3 review result into readable text.
 
-    if synthesis:
-        lines.append(f"**Signal Quality:** {synthesis.get('signal_quality', 'N/A')}")
-        lines.append(f"**Production Viability:** {synthesis.get('production_viability', 'N/A')}")
-        lines.append(f"**Recommendation:** {synthesis.get('recommendation', 'N/A')}")
-        top_flaw = synthesis.get("top_hidden_limitation", "")
-        if top_flaw:
-            lines.append(f"**Top Hidden Limitation:** {top_flaw}")
-        lines.append("")
-
+    The user's edits to experiments_critic.py removed the scoring rubric
+    (Score / Decision / Tier prediction). We mirror that here — return
+    ONLY the LLM's critique body, no synthesis-header preamble. The
+    previous version prepended **Signal Quality / Production Viability /
+    Recommendation / Top Hidden Limitation** lines extracted from the
+    LLM output via regex; those re-introduced the scoring we just told
+    the prompt to drop, leaking through the code path even when the
+    prompt stayed clean.
+    """
     critique = result.get("critique", "")
     if isinstance(critique, dict):
         review_text = critique.get("pass2_review", {}).get("text", "")
     else:
         review_text = critique
-    if review_text:
-        lines.append(review_text)
-
-    return "\n".join(lines)
+    return review_text or ""

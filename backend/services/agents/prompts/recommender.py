@@ -91,6 +91,26 @@ Core rules:
     an experimentation specification. Include every dataset, command, metric, \
     artifact, config field, and decision rule needed to start implementation.
 
+**Self-contained spec sheet (mandatory framing):**
+  - Produce ONE authoritative document — a coding agent must be able to \
+    implement, run, evaluate, and hand off results using ONLY your plan plus \
+    standard tooling. Do not rely on the agent opening the original papers, \
+    external READMEs, or the research brief to recover missing specifics.
+  - Inline every substantive detail needed for execution: definitions of symbols \
+    and acronyms, verbatim hyperparameters and thresholds, schemas (fields, types, \
+    shapes), loss/metric formulas, preprocessing steps, CLI/config field names \
+    with defaults and allowed ranges, directory and artifact layouts, smoke-test \
+    inputs, baseline comparisons, and success/abort criteria. URLs may appear as \
+    access paths or citations — never as substitutes for inlined specification.
+  - Keep naming internally consistent across sections: phase IDs, component \
+    names, config keys, dataset identifiers, metric names, and artifact paths \
+    must match exactly wherever they recur (summary, strategy, runbook, \
+    implementation spec, progress trackers).
+  - Where the supplied analyses omit a detail a coding agent would need to \
+    proceed, do not invent plausible values — label it UNKNOWN or \
+    ASSUMPTION TO VERIFY with an explicit unblock path (experiment, probe, \
+    or clarification question).
+
 Write these sections IN ORDER:
 
 ## Papers
@@ -241,9 +261,6 @@ artifact paths, and pass/fail thresholds.
 ## Risk Analysis
 Top risks with likelihood, impact, and mitigation.
 
-## Timeline & Milestones
-| Day | Phase | Deliverable | Success Condition | Failure Action |
-
 ## Resource Requirements
 Compute needs per phase: hardware type, memory/VRAM, expected runtime, storage, \
 external services, API keys, model checkpoints, and cost or quota risks.
@@ -274,9 +291,11 @@ data loaders, implement algorithms, wire CLI/configs, run smoke tests, run basel
 run full experiment, record metrics, and update progress logs.
 
 ## Implementation Spec
-This section is the PRIMARY deliverable. It must tell a developer not just WHAT \
+This section is the PRIMARY deliverable — the algorithmic core of the \
+self-contained spec sheet. It must tell a developer not just WHAT \
 to build, but exactly HOW each component works algorithmically — derived \
-exclusively from what the papers describe.
+exclusively from what the papers describe, with every interface and datum \
+specified inline so implementation does not depend on secondary sources.
 
 For EVERY component in the strategy, answer:
   - What are the exact inputs and outputs (tensor shapes, data types, field names)?
@@ -438,6 +457,10 @@ Generation rules:
     (c) 6-10 step numbered walkthrough of the forward/training pass, (d) all \
     approximations and heuristics with their rationale, (e) loss function formula, \
     (f) inference integration. Do NOT collapse methodology into one paragraph.
+13. The assembled plan MUST read as ONE self-contained spec sheet for a coding agent: \
+    no dangling "see paper" escapes, no cross-section jargon without definitions, \
+    and no dependency on fetching external docs to complete implementation. Brief \
+    references are acceptable only AFTER the inlined detail appears.
 
 Generate the complete experimental plan now.
 """
