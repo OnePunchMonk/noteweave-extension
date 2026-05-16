@@ -4401,15 +4401,10 @@
             <div class="restart-sub">Access your account to continue.</div>
             <div class="session-choice-actions">
                 <button type="button" class="restart-action-primary" id="btn-login-prompt-login">Login</button>
-                <button type="button" class="restart-action-primary" id="btn-login-prompt-new">Start new session</button>
             </div>`;
         messagesEl.appendChild(banner);
         document.getElementById('btn-login-prompt-login')?.addEventListener('click', () => {
             requestLogin();
-        });
-        document.getElementById('btn-login-prompt-new')?.addEventListener('click', () => {
-            banner.remove();
-            startNewSession();
         });
         _pushSessionMsg({ type: 'system', text: text });
         scrollBottom();
@@ -4428,15 +4423,10 @@
             <div class="restart-sub">Select a folder to begin coding.</div>
             <div class="session-choice-actions">
                 <button type="button" class="restart-action-primary" id="btn-workspace-open">Open folder</button>
-                <button type="button" class="restart-action-primary" id="btn-workspace-new">Start new session</button>
             </div>`;
         messagesEl.appendChild(banner);
         document.getElementById('btn-workspace-open')?.addEventListener('click', () => {
             try { vscode.postMessage({ type: 'open_folder' }); } catch (e) { console.warn('[NW] open_folder post failed', e); }
-        });
-        document.getElementById('btn-workspace-new')?.addEventListener('click', () => {
-            banner.remove();
-            startNewSession();
         });
         _pushSessionMsg({ type: 'system', text: text || 'No workspace open.' });
         scrollBottom();
