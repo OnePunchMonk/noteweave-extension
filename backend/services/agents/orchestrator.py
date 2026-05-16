@@ -34,6 +34,12 @@ class OrchestratorAgent(ReACTAgent):
     # variants on each iteration before remembering to call `finish` — see
     # the 3-greetings bug reproducer in worker-1.log around 2026-05-01T19:50.
     terminal_tools = frozenset({"finish", "chat"})
+    # Routing is a 5k-token classification — full reasoning is wasted latency.
+    # The chat-bar model picker applies one model to every agent; we strip
+    # reasoning here so picking gpt-5/5.4/5.5 doesn't stall every turn on a
+    # 30s reasoning preamble before the route_to_agent tool call. Ignored on
+    # Claude (no equivalent knob).
+    reasoning_effort = "minimal"
 
     def __init__(self, session) -> None:
         super().__init__(session)

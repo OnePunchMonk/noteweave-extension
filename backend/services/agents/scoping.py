@@ -36,6 +36,10 @@ class ScopingAgent(ReACTAgent):
     enable_write_file = False
     enable_plan = True          # scoping may want a quick "things to clarify" checklist
     llm_provider = "openai"
+    # Scoping is short (questionnaire → finalize_scope). Low reasoning is
+    # enough for the model to pick coherent follow-up questions without
+    # paying the medium/high reasoning tax. Ignored on Claude.
+    reasoning_effort = "low"
 
     def __init__(self, session) -> None:
         super().__init__(session)

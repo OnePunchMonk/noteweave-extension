@@ -233,13 +233,19 @@
         }
     }
 
-    // Agent Models panel elements
-    const btnAgentModels      = document.getElementById('btn-agent-models');
-    const agentModelsPanel    = document.getElementById('agent-models-panel');
-    const modelScopingSel     = document.getElementById('model-scoping');
-    const modelExplorationSel = document.getElementById('model-exploration');
-    const btnSaveAgentModels  = document.getElementById('btn-save-agent-models');
-    const agentModelsStatus   = document.getElementById('agent-models-status');
+    // Model picker (chat-bar dropdown). Replaces the old 3-dots agent-models
+    // panel. The user picks ONE model and it applies to scoping, exploration,
+    // AND orchestrator — the per-agent reasoning_effort knob (set on each
+    // backend agent class) decides how much reasoning each one uses.
+    const btnModel      = document.getElementById('btn-model');
+    const modelPanel    = document.getElementById('model-panel');
+    const modelBtnLabel = btnModel?.querySelector('.model-btn-label');
+    const DEFAULT_MODEL = 'gpt-5.4';
+    // Old agent-models panel was deleted, but several "close all panels"
+    // helpers below still reference `agentModelsPanel`. Keep it declared as
+    // null so those `?.classList.add('hidden')` calls remain valid no-ops
+    // instead of throwing ReferenceError.
+    const agentModelsPanel = null;
 
     // History panel elements
     const btnHistory    = document.getElementById('btn-history');
@@ -1478,48 +1484,74 @@
     // survives across new webview instances — opening a new chat tab used
     // to reset the picker because per-webview vscode.getState() doesn't
     // share across instances). Backend gets a copy on every send.
-    let _cachedAgentModels = {};
-    function _loadAgentModelsFromState() {
-        // Apply cached values (from the last extension push) to the dropdowns.
-        if (modelScopingSel && _cachedAgentModels.scoping) { modelScopingSel.value = _cachedAgentModels.scoping; }
-        if (modelExplorationSel && _cachedAgentModels.exploration) { modelExplorationSel.value = _cachedAgentModels.exploration; }
-    }
+    // Single model applies to every agent. `_currentAgentModels()` still
+    // returns the per-agent shape the backend expects ({scoping, exploration,
+    // orchestrator}), but every entry is the same model. Reasoning levels
+    // are class-level on each agent (orchestrator=minimal, scoping=low,
+    // exploration=medium) — picking gpt-5.5 here gives full power to the
+    // exploration agent while keeping routing snappy.
+    let _currentModel = DEFAULT_MODEL;
     function _currentAgentModels() {
-        // Read directly from the dropdowns so an unsaved change is included.
         return {
-            scoping: modelScopingSel ? modelScopingSel.value : '',
-            exploration: modelExplorationSel ? modelExplorationSel.value : '',
+            scoping: _currentModel,
+            exploration: _currentModel,
+            orchestrator: _currentModel,
         };
     }
-    // Ask the extension for the persisted overrides on startup.
+    function _updateModelButtonLabel() {
+        if (modelBtnLabel) { modelBtnLabel.textContent = _currentModel; }
+    }
+    function _markSelectedModelItem() {
+        if (!modelPanel) { return; }
+        modelPanel.querySelectorAll('.mode-item[data-model]').forEach(item => {
+            item.classList.toggle('selected', item.getAttribute('data-model') === _currentModel);
+        });
+    }
+    function _setModel(model, opts) {
+        const persist = !opts || opts.persist !== false;
+        const normalized = (model || '').trim() || DEFAULT_MODEL;
+        if (normalized === _currentModel && !opts?.force) { return; }
+        _currentModel = normalized;
+        _updateModelButtonLabel();
+        _markSelectedModelItem();
+        if (persist) {
+            // Backend stores the per-agent override map; we send the same
+            // model under all three keys so a future surface that reads
+            // session.state["model_overrides"] sees a complete map.
+            vscode.postMessage({ type: 'save_agent_models', overrides: _currentAgentModels() });
+        }
+    }
+    // Ask the extension for the persisted choice on startup.
     vscode.postMessage({ type: 'load_agent_models' });
-    if (btnAgentModels && agentModelsPanel) {
-        btnAgentModels.addEventListener('click', () => {
-            moreMenu?.classList.add('hidden');
-            hideTokenLimitPopup();
-            agentModelsPanel.classList.toggle('hidden');
-            if (!agentModelsPanel.classList.contains('hidden')) {
-                keysPanel?.classList.add('hidden');
-                historyPanel?.classList.add('hidden');
-                if (agentModelsStatus) { agentModelsStatus.textContent = ''; }
-                _loadAgentModelsFromState();
-                requestAnimationFrame(() => positionFloatingPanel(agentModelsPanel, btnMore, 'right'));
+    if (btnModel && modelPanel) {
+        btnModel.addEventListener('click', (e) => {
+            e.stopPropagation();
+            modelPanel.classList.toggle('hidden');
+            btnModel.classList.toggle('open', !modelPanel.classList.contains('hidden'));
+            if (!modelPanel.classList.contains('hidden')) {
+                modesPanel?.classList.add('hidden');
+                btnMode?.classList.remove('open');
+                _markSelectedModelItem();
+                requestAnimationFrame(() => positionFloatingPanel(modelPanel, btnModel, 'right'));
+            }
+        });
+        modelPanel.querySelectorAll('.mode-item[data-model]').forEach(item => {
+            item.addEventListener('click', () => {
+                const m = item.getAttribute('data-model') || DEFAULT_MODEL;
+                _setModel(m);
+                modelPanel.classList.add('hidden');
+                btnModel.classList.remove('open');
+            });
+        });
+        document.addEventListener('click', (e) => {
+            if (!modelPanel.contains(e.target) && !btnModel.contains(e.target)) {
+                modelPanel.classList.add('hidden');
+                btnModel.classList.remove('open');
             }
         });
     }
-    if (btnSaveAgentModels) {
-        btnSaveAgentModels.addEventListener('click', () => {
-            const overrides = _currentAgentModels();
-            _cachedAgentModels = overrides;
-            // Persist via the extension host (globalState) instead of
-            // vscode.getState() so the value survives new chat tabs.
-            vscode.postMessage({ type: 'save_agent_models', overrides });
-            if (agentModelsStatus) {
-                agentModelsStatus.textContent = 'Saved. Applies to your next message.';
-                setTimeout(() => { if (agentModelsStatus) { agentModelsStatus.textContent = ''; } }, 2200);
-            }
-        });
-    }
+    _updateModelButtonLabel();
+    _markSelectedModelItem();
 
     // ── Panel close buttons ───────────────────────────────────────────────────
     document.querySelectorAll('.panel-close-btn').forEach(btn => {
@@ -2122,16 +2154,18 @@
 
             case 'agent_models_loaded': {
                 // Extension pushed the persisted overrides from globalState.
-                // Cache + apply to the dropdowns so new chat tabs reflect
-                // the user's prior selection instead of resetting to default.
-                _cachedAgentModels = (msg.overrides && typeof msg.overrides === 'object') ? msg.overrides : {};
-                _loadAgentModelsFromState();
+                // The old shape had per-agent entries; we just need any one
+                // of them since the user now picks one model for everything.
+                // Prefer `exploration` (most representative), fall back to
+                // scoping, then orchestrator, then default.
+                const stored = (msg.overrides && typeof msg.overrides === 'object') ? msg.overrides : {};
+                const picked = stored.exploration || stored.scoping || stored.orchestrator || DEFAULT_MODEL;
+                _setModel(picked, { persist: false, force: true });
                 break;
             }
 
             case 'agent_models_saved': {
-                // No-op — the status text is already shown inline by the
-                // button click handler. Future: could surface a toast.
+                // No-op — auto-save fires on every pick, no toast needed.
                 break;
             }
 
@@ -2587,7 +2621,7 @@
                 hideTypingIndicator();
                 finalizeStream();
                 sendBtn.disabled = true;
-                appendErrorMessage(msg.message || 'You\u2019ve used all your tokens. Upgrade your plan or contact support.');
+                appendQuotaMessage(msg.message);
                 setStatus('offline', 'quota exceeded');
                 break;
         }
@@ -4458,6 +4492,23 @@
         div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body">${SAFE_USER_ERROR_HTML}</div>`;
         messagesEl.appendChild(div);
         _pushSessionMsg({ type: 'system', text: `[error] ${SAFE_USER_ERROR_TEXT}` });
+        scrollBottom();
+    }
+
+    // Quota-exceeded is a known, friendly state — not a backend failure — so
+    // it bypasses appendErrorMessage's "mask everything as contact support"
+    // path and renders the actual quota message verbatim. Escapes HTML so the
+    // text from the backend can't inject markup.
+    function appendQuotaMessage(text) {
+        hideTypingIndicator();
+        resetNoteweaveEventDedup();
+        const safe = String(text || 'You’ve used all your tokens. Upgrade your plan or contact support.')
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const div = document.createElement('div');
+        div.className = 'msg system quota';
+        div.innerHTML = `<div class="msg-role"><img src="${_symbolLogoSrc}" alt="Noteweave" class="system-logo" /></div><div class="msg-body">${safe}</div>`;
+        messagesEl.appendChild(div);
+        _pushSessionMsg({ type: 'system', text: `[quota] ${safe}` });
         scrollBottom();
     }
 

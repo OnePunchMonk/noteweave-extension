@@ -44,6 +44,12 @@ class ExplorationAgent(ReACTAgent):
                         # the prior crash where plan-mode prompts a `plan(...)`
                         # function call that wasn't registered.
     llm_provider = "openai"
+    # Exploration is the workhorse — search planning, paper synthesis,
+    # instructions.md drafting. Medium reasoning is the sweet spot: deeper
+    # than scoping's `low` so query expansion + cross-paper synthesis work
+    # well, but capped below `high` so multi-iteration runs don't stall on
+    # reasoning preambles. Ignored on Claude (no equivalent knob).
+    reasoning_effort = "medium"
 
     # Intra-agent compaction: this agent tends to do 8-15 iterations across
     # search_papers / download_and_read / deep_analysis_batch / write_instructions,

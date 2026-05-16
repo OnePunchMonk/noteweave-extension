@@ -363,6 +363,7 @@ class LLM:
         cancel_check: Callable[[], bool] | None = None,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
         label: str = "tools",
         retries: int = 5,
         retry_backoff_base: float = 2.0,
@@ -401,7 +402,8 @@ class LLM:
             system=system, messages=messages, tools=tools,
             tool_choice=tool_choice, on_text_chunk=on_text_chunk,
             cancel_check=cancel_check,
-            temperature=temp, max_tokens=mt, label=label,
+            temperature=temp, max_tokens=mt,
+            reasoning_effort=reasoning_effort, label=label,
             retries=retries, retry_backoff_base=retry_backoff_base,
         )
 
@@ -689,7 +691,8 @@ class LLM:
     async def _openai_stream_with_tools(
         self, *, system: str, messages: list[dict], tools: list[dict],
         tool_choice: str | dict, on_text_chunk, cancel_check,
-        temperature: float, max_tokens: int, label: str,
+        temperature: float, max_tokens: int,
+        reasoning_effort: str | None, label: str,
         retries: int, retry_backoff_base: float,
     ) -> ToolStreamResult:
         api_key = require_key("OPENAI_API_KEY", provider_label="openai")
@@ -711,6 +714,15 @@ class LLM:
             # gpt-5 family rejects `max_tokens`; use `max_completion_tokens`.
             param = "max_completion_tokens" if self.model.startswith("gpt-5") else "max_tokens"
             kwargs[param] = max_tokens
+        # OpenAI's /v1/chat/completions REJECTS `reasoning_effort` for
+        # gpt-5.4 / gpt-5.5 when function tools are present (returns 400
+        # "Function tools with reasoning_effort are not supported for
+        # gpt-5.4 in /v1/chat/completions. Please use /v1/responses
+        # instead."). The agent loop ALWAYS sends tools, so for those two
+        # models we must drop the param. gpt-5 / gpt-5-mini / gpt-5-nano
+        # still accept it alongside tools on chat.completions.
+        if reasoning_effort and self.model.startswith("gpt-5") and self.model not in ("gpt-5.4", "gpt-5.5"):
+            kwargs["reasoning_effort"] = reasoning_effort
 
         from core.portkey import portkey_extra_headers
         pk_headers = portkey_extra_headers("openai")

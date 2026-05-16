@@ -5,6 +5,12 @@ tsconfig.json
 **/*.map
 .vsce-token
 
+# Local dev workspace — paper PDFs, chat history, agent scratch files
+# accumulate here when you test the extension in this folder. Never ship
+# them in the .vsix; they're test artifacts, not extension code.
+.noteweave/**
+*.vsix
+
 # Pixel Lab — vendor the BUILT webview only, exclude source + dev assets.
 # Top-level node_modules glob doesn't recurse into nested dirs in vsce's
 # minimatch — listing pixel-lab's nested node_modules + bake deps trees

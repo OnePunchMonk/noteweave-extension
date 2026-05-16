@@ -127,6 +127,12 @@ class ReACTAgent:
     # finish well below it; tune per-agent only if there's a specific reason.
     max_iterations: int = 200
     llm_provider: str = "openai"  # "openai" or "anthropic"
+    # Reasoning effort for gpt-5 family. None = let the model default (full
+    # reasoning). "minimal" / "low" / "medium" / "high" map to the OpenAI
+    # API knob. Set to "minimal" for routing/fast agents so they don't sit
+    # in reasoning mode when the user picks gpt-5/5.4/5.5 for everything.
+    # Ignored on Anthropic models (no equivalent knob).
+    reasoning_effort: str | None = None
 
     enable_bash: bool = False
     enable_read_file: bool = True
@@ -949,6 +955,7 @@ class ReACTAgent:
                     tool_choice=tool_choice,
                     on_text_chunk=_on_text,
                     cancel_check=lambda: self.session.store.is_cancelled(),
+                    reasoning_effort=self.reasoning_effort,
                     label=f"agent:{self.name}",
                 )
             except Exception as e:

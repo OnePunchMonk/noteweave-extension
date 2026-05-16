@@ -5529,3 +5529,67 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
     60% { box-shadow: 0 0 0 6px rgba(201, 113, 113, 0); }
     100% { box-shadow: 0 0 0 0 rgba(201, 113, 113, 0); }
 }
+
+/* ── Model picker (chat-bar) ────────────────────────────────────────────────
+ * Reuses #modes-panel / .mode-item structure so styling matches the run-mode
+ * dropdown that sits right next to it. Only the wrapper + button + section
+ * label classes are new. */
+.model-select-wrap { position: relative; }
+
+.model-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.model-btn-icon {
+    display: inline-flex;
+    width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
+}
+.model-btn-label {
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    max-width: 130px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#model-panel {
+    position: fixed;
+    top: 0;
+    left: 0;
+    background: var(--overlay-bg);
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--radius-md);
+    padding: 4px;
+    min-width: 288px;
+    max-width: min(340px, calc(100vw - 16px));
+    z-index: 200;
+    color: var(--overlay-fg);
+    --muted: var(--overlay-muted);
+    --text: var(--overlay-fg);
+    --nw-caps-color: var(--overlay-faint);
+    --primary: var(--overlay-selection-fg);
+    --btn-hover-bg: rgba(255, 255, 255, 0.08);
+    --btn-active-bg: rgba(255, 255, 255, 0.12);
+    --btn-selected-bg: var(--overlay-selection-bg);
+}
+
+.modes-subheader {
+    font-size: 11px;
+    color: var(--overlay-muted);
+    padding: 0 8px 6px;
+    margin-bottom: 2px;
+}
+
+.model-group-label {
+    font-family: var(--font);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--overlay-faint);
+    padding: 8px 8px 2px;
+}

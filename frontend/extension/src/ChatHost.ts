@@ -1967,7 +1967,6 @@ export class ChatHost {
             <div class="more-menu-item" id="btn-open-lab" data-nw-tip-pos="top" data-nw-tip="Open Noteweave Lab"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/></svg><span>Noteweave Lab</span></div>
             <div class="more-menu-item" id="btn-history" data-nw-tip-pos="top" data-nw-tip="Session history"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span>Session History</span></div>
             <div class="more-menu-item" id="btn-keys" data-nw-tip-pos="top" data-nw-tip="API keys"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span>API Keys</span></div>
-            <div class="more-menu-item" id="btn-agent-models" data-nw-tip-pos="top" data-nw-tip="Agent models"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6"/><path d="M12 16v6"/><path d="M4.93 4.93l4.24 4.24"/><path d="M14.83 14.83l4.24 4.24"/><path d="M2 12h6"/><path d="M16 12h6"/><path d="M4.93 19.07l4.24-4.24"/><path d="M14.83 9.17l4.24-4.24"/></svg><span>Agent Models</span></div>
             <div class="more-menu-item" id="btn-login" data-nw-tip-pos="top" data-nw-tip="Log in"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg><span>Login</span></div>
           </div>
         </div>
@@ -1994,54 +1993,6 @@ export class ChatHost {
       <div class="floating-panel-footer">
         <span id="keys-status"></span>
         <button type="button" id="btn-save-keys" class="floating-primary-btn">Save</button>
-      </div>
-    </div>
-
-    <!-- Agent Models panel -->
-    <div id="agent-models-panel" class="hidden floating-panel">
-      <div class="floating-panel-head">
-        <span class="floating-panel-title">Agent Models</span>
-        <button type="button" class="panel-close-btn file-picker-close" data-panel="agent-models-panel" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
-      </div>
-      <div class="floating-panel-body floating-panel-body--scroll">
-        <label class="overlay-tile agent-model-row">
-          <span class="agent-model-name">Scoping</span>
-          <select id="model-scoping" class="agent-model-select">
-            <optgroup label="OpenAI">
-              <option value="gpt-5-nano">Fast (gpt-5-nano)</option>
-              <option value="gpt-5.4" selected>Balanced (gpt-5.4)</option>
-              <option value="gpt-5.5">Smart (gpt-5.5)</option>
-            </optgroup>
-            <optgroup label="Anthropic Claude">
-              <option value="claude-haiku-4-5">Fast (haiku-4-5)</option>
-              <option value="claude-sonnet-4-6">Long-context (sonnet-4-6)</option>
-              <option value="claude-opus-4-7">Smart (opus-4-7)</option>
-            </optgroup>
-          </select>
-        </label>
-        <label class="overlay-tile agent-model-row">
-          <span class="agent-model-name">Exploration</span>
-          <select id="model-exploration" class="agent-model-select">
-            <optgroup label="OpenAI">
-              <option value="gpt-5-nano">Fast (gpt-5-nano)</option>
-              <option value="gpt-5.4" selected>Balanced (gpt-5.4)</option>
-              <option value="gpt-5.5">Smart (gpt-5.5)</option>
-            </optgroup>
-            <optgroup label="Anthropic Claude">
-              <option value="claude-haiku-4-5">Fast (haiku-4-5)</option>
-              <option value="claude-sonnet-4-6">Long-context (sonnet-4-6)</option>
-              <option value="claude-opus-4-7">Smart (opus-4-7)</option>
-            </optgroup>
-          </select>
-        </label>
-        <div class="overlay-tile agent-model-row disabled">
-          <span class="agent-model-name">Execution</span>
-          <span class="nw-coming-soon-pill">Coming soon</span>
-        </div>
-      </div>
-      <div class="floating-panel-footer">
-        <span id="agent-models-status"></span>
-        <button type="button" id="btn-save-agent-models" class="floating-primary-btn">Save</button>
       </div>
     </div>
 
@@ -2208,6 +2159,21 @@ export class ChatHost {
                   <button type="button" id="ctx-meter-compact-btn" class="ctx-meter-compact-btn">Compact now</button>
                 </div>
               </div>
+            </div>
+          </div>
+          <div class="model-select-wrap">
+            <button id="btn-model" class="input-tool-btn model-btn" data-nw-tip="Model — applies to all agents" aria-label="Model"><span class="model-btn-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6"/><path d="M12 16v6"/><path d="M4.93 4.93l4.24 4.24"/><path d="M14.83 14.83l4.24 4.24"/><path d="M2 12h6"/><path d="M16 12h6"/><path d="M4.93 19.07l4.24-4.24"/><path d="M14.83 9.17l4.24-4.24"/></svg></span><span class="model-btn-label">gpt-5.4</span></button>
+            <div id="model-panel" class="hidden">
+              <div class="modes-header">Model</div>
+              <div class="modes-subheader">Applies to scoping, exploration, and orchestrator.</div>
+              <div class="model-group-label">OpenAI</div>
+              <div class="mode-item" data-model="gpt-5-nano"><div class="mode-content"><span class="mode-name">gpt-5-nano</span><span class="mode-desc">Fastest. Best for quick lookups.</span></div></div>
+              <div class="mode-item selected" data-model="gpt-5.4"><div class="mode-content"><span class="mode-name">gpt-5.4</span><span class="mode-desc">Balanced default.</span></div></div>
+              <div class="mode-item" data-model="gpt-5.5"><div class="mode-content"><span class="mode-name">gpt-5.5</span><span class="mode-desc">Strongest OpenAI reasoning.</span></div></div>
+              <div class="model-group-label">Anthropic Claude</div>
+              <div class="mode-item" data-model="claude-haiku-4-5"><div class="mode-content"><span class="mode-name">claude-haiku-4-5</span><span class="mode-desc">Fast Claude.</span></div></div>
+              <div class="mode-item" data-model="claude-sonnet-4-6"><div class="mode-content"><span class="mode-name">claude-sonnet-4-6</span><span class="mode-desc">Long context (1M).</span></div></div>
+              <div class="mode-item" data-model="claude-opus-4-7"><div class="mode-content"><span class="mode-name">claude-opus-4-7</span><span class="mode-desc">Strongest Claude.</span></div></div>
             </div>
           </div>
           <div class="mode-select-wrap">
