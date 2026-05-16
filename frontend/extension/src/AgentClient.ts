@@ -347,8 +347,57 @@ export class AgentClient {
             } else {
                 lines.splice(1, 0, '**Fresh workspace** — no prior Noteweave context.\n');
             }
+
+            // Live .noteweave/ file index. The agent's prompts say "only
+            // mention a file if it's in the workspace block" — this is
+            // that block. Without it the model defaults to claiming files
+            // like .noteweave/memory.md exist when they don't.
+            const ntwListing = await this._listNoteweaveTree();
+            if (ntwListing) {
+                lines.push(`### .noteweave/ contents (live index — paths NOT in this list do not exist on disk)\n\`\`\`\n${ntwListing}\n\`\`\`\n`);
+            } else {
+                lines.push('### .noteweave/ contents\n_(empty — no files have been written yet this session)_\n');
+            }
         } catch { /* non-critical */ }
         return lines.join('\n');
+    }
+
+    /** Recursively list `.noteweave/` files (relative paths), capped so we
+     *  don't blow the prompt budget. Skips paper PDFs but keeps their
+     *  metadata + analyses. */
+    private async _listNoteweaveTree(): Promise<string> {
+        const out: string[] = [];
+        const MAX_ENTRIES = 80;
+        const walk = async (relDir: string): Promise<void> => {
+            if (out.length >= MAX_ENTRIES) { return; }
+            const listing = await this.fsBridge.listFiles(relDir);
+            if (listing.startsWith('Error:') || listing === '(empty directory)') {
+                return;
+            }
+            for (const line of listing.split('\n')) {
+                if (out.length >= MAX_ENTRIES) { break; }
+                const name = line.trim();
+                if (!name) { continue; }
+                const child = `${relDir}/${name.replace(/\/$/, '')}`;
+                if (name.endsWith('/')) {
+                    await walk(child);
+                } else if (/\.pdf$/i.test(name)) {
+                    // PDFs are binary; list the directory but not the file itself.
+                    continue;
+                } else {
+                    out.push(child);
+                }
+            }
+        };
+        try {
+            await walk('.noteweave');
+        } catch {
+            return '';
+        }
+        if (out.length === MAX_ENTRIES) {
+            out.push(`(...truncated at ${MAX_ENTRIES} entries)`);
+        }
+        return out.sort().join('\n');
     }
 
     sendUserAnswer(text: string): void {
@@ -516,6 +565,7 @@ export class AgentClient {
         this.sendWs({ type: 'observation', tool, result: `Error: ${message}` });
         this.onMessage({ type: 'tool_result', tool, result: `Error: ${message}` });
     }
+
 
     private async _handleAction(msg: any): Promise<void> {
         const tool: string = msg.tool;

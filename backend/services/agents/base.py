@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
+from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from core.logger import get_logger
@@ -20,6 +23,68 @@ from services.tools.filesystem import file_tools, write_file_tool, bash_tool, fi
 from services.tools.memory import read_memory_tool, write_memory_tool
 from services.tools.web import read_url_tool
 from utils.llm_utils import GENERAL_MODEL, CODING_MODEL
+
+
+# ── Per-turn LLM I/O capture (debug audit trail) ─────────────────────────────
+# Writes one JSONL record per LLM call to backend/logs/llm_io.jsonl with
+# the full system prompt, message tail, response text, and tool calls.
+# Use this to audit "what did the model actually see" when a turn produces
+# a surprising or hallucinated reply. Disable with NW_LOG_LLM_IO=0.
+#
+# Cheap (~50-200KB per turn) and rotated externally by you (mv / truncate)
+# when it grows too large. No structured-log noise — this is a separate
+# file so the main logs stay scannable.
+
+_LLM_IO_PATH = Path(__file__).parent.parent.parent / "logs" / "llm_io.jsonl"
+_LLM_IO_ENABLED = os.environ.get("NW_LOG_LLM_IO", "1") != "0"
+
+
+def _dump_llm_io(
+    *,
+    agent: str,
+    provider: str,
+    model: str,
+    iteration: int,
+    session_id: str,
+    system_prompt: str,
+    messages_tail: list[dict],
+    response_text: str = "",
+    tool_uses: list[dict] | None = None,
+    phase: str = "request",
+    error: str = "",
+) -> None:
+    """Append one JSON line capturing input + output of a single LLM call.
+    `phase` is 'request' (pre-call) or 'response' (post-call) so a pair
+    of lines bookend each iteration."""
+    if not _LLM_IO_ENABLED:
+        return
+    try:
+        _LLM_IO_PATH.parent.mkdir(parents=True, exist_ok=True)
+        record = {
+            "ts": datetime.utcnow().isoformat(timespec="seconds") + "Z",
+            "phase": phase,
+            "agent": agent,
+            "provider": provider,
+            "model": model,
+            "iteration": iteration,
+            "session_id": session_id,
+        }
+        if phase == "request":
+            record["system_prompt"] = system_prompt
+            record["system_chars"] = len(system_prompt or "")
+            record["messages"] = messages_tail
+            record["messages_count"] = len(messages_tail)
+        else:  # response
+            record["response_text"] = response_text
+            record["response_chars"] = len(response_text or "")
+            record["tool_uses"] = tool_uses or []
+            if error:
+                record["error"] = error
+        with _LLM_IO_PATH.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, default=str) + "\n")
+    except Exception:
+        # Never let debug logging break a turn.
+        pass
 
 
 # Tools that should never trigger a permission prompt in ask mode. These are
@@ -863,12 +928,23 @@ class ReACTAgent:
                     pass
 
             llm_started = time.monotonic()
+            messages_tail_for_log = [m for m in messages if m.get("role") != "system"]
+            _dump_llm_io(
+                agent=self.name,
+                provider="openai",
+                model=model_id,
+                iteration=i,
+                session_id=getattr(self.session, "session_id", "") or "",
+                system_prompt=system_prompt,
+                messages_tail=messages_tail_for_log,
+                phase="request",
+            )
             try:
                 tsr = await LLM(model_id, temperature=0.7).stream_with_tools(
                     system=system_prompt,
                     # stream_with_tools prepends system itself for OpenAI,
                     # so feed it our message tail (everything after system).
-                    messages=[m for m in messages if m.get("role") != "system"],
+                    messages=messages_tail_for_log,
                     tools=tools_schema,
                     tool_choice=tool_choice,
                     on_text_chunk=_on_text,
@@ -876,8 +952,29 @@ class ReACTAgent:
                     label=f"agent:{self.name}",
                 )
             except Exception as e:
+                _dump_llm_io(
+                    agent=self.name, provider="openai", model=model_id, iteration=i,
+                    session_id=getattr(self.session, "session_id", "") or "",
+                    system_prompt="", messages_tail=[],
+                    phase="response", error=str(e),
+                )
                 # The helper has already retried — surface failure.
                 raise
+            _dump_llm_io(
+                agent=self.name,
+                provider="openai",
+                model=model_id,
+                iteration=i,
+                session_id=getattr(self.session, "session_id", "") or "",
+                system_prompt="",
+                messages_tail=[],
+                response_text=tsr.text or "",
+                tool_uses=[
+                    {"name": tu.get("name"), "input": tu.get("input")}
+                    for tu in (tsr.tool_uses or [])
+                ],
+                phase="response",
+            )
 
             # Flush any partial trailing text the scrubber held back
             # waiting for a newline.
@@ -1296,6 +1393,16 @@ class ReACTAgent:
                     pass
 
             llm_started = time.monotonic()
+            _dump_llm_io(
+                agent=self.name,
+                provider="anthropic",
+                model=model_id,
+                iteration=i,
+                session_id=getattr(self.session, "session_id", "") or "",
+                system_prompt=system_prompt,
+                messages_tail=messages,
+                phase="request",
+            )
             tsr = await LLM(model_id, temperature=0.7, max_tokens=16384).stream_with_tools(
                 system=system_prompt,
                 messages=messages,
@@ -1304,6 +1411,21 @@ class ReACTAgent:
                 on_text_chunk=_on_text_anth,
                 cancel_check=lambda: self.session.store.is_cancelled(),
                 label=f"agent:{self.name}",
+            )
+            _dump_llm_io(
+                agent=self.name,
+                provider="anthropic",
+                model=model_id,
+                iteration=i,
+                session_id=getattr(self.session, "session_id", "") or "",
+                system_prompt="",
+                messages_tail=[],
+                response_text=tsr.text or "",
+                tool_uses=[
+                    {"name": tu.get("name"), "input": tu.get("input")}
+                    for tu in (tsr.tool_uses or [])
+                ],
+                phase="response",
             )
             # Flush any partial trailing text held by the scrubber.
             try:

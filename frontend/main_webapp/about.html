@@ -90,6 +90,7 @@
     }
   }
   </script>
+  <link rel="stylesheet" href="css/health-pill.css">
 </head>
 <body>
   <!-- ===== NAV ===== -->
@@ -265,6 +266,10 @@
     <div class="footer-content">
       <div class="footer-row footer-row-bottom">
         <div class="footer-copy">Copyright © 2026 Noteweave. All rights reserved</div>
+        <div class="nw-health-pill" id="nw-health-pill" role="status" aria-live="polite" title="Backend status — pinged every 30s">
+          <span class="nw-health-dot" aria-hidden="true"></span>
+          <span class="nw-health-label">Checking status…</span>
+        </div>
         <ul class="footer-meta">
           <li><a href="privacy.html">Privacy Policy</a></li>
           <li><a href="terms.html">Terms &amp; Conditions</a></li>
@@ -387,5 +392,6 @@
   <script src="js/machine.js"></script>
   <script src="js/cursor-trail.js"></script>    <script defer src="https://analytics.noteweave.io/script.js" data-website-id="d869f94c-70bf-4ef9-8e98-78ee991babe9"></script>
 
+  <script src="js/health-pill.js" defer></script>
 </body>
 </html>

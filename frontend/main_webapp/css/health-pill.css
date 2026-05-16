@@ -1,0 +1,56 @@
+/* Status pill rendered in the footer of every marketing page.
+ * Pings api.noteweave.io/health via js/health-pill.js. */
+.nw-health-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: #FBFBFB;
+  border: 1px solid #D3D3D4;
+  font-family: var(--font-body, system-ui, sans-serif);
+  font-weight: 500;
+  font-size: 12px;
+  letter-spacing: 0.2px;
+  color: var(--c-3, #515151);
+  white-space: nowrap;
+}
+
+.nw-health-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #a8a8a8;
+  flex-shrink: 0;
+  transition: background-color 220ms ease, box-shadow 220ms ease;
+}
+
+/* Subtle pulse on the live state so it reads as "active" not "frozen". */
+.nw-health-pill[data-state="live"] .nw-health-dot {
+  animation: nw-health-pulse 2.2s ease-in-out infinite;
+}
+
+@keyframes nw-health-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.15); opacity: 0.85; }
+}
+
+/* Footer bottom-row was 2-col (copy | meta). With the pill it's 3-col
+ * (copy | pill | meta). Override after the per-page footer rules. */
+.footer-row.footer-row-bottom {
+  grid-template-columns: 1fr auto 1fr;
+}
+.footer-row.footer-row-bottom .nw-health-pill {
+  justify-self: center;
+}
+
+/* Mobile: stack everything; pill centered on its own line. */
+@media (max-width: 720px) {
+  .footer-row.footer-row-bottom {
+    grid-template-columns: 1fr;
+  }
+  .nw-health-pill {
+    align-self: center;
+    justify-self: center;
+  }
+}

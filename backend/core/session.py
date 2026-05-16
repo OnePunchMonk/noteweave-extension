@@ -206,6 +206,11 @@ class RedisSession(BaseSession):
             logger.debug("[worker:%s] %s → server tool: %s", self.session_id, agent, tool)
             self.store.update_runtime(status="running", current_agent=agent)
             self.store.clear_pending()
+        # Stamp the most recent write target so wait_observation can emit
+        # an inline open-file CTA when the matching observation lands.
+        # Only writes carry a path we'd want to surface immediately.
+        if tool in ("write_file", "write_file_binary"):
+            self._last_write_path = str(args.get("path") or "")
         self._publish({"type": "action", "agent": agent, "tool": tool, "args": args})
 
     async def send_stream(self, agent: str, text: str) -> None:
@@ -213,16 +218,16 @@ class RedisSession(BaseSession):
         self._publish({"type": "stream", "agent": agent, "text": text})
 
     async def send_suggested_actions(self, agent: str, actions: list[dict]) -> None:
-        """Emit a row of CTA buttons after an agent finishes.
+        """Emit a row of CTA buttons.
 
-        Each action is `{label: str, command: str, [hint: str]}`:
-          - `label`: button text shown to the user (e.g. "Start Exploration")
-          - `command`: the message that gets sent on click. Use the
-            `[DIRECT:<agent>] ...` prefix to bypass the orchestrator.
-          - `hint`: optional one-line tooltip.
+        Two shapes:
+          - File shortcut: `{label, path, [hint]}` — click opens the
+            workspace file in VS Code via the host's open_file plumbing.
+          - Command pill (legacy): `{label, command, [hint]}` — click
+            submits `command` as a new user message.
 
-        The frontend renders these as inline pill-buttons in the chat
-        thread; clicking submits `command` as a new user message.
+        The frontend's `appendSuggestedActions` handles both. At least
+        one of `path` or `command` is required.
         """
         if not actions:
             return
@@ -231,10 +236,15 @@ class RedisSession(BaseSession):
             if not isinstance(a, dict):
                 continue
             label = (a.get("label") or "").strip()
+            path = (a.get("path") or "").strip()
             command = (a.get("command") or "").strip()
-            if not label or not command:
+            if not label or not (path or command):
                 continue
-            entry = {"label": label[:80], "command": command[:2000]}
+            entry: dict = {"label": label[:80]}
+            if path:
+                entry["path"] = path[:512]
+            if command:
+                entry["command"] = command[:2000]
             hint = (a.get("hint") or "").strip()
             if hint:
                 entry["hint"] = hint[:200]
@@ -352,6 +362,17 @@ class RedisSession(BaseSession):
                 self.store.clear_pending()
                 logger.debug("[worker:%s] Observation received for tool=%s (len=%d)",
                              self.session_id, tool, len(result[1]))
+                # Inline file-shortcut CTA: when a write_file /
+                # write_file_binary succeeds, emit a single open-file
+                # button right next to the "Wrote file" row so the user
+                # can jump into the artifact without waiting for the
+                # whole pipeline turn to finish. The end-of-turn batch
+                # in pipeline._emit_suggested_actions handles dedup at
+                # turn close, so re-emitting paths is fine.
+                try:
+                    await self._maybe_emit_inline_file_cta(tool, result[1])
+                except Exception as e:
+                    logger.warning("inline_file_cta failed: %s", e)
                 return result[1]
             total_waited += check_interval
             logger.debug("[worker:%s] Still waiting for observation (tool=%s, waited=%ds/%ds)",
@@ -360,6 +381,66 @@ class RedisSession(BaseSession):
         logger.warning("[worker:%s] Observation timeout for tool=%s after %ds",
                        self.session_id, tool, t)
         return ""
+
+    async def _maybe_emit_inline_file_cta(self, tool: str, obs: str) -> None:
+        """If the just-observed tool was a successful write, emit a CTA
+        button for the written file so the user can open it instantly.
+
+        Skips internal/machine files (context_*.md, metadata.json) — the
+        end-of-turn batch surfaces the curated set; this is just for
+        immediate access to user-facing artifacts as they land.
+        """
+        if tool not in ("write_file", "write_file_binary"):
+            return
+        # Observation shape: JSON like {"success":true} (no space — the
+        # client uses JSON.stringify) on success, or an error string.
+        # Tolerate both spacing styles defensively.
+        if not obs:
+            return
+        if '"success":true' not in obs and '"success": true' not in obs:
+            return
+        logger.info("[worker:%s] inline_file_cta firing for tool=%s path=%s",
+                    self.session_id, tool, getattr(self, "_last_write_path", ""))
+        # The path lives in the most recent pending-action payload. The
+        # store cleared it just before this call, so we have to peek the
+        # session.state's last_write_path that send_action stamped, OR
+        # parse from the published action. Stamping is cleaner:
+        path = getattr(self, "_last_write_path", "")
+        if not path:
+            return
+        # Hide internal / machine files. Anything else surfaces.
+        skip_patterns = (
+            "context_orchestrator.md",
+            "context_scoping.md",
+            "context_planner.md",
+            "context_hypothesis.md",
+            "context_coding.md",
+            "context_draft.md",
+            "context_review.md",
+            "/metadata.json",
+        )
+        if any(p in path for p in skip_patterns):
+            return
+        # Pick a label that names the file nicely.
+        if path.endswith("instructions.md"):
+            label = "Open instructions.md"
+        elif "/papers/" in path and path.endswith("/analysis.md"):
+            label = "📄 Open analysis"
+        elif "/papers/" in path and path.endswith("/paper.pdf"):
+            label = "📑 Open PDF"
+        elif path.endswith("papers_found.md"):
+            label = "Open papers_found.md"
+        elif path.endswith("context_exploration.md"):
+            label = "Open exploration summary"
+        else:
+            # Generic — show the trailing filename.
+            from pathlib import PurePath
+            label = f"Open {PurePath(path).name}"
+        await self.send_suggested_actions("inline", [{
+            "label": label,
+            "path": path,
+            "hint": path,
+        }])
 
     async def wait_user_answer(self, timeout: float = 0) -> str:
         logger.debug("[worker:%s] Waiting for user answer (timeout=%s)",

@@ -5469,3 +5469,15 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
     margin: 6px 8px;
     border-radius: 4px;
 }
+
+/* Briefly highlight the history panel when it's opened via the
+ * "Resume previous session" button so the user notices it appearing.
+ * Pulses the border with the accent color, fades after ~900ms. */
+.nw-history-flash {
+    animation: nw-history-flash-anim 0.9s ease-out;
+}
+@keyframes nw-history-flash-anim {
+    0% { box-shadow: 0 0 0 0 rgba(201, 113, 113, 0.6); }
+    60% { box-shadow: 0 0 0 6px rgba(201, 113, 113, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(201, 113, 113, 0); }
+}

@@ -60,25 +60,46 @@
         }
 
         const target = event.target instanceof Element ? event.target.closest('[data-file-link="true"]') : null;
-        if (!target) {
+        if (target) {
+            event.preventDefault();
+            const filePath = target.getAttribute('data-file-path') || '';
+            const lineStart = parseInt(target.getAttribute('data-line-start') || '1', 10);
+            const lineEnd = parseInt(target.getAttribute('data-line-end') || String(lineStart), 10);
+
+            if (!filePath) {
+                return;
+            }
+
+            vscode.postMessage({
+                type: 'open_file',
+                path: filePath,
+                lineStart,
+                lineEnd,
+            });
             return;
         }
 
+        // Fallback: any <a> with a non-protocol href is a relative-path file
+        // link emitted by markdown-it (e.g. the agent wrote
+        // `[exploration.md](.noteweave/context_exploration.md)`). Without
+        // this, the webview falls through to the default browser open,
+        // which is wrong — these are workspace files. Route them through
+        // open_file so the host can stat + showTextDocument (or surface a
+        // "Could not find file" toast if the agent hallucinated the path).
+        const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
+        if (!anchor) {
+            return;
+        }
+        const href = anchor.getAttribute('href') || '';
+        if (!href || href.startsWith('#')) {
+            return;
+        }
+        const isProtocol = /^(https?:|mailto:|vscode:|file:|data:)/i.test(href);
+        if (isProtocol) {
+            return; // let the default handler (browser open via host) run
+        }
         event.preventDefault();
-        const filePath = target.getAttribute('data-file-path') || '';
-        const lineStart = parseInt(target.getAttribute('data-line-start') || '1', 10);
-        const lineEnd = parseInt(target.getAttribute('data-line-end') || String(lineStart), 10);
-
-        if (!filePath) {
-            return;
-        }
-
-        vscode.postMessage({
-            type: 'open_file',
-            path: filePath,
-            lineStart,
-            lineEnd,
-        });
+        vscode.postMessage({ type: 'open_file', path: href, lineStart: 1, lineEnd: 1 });
     });
 
     // ── Voice input (recording handled by extension host) ─────────────────
@@ -319,6 +340,8 @@
             'Brewing thoughts…',
         ],
         scoping: [
+            'Booting scoping…',
+            'Routing to scoping…',
             'Sharpening the question…',
             'Picking the right pill…',
             'Mapping the scope…',
@@ -326,6 +349,8 @@
             'Picking keywords…',
         ],
         exploration: [
+            'Booting exploration…',
+            'Routing to exploration…',
             'Sweeping arXiv…',
             'Pinging 12 providers…',
             'Hunting citations…',
@@ -343,6 +368,8 @@
             'Drafting the plan…',
         ],
         coding: [
+            'Booting coding…',
+            'Routing to coding…',
             'Wiring the experiment…',
             'Sketching the code…',
             'Wrangling dependencies…',
@@ -2114,12 +2141,6 @@
             }
 
             case 'agent_switch': {
-                // Track whether the indicator was active before we tear down,
-                // so we can rebuild it inside the new agent group below. If
-                // we don't, an orchestrator → scoping switch leaves a blank
-                // window between the switch and the next visible event (e.g.
-                // a questionnaire that renders ~200ms later).
-                const wasShowingIndicator = !!_typingIndicatorEl;
                 hideTypingIndicator();
                 finalizeStream();
                 setAgent(msg.agent);
@@ -2141,12 +2162,14 @@
                 _currentSwitchRow = null;
 
                 setStatus(msg.agent, 'active');
-                // Re-show the typing indicator inside the new agent group so
-                // the goofy phrase keeps rotating during the brief gap before
-                // the next agent's first event (thought/action/stream).
-                if (wasShowingIndicator) {
-                    showTypingIndicator();
-                }
+                // Always show the typing indicator inside the new agent group.
+                // The hand-off from orchestrator → exploration can take several
+                // seconds (route_to_agent → child agent boot → first LLM call).
+                // Without an indicator here, the previous agent's reply just
+                // sits there silently — looks like a hang. The indicator is
+                // torn down automatically when the next agent's first stream /
+                // thought / action arrives (see appendStream, thought handler).
+                showTypingIndicator();
                 break;
             }
 
@@ -2350,6 +2373,16 @@
 
             case 'tool_result':
                 appendToolResult(msg.tool, msg.result);
+                // When the agent writes (or binary-writes) a file, the
+                // workspace file index goes stale — _filesByPath was
+                // populated once at boot and never refreshes. Without
+                // this, freshly-written paths render as grey (non-
+                // clickable) pills because looksLikeClickableFilePath
+                // rejects them at the existence check. Fire-and-forget;
+                // the host responds with a fresh files_list event.
+                if (msg.tool === 'write_file' || msg.tool === 'write_file_binary') {
+                    vscode.postMessage({ type: 'list_files_request' });
+                }
                 break;
 
             case 'tool_approval_request':
@@ -2916,43 +2949,62 @@
     }
 
     function appendSuggestedActions(actions) {
-        // Inline CTA pills emitted by the backend after a pipeline turn.
-        // Each {label, command, hint?} renders as a clickable button; on
-        // click the `command` is submitted as a user message.
+        // Inline file-shortcut pills emitted by the backend after a turn.
+        // Each {label, path, hint?} renders as a clickable button; on
+        // click the file is opened in VS Code via the host's open_file
+        // handler (same plumbing as inline file pills in chat).
         //
-        // Style mirrors the ask_user option chips for visual consistency.
+        // Legacy fallback: if the entry has `command` instead of `path`,
+        // submit it as a message — kept so old chat history that gets
+        // replayed still works.
         if (!Array.isArray(actions) || actions.length === 0) return;
         finalizeStream();
         _sealToolStreamBundle();
 
         const wrap = document.createElement('div');
         wrap.className = 'nw-suggested-actions';
-        wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px 0;padding:8px 0;border-top:1px solid var(--vscode-panel-border,#3c3c3c);';
+        wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;margin:10px 0 14px 0;padding:10px 0;border-top:1px solid var(--vscode-panel-border,#3c3c3c);';
 
-        const label = document.createElement('span');
-        label.style.cssText = 'font-size:11px;opacity:0.6;align-self:center;margin-right:4px;text-transform:uppercase;letter-spacing:0.5px;';
-        label.textContent = 'Next';
-        wrap.appendChild(label);
+        // Folder-icon SVG (open / external link feel) for file shortcuts.
+        const fileIconSvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;"><path d="M15 3h6v6"/><path d="M10 14L21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
 
         actions.forEach((a) => {
-            if (!a || !a.label || !a.command) return;
+            if (!a || !a.label) return;
+            // Accept either new shape (path) or legacy shape (command).
+            const isFileShortcut = typeof a.path === 'string' && a.path.length > 0;
+            if (!isFileShortcut && !a.command) return;
             const btn = document.createElement('button');
             btn.className = 'nw-suggested-action';
             btn.type = 'button';
-            btn.textContent = a.label;
+            btn.innerHTML = `${fileIconSvg}<span>${escapeHtml(a.label)}</span>`;
             if (a.hint) btn.title = a.hint;
-            btn.style.cssText = 'padding:5px 12px;border-radius:14px;border:1px solid var(--vscode-button-border,var(--vscode-button-background,#0e639c));background:transparent;color:var(--vscode-button-foreground,#fff);cursor:pointer;font-size:12px;font-family:inherit;transition:background 0.12s;';
+            btn.style.cssText = 'display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:10px;border:none;background:#c97171;color:#fff;cursor:pointer;font-size:13px;font-weight:500;font-family:inherit;transition:background 0.12s, transform 0.08s;';
             btn.addEventListener('mouseenter', () => {
-                btn.style.background = 'var(--vscode-button-hoverBackground,#1177bb)';
+                btn.style.background = '#d68585';
             });
             btn.addEventListener('mouseleave', () => {
-                btn.style.background = 'transparent';
+                btn.style.background = '#c97171';
+            });
+            btn.addEventListener('mousedown', () => {
+                btn.style.transform = 'scale(0.98)';
+            });
+            btn.addEventListener('mouseup', () => {
+                btn.style.transform = '';
             });
             btn.addEventListener('click', () => {
-                // Disable all action buttons in this group so the user
-                // can't double-submit, then submit the command via the
-                // normal sendMessage flow (which handles ask_user
-                // routing, BYOK guards, history append, etc.).
+                if (isFileShortcut) {
+                    // Same plumbing as inline file pills: ask the host to
+                    // open the file. Host stats it first and shows a toast
+                    // if missing — so a stale CTA won't crash anything.
+                    vscode.postMessage({
+                        type: 'open_file',
+                        path: a.path,
+                        lineStart: 1,
+                        lineEnd: 1,
+                    });
+                    return;
+                }
+                // Legacy: command pill — submit as a message.
                 wrap.querySelectorAll('button').forEach((b) => {
                     b.disabled = true;
                     b.style.opacity = '0.55';
@@ -4457,7 +4509,24 @@
             banner.remove();
             inputEl.placeholder = 'Describe your research goal…';
             sendBtn.disabled = false;
-            vscode.postMessage({ type: 'resume_session' });
+            // Open the history panel so the user picks WHICH session to
+            // resume — the single-click `resume_session` post was a no-op
+            // for most users because the host has no concept of a
+            // "default last session" to load. The history list is the
+            // source of truth and already wires click → restoreSession.
+            moreMenu?.classList.add('hidden');
+            keysPanel?.classList.add('hidden');
+            agentModelsPanel?.classList.add('hidden');
+            historyPanel.classList.remove('hidden');
+            renderHistoryList();
+            requestAnimationFrame(() => {
+                positionFloatingPanel(historyPanel, btnMore, 'right');
+                // Brief highlight so the user notices the panel that
+                // just appeared — otherwise the click can feel inert
+                // again (panel renders off to the side).
+                historyPanel.classList.add('nw-history-flash');
+                setTimeout(() => historyPanel.classList.remove('nw-history-flash'), 900);
+            });
         });
         document.getElementById('btn-session-new')?.addEventListener('click', () => {
             banner.remove();

@@ -1880,6 +1880,7 @@ export class ChatHost {
       }
     }
 
+
     private _flushPendingWebviewMessages(): void {
       if (!this._webviewReady || this._disposed || this._pendingWebviewMessages.length === 0) {
         return;

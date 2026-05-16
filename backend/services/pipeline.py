@@ -56,60 +56,125 @@ def _make_direct_agent(name: str, session: Session):
 
 
 async def _emit_suggested_actions(session: Session) -> None:
-    """Emit CTA buttons after the pipeline finishes a turn.
+    """Emit file-shortcut CTA buttons after the pipeline finishes a turn.
 
-    Picks 1-3 next-step actions based on which pipeline-state keys are
-    SET. The frontend renders these as inline pill-buttons; clicking
-    submits the `command` as a new user message (use `[DIRECT:agent]`
-    prefix to bypass the orchestrator's routing pass).
+    These are NOT "next steps" — they're quick-access buttons for the
+    artifacts the agent just produced this turn. Click → host opens the
+    file in VS Code via the existing open_file handler.
 
-    State-to-CTA mapping:
-      scope_brief SET + papers empty    → "Start Exploration"
-      papers SET + analyses empty       → "Read top 3" / "Read top 5 deep"
-      analyses SET + instructions empty → "Generate plan"
-      instructions_md SET               → "Open instructions" / "Hand to Claude Code"
+    Ordered by usefulness (highest-value artifact first), capped at 6
+    so the row stays scannable. The cap is intentionally higher than
+    earlier so a per-paper download/analysis turn surfaces one button
+    per paper.
     """
     state = session.state
-    scope_brief = state.get("scope_brief") or {}
-    has_scope = isinstance(scope_brief, dict) and bool(scope_brief.get("pill"))
-    has_papers = bool(state.get("papers") or state.get("found_papers"))
-    has_analyses = bool(state.get("analyses"))
-    has_instructions = bool(state.get("instructions_md"))
-
     actions: list[dict] = []
-    if has_instructions:
+
+    # Build a slug→title map once so PDF / analysis labels show paper
+    # titles instead of "240607822". paper_records is populated by
+    # write_instructions; found_papers has every searched paper with
+    # arxiv_id/title. Fall back to slug if nothing maps.
+    slug_to_title: dict[str, str] = {}
+    paper_records = state.get("paper_records") or []
+    if isinstance(paper_records, list):
+        for rec in paper_records:
+            if isinstance(rec, dict):
+                s = (rec.get("slug") or "").strip()
+                t = (rec.get("title") or "").strip()
+                if s and t:
+                    slug_to_title[s] = t
+    # Cover papers downloaded this turn but not yet in paper_records.
+    # `paper_texts` is keyed by slug; titles aren't there, so we cross-
+    # reference found_papers (whose arxiv_id squashed to digits matches
+    # the slug — see _slug() in exploration_tools.py).
+    found_papers = state.get("found_papers") or []
+    if isinstance(found_papers, list):
+        for fp in found_papers:
+            if not isinstance(fp, dict):
+                continue
+            aid = (fp.get("arxiv_id") or "").replace(".", "").replace("/", "").lower()
+            title = (fp.get("title") or "").strip()
+            if aid and title and aid not in slug_to_title:
+                slug_to_title[aid] = title
+
+    def _label_for_slug(slug: str, prefix: str, max_chars: int = 50) -> str:
+        title = slug_to_title.get(slug, "").strip()
+        if title:
+            short = title if len(title) <= max_chars else title[: max_chars - 1] + "…"
+            return f"{prefix} {short}"
+        return f"{prefix} {slug[:40]}"
+
+    # 1. instructions.md — the master plan, always top
+    if state.get("instructions_md"):
         actions.append({
             "label": "Open instructions.md",
-            "command": "[DIRECT:exploration] Open .noteweave/instructions.md and summarize the plan.",
-            "hint": "View the master experimental plan",
-        })
-    elif has_analyses:
-        actions.append({
-            "label": "Generate plan",
-            "command": "[DIRECT:exploration] Generate the master instructions.md from the existing analyses.",
-            "hint": "Synthesize all analyses into one actionable plan",
-        })
-    elif has_papers:
-        actions.append({
-            "label": "Read top 3 papers",
-            "command": "[DIRECT:exploration] Download and read the top 3 papers from found_papers, then run deep_analysis_batch on all of them.",
-            "hint": "Skim the most relevant papers (balanced)",
-        })
-        actions.append({
-            "label": "Deep analysis on top 5",
-            "command": "[DIRECT:exploration] Download and read the top 5 papers from found_papers, then run deep_analysis_batch (E3) on all 5.",
-            "hint": "Most thorough — full E3 critique per paper",
-        })
-    elif has_scope:
-        actions.append({
-            "label": "Start Exploration",
-            "command": "[DIRECT:exploration] Execute the scope brief.",
-            "hint": "Search papers using the brief we just finalized",
+            "path": ".noteweave/instructions.md",
+            "hint": "Master experimental plan",
         })
 
-    if not actions:
+    # 2. Exploration summary — the agent's per-turn overview. Placed
+    #    HIGH (above per-paper buttons) so a 5-PDF turn can't push it
+    #    off the cap. Always written by exploration's _save_stage_context.
+    if state.get("papers") or state.get("found_papers") or state.get("analyses"):
+        actions.append({
+            "label": "Open exploration summary",
+            "path": ".noteweave/context_exploration.md",
+            "hint": "What the agent saw + did this turn",
+        })
+
+    # 3. papers_found.md — full list with abstracts. Useful even when
+    #    analyses ran (lets the user pick more papers to dig into).
+    if state.get("papers") or state.get("found_papers"):
+        actions.append({
+            "label": "Open papers_found.md",
+            "path": ".noteweave/papers_found.md",
+            "hint": "Full list of papers from this search (with abstracts)",
+        })
+
+    # 4. Per-paper analyses (one button per paper). Analysis is the
+    #    richest artifact per paper, so it gets the entry.
+    analyses = state.get("analyses") or {}
+    analysed_slugs: set[str] = set()
+    if isinstance(analyses, dict) and analyses:
+        for slug in analyses.keys():
+            analysed_slugs.add(slug)
+            actions.append({
+                "label": _label_for_slug(slug, "📄 Analysis:"),
+                "path": f".noteweave/papers/{slug}/analysis.md",
+                "hint": "Deep E3 critique for this paper",
+            })
+
+    # 5. PDFs downloaded this turn — one button per paper, EXCEPT when
+    #    we already added an analysis button for the same slug (analysis
+    #    is the better entry; user can open the PDF from its sibling
+    #    folder in the file tree).
+    paper_texts = state.get("paper_texts") or {}
+    if isinstance(paper_texts, dict):
+        for slug in paper_texts.keys():
+            if slug in analysed_slugs:
+                continue
+            actions.append({
+                "label": _label_for_slug(slug, "📑 PDF:"),
+                "path": f".noteweave/papers/{slug}/paper.pdf",
+                "hint": "Downloaded paper PDF",
+            })
+
+    # Dedupe by path (defensive — multiple state-keys can point at the
+    # same artifact) and cap. 8 fits a typical thorough turn (instructions
+    # + summary + papers_found + 5 per-paper buttons) without pushing
+    # the overview entries off.
+    seen_paths: set[str] = set()
+    deduped: list[dict] = []
+    for a in actions:
+        p = a.get("path", "")
+        if p in seen_paths:
+            continue
+        seen_paths.add(p)
+        deduped.append(a)
+    deduped = deduped[:8]
+    if not deduped:
         return
-    await session.send_suggested_actions("pipeline", actions)
+    await session.send_suggested_actions("pipeline", deduped)
 
 
 def _build_history_context(session: Session, message: str) -> dict:
@@ -303,13 +368,10 @@ async def run_pipeline(session: Session, first_message: str) -> None:
             log.error("pipeline.agent_error", error=str(result.error)[:500])
             await session.send_error(SAFE_USER_ERROR_MESSAGE)
         else:
-            # Emit CTA buttons based on the session state we ended in.
-            # The user can click these to continue without typing a
-            # follow-up like "now generate the plan".
-            try:
-                await _emit_suggested_actions(session)
-            except Exception as e:
-                log.warning("pipeline.suggested_actions_failed", error=str(e))
+            # End-of-turn CTA batch removed — inline file-shortcut CTAs
+            # (session.py::_maybe_emit_inline_file_cta) fire right after
+            # each successful write, so the end-of-turn block was just
+            # restating the same buttons one more time.
             await session.send_done("Complete.")
 
     except asyncio.CancelledError:

@@ -29,6 +29,49 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
+# Title resolution helper — used by download_and_read so the UI never
+# shows a bare arxiv_id ("Downloading and reading: 2406.07822...") when
+# the title can be resolved.
+#
+# found_papers in session.state is per-pipeline-turn, so cross-turn ID
+# references (model reads .noteweave/papers_found.md from a previous
+# turn, then downloads by arxiv_id) always missed the in-memory lookup.
+# Fall back to the local Elasticsearch `arxiv_papers` index — same one
+# search_papers_v2 enriches against — which holds title metadata for
+# all arXiv papers the local index has ingested.
+# ---------------------------------------------------------------------------
+
+def _lookup_title_in_es(arxiv_id: str) -> str:
+    """Resolve an arxiv_id → paper title via the local ES `arxiv_papers`
+    index. Returns "" on miss or any failure (ES down, package missing,
+    index empty). Cheap (single _get by _id)."""
+    aid = (arxiv_id or "").strip()
+    if not aid:
+        return ""
+    try:
+        from services.search.fusion.providers.arxiv import _get_client
+        client = _get_client()
+        if not client:
+            return ""
+        # Try the raw id first, then the versionless form (2406.07822v1 → 2406.07822).
+        candidates = [aid]
+        if "v" in aid:
+            candidates.append(aid.split("v", 1)[0])
+        for cand in candidates:
+            try:
+                doc = client.get(index="arxiv_papers", id=cand, source_includes=["title"])
+                title = (doc.get("_source") or {}).get("title") or ""
+                title = " ".join(title.split())  # collapse whitespace
+                if title:
+                    return title
+            except Exception:
+                continue
+    except Exception as e:  # noqa: BLE001
+        logger.debug("ES title lookup failed for %s: %s", aid, e)
+    return ""
+
+
+# ---------------------------------------------------------------------------
 # search_papers — fusion across all 12 providers, pill-routed
 # ---------------------------------------------------------------------------
 
@@ -294,8 +337,40 @@ def download_and_read_tool(agent_name: str) -> Tool:
         if not (title or arxiv_id or doi or pdf_url or url):
             return "Error: provide at least one of title/arxiv_id/doi/pdf_url/url."
 
+        # Resolve the human-readable title BEFORE streaming the status so the
+        # UI never shows "Downloading and reading: 2401.12345…" when we can
+        # find the real title. Resolution order:
+        #   1. title arg if the model passed one
+        #   2. session.state["found_papers"] keyed by arxiv_id / doi
+        #   3. local Elasticsearch `arxiv_papers` index (covers papers from
+        #      previous sessions that the model picked off
+        #      `.noteweave/papers_found.md` — found_papers is per-pipeline-turn,
+        #      so cross-turn ID-only refs always missed before)
+        # Last resort: show "arxiv:<id>" / "doi:<id>" instead of a bare number.
+        found_papers = session.state.get("found_papers", []) or []
+        display_title = title.strip() if title else ""
+        if not display_title:
+            for fp in found_papers:
+                if doi and (fp.get("doi") or "").strip().lower() == doi.strip().lower():
+                    display_title = fp.get("title") or ""
+                    break
+                if arxiv_id and fp.get("arxiv_id") == arxiv_id:
+                    display_title = fp.get("title") or ""
+                    break
+
+        if not display_title and arxiv_id:
+            display_title = _lookup_title_in_es(arxiv_id)
+
+        if not display_title:
+            if arxiv_id:
+                display_title = f"arxiv:{arxiv_id}"
+            elif doi:
+                display_title = f"doi:{doi}"
+            else:
+                display_title = url or pdf_url or "(unknown paper)"
+
         await session.send_stream(
-            agent_name, f"\nDownloading and reading: {title or doi or arxiv_id}...\n"
+            agent_name, f"\nDownloading and reading: {display_title}...\n"
         )
 
         from services.search.models import Paper, PaperRecord
@@ -306,7 +381,7 @@ def download_and_read_tool(agent_name: str) -> Tool:
         # DOI > arxiv_id > title-fuzzy. Accept external args as a fallback
         # for hand-typed queries.
         paper = None
-        found = session.state.get("found_papers", [])
+        found = found_papers
 
         def _norm(s: str) -> str:
             return " ".join((s or "").lower().split())
@@ -359,9 +434,42 @@ def download_and_read_tool(agent_name: str) -> Tool:
                 paper = _as_paper(best[1], default_title=title)
 
         if paper is None:
-            # Nothing in session state — build a bare Paper from args. The
-            # DownloadManager still tries pdf_url first, then arXiv/DOI
-            # title-search fallbacks.
+            # If we have a populated found_papers list and nothing matched,
+            # the model is hallucinating — refuse rather than letting
+            # DownloadManager chase a fake arxiv_id/title. Surface the real
+            # top candidates so the model can retry with a valid pick.
+            if found:
+                top = found[:10]
+                lines = [
+                    "Error: no paper in found_papers matches the given "
+                    f"title/arxiv_id/doi (title={title!r}, arxiv_id={arxiv_id!r}, doi={doi!r}).",
+                    "Pick one of these exact entries instead:",
+                ]
+                for i, fp in enumerate(top, 1):
+                    t = fp.get("title", "Untitled")
+                    ax = fp.get("arxiv_id") or ""
+                    d = fp.get("doi") or ""
+                    ident = f" arxiv_id={ax}" if ax else (f" doi={d}" if d else "")
+                    lines.append(f"  {i}. {t}{ident}")
+                return "\n".join(lines)
+
+            # found_papers is empty (hand-typed query, no prior search) —
+            # allow the bare-args path. DownloadManager still tries pdf_url
+            # first, then arXiv/DOI title-search fallbacks. We do a cheap
+            # sanity check on arxiv_id format to catch obvious placeholders
+            # like 2401.00001 that the model invents.
+            if arxiv_id:
+                ax_clean = arxiv_id.strip()
+                # Reject the .0000N pattern (real arxiv IDs start at .00001
+                # of a month but for 24xx.xxxxx forms the suffix is 5 digits
+                # and effectively never the literal placeholder string).
+                if re.fullmatch(r"\d{4}\.0{4}\d", ax_clean):
+                    return (
+                        f"Error: arxiv_id {arxiv_id!r} looks like a placeholder, "
+                        "not a real ID. Search for the paper first via "
+                        "search_papers_v2 and use the arxiv_id it returns."
+                    )
+
             paper = Paper(
                 paper_id=arxiv_id or doi or title or (pdf_url or url) or "unknown",
                 title=title or (doi or arxiv_id or ""),
@@ -383,6 +491,25 @@ def download_and_read_tool(agent_name: str) -> Tool:
         except Exception as e:
             logger.exception("Download failed for %s", title)
             return f"Error downloading paper: {e}"
+
+        # If we streamed an ID-shaped placeholder earlier ("arxiv:2406.07822"
+        # or "2406.07822") but the download manager has now resolved the
+        # real paper title (e.g. via arXiv API metadata), emit a follow-up
+        # stream so the UI shows the human-readable name. Skip when our
+        # original display_title already was the real title.
+        real_title = " ".join((record.title or "").split())
+        placeholder_shapes = {display_title, display_title.replace("arxiv:", ""),
+                              display_title.replace("doi:", "")}
+        if real_title and real_title not in placeholder_shapes and (
+            display_title.startswith("arxiv:")
+            or display_title.startswith("doi:")
+            or display_title == arxiv_id
+            or display_title == doi
+            or display_title == (url or pdf_url)
+        ):
+            await session.send_stream(
+                agent_name, f"  → {real_title}\n"
+            )
 
         if not record.pdf_downloaded:
             return f"Could not download PDF for: {title}"
@@ -474,14 +601,49 @@ def download_and_read_tool(agent_name: str) -> Tool:
         # tokens of dead weight in `thorough` mode.
         abstract = (record.abstract or "").strip()
         abstract_preview = (abstract[:400] + "…") if len(abstract) > 400 else abstract
-        return (
-            f"Downloaded: {record.title}\n"
-            f"Slug: {record.slug} | Pages: {num_pages} | Chars: {char_count}\n"
-            f"{f'Abstract: {abstract_preview}' if abstract_preview else ''}\n\n"
+
+        # Pick the best title we have for downstream use. record.title is
+        # often the bare arxiv_id when DownloadManager fell back to that —
+        # prefer the human-readable display_title (from ES / found_papers)
+        # in that case so the agent's reply uses real names, not IDs.
+        rec_title = (record.title or "").strip()
+        looks_like_id = bool(re.fullmatch(r"\d{4}\.\d{4,5}(?:v\d+)?", rec_title)) or rec_title.startswith("arxiv:")
+        # Prefer the human-readable display_title (from ES / found_papers)
+        # when record.title is just an arxiv_id. display_title may itself
+        # be an "arxiv:<id>" placeholder; only swap if it's a real title.
+        display_is_real = display_title and not display_title.startswith("arxiv:") and not display_title.startswith("doi:") and display_title != record.arxiv_id
+        best_title = display_title if (looks_like_id and display_is_real) else rec_title
+
+        # Build a canonical paper link so the LLM can hyperlink it in its
+        # reply to the user. Priority: arxiv > doi > raw url.
+        paper_link = ""
+        if record.arxiv_id:
+            paper_link = f"https://arxiv.org/abs/{record.arxiv_id}"
+        elif record.doi:
+            paper_link = f"https://doi.org/{record.doi}"
+        elif url:
+            paper_link = url
+
+        lines = [
+            f"Downloaded: {best_title}",
+            f"Slug: {record.slug} | Pages: {num_pages} | Chars: {char_count}",
+        ]
+        if paper_link:
+            lines.append(f"Link: {paper_link}")
+        if abstract_preview:
+            lines.append(f"Abstract: {abstract_preview}")
+        lines.append("")
+        lines.append(
             f"Full text stored in session under slug `{record.slug}`. "
-            f"Call `deep_analysis(title=\"{record.title}\")` (or pass the slug) "
+            f"Call `deep_analysis(title=\"{best_title}\")` (or pass the slug) "
             f"to run the critic — it will load the text from session state."
         )
+        if paper_link:
+            lines.append(
+                f"When citing this paper to the user, hyperlink it as "
+                f"`[{best_title}]({paper_link})` — never reference the slug or bare arxiv id."
+            )
+        return "\n".join(lines)
 
     return Tool(
         name="download_and_read",
@@ -1591,23 +1753,41 @@ def search_papers_v2_tool(agent_name: str) -> Tool:
         top_venues = sorted(by_venue.items(), key=lambda kv: -kv[1])[:6]
         lines.append("Venues: " + ", ".join(f"{k}={v}" for k, v in top_venues))
         lines.append("")
+        # Inline guidance for the LLM: each paper row now carries an
+        # external URL (arxiv abs / doi). When the model summarizes papers
+        # to the user it MUST hyperlink the title to this URL — otherwise
+        # users see prose with no clickable references.
+        lines.append(
+            "Format for citing these papers in your reply: "
+            "`[Title](external_url)` — use the `url:` field from each row. "
+            "Never paste a bare arxiv id or doi as the visible text."
+        )
+        lines.append("")
         for i, d in enumerate(shortlist, 1):
             slug = _slug(d)
             year = d.get("year") or "?"
             venue = d.get("venue") or "?"
-            aid = f", arxiv:{d['arxiv_id']}" if d.get("arxiv_id") else ""
-            doi = f", doi:{d['doi']}" if d.get("doi") and not aid else ""
             authors_blurb = ""
             if d.get("authors"):
                 first = d["authors"][0]
                 more = " et al." if len(d["authors"]) > 1 else ""
                 authors_blurb = f" — {first}{more}"
+            # External URL the agent should hyperlink the title to.
+            # Priority: arxiv abs > doi.org > raw url field.
+            ext_url = ""
+            if d.get("arxiv_id"):
+                ext_url = f"https://arxiv.org/abs/{d['arxiv_id']}"
+            elif d.get("doi"):
+                ext_url = f"https://doi.org/{d['doi']}"
+            elif d.get("url"):
+                ext_url = d["url"]
             # Longer abstract preview (was 150 chars) so the agent has
             # enough signal to triage. The full abstract is in
             # papers_found.md.
             abstract_preview = (d.get("abstract") or "")[:400].replace("\n", " ")
-            link = f" ([details](.noteweave/papers_found.md#paper-{slug}))"
-            lines.append(f"**{i}.** [{venue}] {d.get('title', '')} ({year}{aid}{doi}){authors_blurb}{link}")
+            details_link = f" ([details](.noteweave/papers_found.md#paper-{slug}))"
+            url_field = f" url:{ext_url}" if ext_url else ""
+            lines.append(f"**{i}.** [{venue}] {d.get('title', '')} ({year}){authors_blurb}{details_link}{url_field}")
             if abstract_preview:
                 lines.append(f"    {abstract_preview}…")
 

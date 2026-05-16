@@ -43,7 +43,12 @@ export function HealthPill() {
     };
   }, []);
 
-  const label = state === "loading" ? "Checking…" : state === "live" ? "Live" : "Down";
+  const label =
+    state === "loading"
+      ? "Checking status…"
+      : state === "live"
+        ? "All Noteweave systems are online"
+        : "Noteweave systems are offline";
   const tone =
     state === "live"
       ? "text-emerald-600"

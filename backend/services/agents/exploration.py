@@ -137,7 +137,45 @@ class ExplorationAgent(ReACTAgent):
                 f"backend writes context_exploration.md automatically after you "
                 f"return. Calling write_file yourself duplicates the work and "
                 f"duplicates the answer in the UI.\n"
-                f"- Never restate the same paper list twice in one response."
+                f"- Never restate the same paper list twice in one response.\n"
+                f"\n"
+                f"CRITICAL — match your reply to what you ACTUALLY did this turn "
+                f"(depth='{scope.get('depth')}'):\n"
+                f"- On `quick_scan`: you ONLY ran search_papers. There is no "
+                f"  instructions.md. There are no per-paper analyses. There is "
+                f"  no .noteweave/papers/<slug>/ subdir for this turn. Your "
+                f"  reply must say so. DO NOT write a 'What's ready for you' "
+                f"  block listing instructions.md or per-paper analyses on a "
+                f"  quick_scan turn — those files do not exist. The right "
+                f"  reply is a short paper list + an offer to dig deeper "
+                f"  (\"want me to download and analyze the top 3?\").\n"
+                f"- On `thorough` / `E3_on_top_papers`: only claim "
+                f"  instructions.md exists if you called `write_instructions` "
+                f"  this turn AND saw the success observation. Only claim "
+                f"  per-paper analyses exist for papers that returned a "
+                f"  successful `deep_analysis` (or `deep_analysis_batch`) "
+                f"  observation. Do NOT pre-announce files that you only "
+                f"  intend to write.\n"
+                f"- If you need to mention a file path, first scan the "
+                f"  `# Current Workspace` block in the system prompt — if the "
+                f"  path is not listed there AND no tool call this turn just "
+                f"  produced it, do not mention it.\n"
+                f"\n"
+                f"PAPER REFERENCES — always hyperlink, never show bare IDs:\n"
+                f"- Every time you mention a paper in your reply (search "
+                f"  results list, post-download summary, analysis recap), "
+                f"  format it as a markdown link: `[Paper Title](URL)`.\n"
+                f"- URL priority: arxiv (https://arxiv.org/abs/<id>) > "
+                f"  doi (https://doi.org/<doi>) > the paper's url field. "
+                f"  Use whichever is in the search result for that paper.\n"
+                f"- NEVER write a bare arxiv id like `2406.07822` or "
+                f"  `2412.16829` as the visible text — readers see digits, "
+                f"  not a paper. If you only have an id and somehow no title "
+                f"  (rare), at minimum render it as `[arxiv:2406.07822](https://arxiv.org/abs/2406.07822)`.\n"
+                f"- For papers analyzed deeply this turn, the local analysis "
+                f"  lives at `.noteweave/papers/<slug>/analysis.md` — feel "
+                f"  free to add a parenthetical `(see .noteweave/papers/<slug>/analysis.md)` "
+                f"  after the link so the user can jump to your critique."
             )
 
         # Inject existing state summary
@@ -156,6 +194,26 @@ class ExplorationAgent(ReACTAgent):
 
         if state_summary_parts:
             task += "\n\nCurrent session state:\n" + "\n".join(f"  - {s}" for s in state_summary_parts)
+
+        # Inline the actual found_papers list when the task references it.
+        # Without this, the model invents titles/arxiv IDs that look plausible
+        # for the topic but aren't in our search results — `download_and_read`
+        # then 404s or, worse, accepts a hallucinated arxiv_id like 2401.00001
+        # and writes a stub.
+        if found and ("found_papers" in task.lower() or "top " in task.lower()):
+            top = found[:10]
+            lines = ["\n\nfound_papers (exact list — pick titles/arxiv_ids ONLY from here):"]
+            for i, fp in enumerate(top, 1):
+                title = fp.get("title", "Untitled")
+                ax = fp.get("arxiv_id") or ""
+                doi = fp.get("doi") or ""
+                ident = f" arxiv_id={ax}" if ax else (f" doi={doi}" if doi else "")
+                lines.append(f"  {i}. {title}{ident}")
+            lines.append(
+                "Do NOT invent arxiv IDs or titles. If a paper isn't in this list, "
+                "say so instead of guessing."
+            )
+            task += "\n".join(lines)
 
         result = await super().run(task, context)
 
