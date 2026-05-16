@@ -433,16 +433,21 @@ def download_and_read_tool(agent_name: str) -> Tool:
             if best and best[0] >= 0.75:
                 paper = _as_paper(best[1], default_title=title)
 
+        # Explicit identifier = caller-supplied arxiv_id / doi / pdf_url / url.
+        # When present, the user (or the model relaying a user-typed URL)
+        # is naming a specific paper, so we should fetch it directly even
+        # if it isn't in found_papers. Only a bare `title` arg is treated
+        # as hallucination-risk and gated on found_papers membership.
+        has_explicit_id = bool(arxiv_id or doi or pdf_url or url)
+
         if paper is None:
-            # If we have a populated found_papers list and nothing matched,
-            # the model is hallucinating — refuse rather than letting
-            # DownloadManager chase a fake arxiv_id/title. Surface the real
-            # top candidates so the model can retry with a valid pick.
-            if found:
+            # Bare title with a populated found_papers list and no fuzzy hit
+            # ≥0.75 → model is hallucinating. Refuse and surface candidates.
+            if found and not has_explicit_id:
                 top = found[:10]
                 lines = [
                     "Error: no paper in found_papers matches the given "
-                    f"title/arxiv_id/doi (title={title!r}, arxiv_id={arxiv_id!r}, doi={doi!r}).",
+                    f"title (title={title!r}).",
                     "Pick one of these exact entries instead:",
                 ]
                 for i, fp in enumerate(top, 1):
@@ -453,11 +458,11 @@ def download_and_read_tool(agent_name: str) -> Tool:
                     lines.append(f"  {i}. {t}{ident}")
                 return "\n".join(lines)
 
-            # found_papers is empty (hand-typed query, no prior search) —
-            # allow the bare-args path. DownloadManager still tries pdf_url
-            # first, then arXiv/DOI title-search fallbacks. We do a cheap
-            # sanity check on arxiv_id format to catch obvious placeholders
-            # like 2401.00001 that the model invents.
+            # Explicit identifier path (or no prior search at all) — allow
+            # bare-args download. DownloadManager tries pdf_url first, then
+            # arXiv/DOI title-search fallbacks. Cheap sanity check on
+            # arxiv_id format to catch obvious placeholders like 2401.00001
+            # that the model invents.
             if arxiv_id:
                 ax_clean = arxiv_id.strip()
                 # Reject the .0000N pattern (real arxiv IDs start at .00001

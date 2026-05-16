@@ -382,13 +382,29 @@ class RedisSession(BaseSession):
                        self.session_id, tool, t)
         return ""
 
-    async def _maybe_emit_inline_file_cta(self, tool: str, obs: str) -> None:
-        """If the just-observed tool was a successful write, emit a CTA
-        button for the written file so the user can open it instantly.
+    # Debounce window for inline file CTAs. If the agent rewrites the same
+    # path within this window (e.g. papers_found.md across three searches),
+    # the pending CTA is cancelled and a fresh one is scheduled — so the
+    # user sees exactly ONE button per file, emitted only after the agent
+    # stops writing to it.
+    _INLINE_CTA_DEBOUNCE_S = 3.0
 
-        Skips internal/machine files (context_*.md, metadata.json) — the
-        end-of-turn batch surfaces the curated set; this is just for
-        immediate access to user-facing artifacts as they land.
+    async def _maybe_emit_inline_file_cta(self, tool: str, obs: str) -> None:
+        """Schedule a debounced CTA emission for the just-written file.
+
+        Behaviour:
+          • Each successful write_file / write_file_binary on a user-facing
+            path schedules a 3s-delayed CTA emission.
+          • A second write to the same path within the window cancels the
+            pending task and reschedules — so only the LAST write fires
+            the CTA. This stops a 3-search turn from showing 3 duplicate
+            "papers_found.md" buttons.
+          • Once the CTA fires for a path, that path is marked as
+            already-emitted; future writes to it in the same session are
+            silent. (User can still re-click the original button to get
+            the latest content on disk.)
+
+        Skips internal/machine files (context_*.md, metadata.json).
         """
         if tool not in ("write_file", "write_file_binary"):
             return
@@ -399,12 +415,6 @@ class RedisSession(BaseSession):
             return
         if '"success":true' not in obs and '"success": true' not in obs:
             return
-        logger.info("[worker:%s] inline_file_cta firing for tool=%s path=%s",
-                    self.session_id, tool, getattr(self, "_last_write_path", ""))
-        # The path lives in the most recent pending-action payload. The
-        # store cleared it just before this call, so we have to peek the
-        # session.state's last_write_path that send_action stamped, OR
-        # parse from the published action. Stamping is cleaner:
         path = getattr(self, "_last_write_path", "")
         if not path:
             return
@@ -421,26 +431,113 @@ class RedisSession(BaseSession):
         )
         if any(p in path for p in skip_patterns):
             return
-        # Pick a label that names the file nicely.
+
+        # Lazy-init per-session state.
+        if not hasattr(self, "_inline_cta_emitted"):
+            self._inline_cta_emitted: set[str] = set()
+        if not hasattr(self, "_inline_cta_pending"):
+            self._inline_cta_pending: dict[str, "asyncio.Task"] = {}
+
+        # Already emitted earlier in this session — don't re-emit, even
+        # if a fresh write came in. (User can re-click the original
+        # button; clicks always open the latest content on disk.)
+        if path in self._inline_cta_emitted:
+            return
+
+        # Cancel any pending debounced emit for this path — the new write
+        # restarts the clock.
+        pending = self._inline_cta_pending.get(path)
+        if pending is not None and not pending.done():
+            pending.cancel()
+
+        logger.info(
+            "[worker:%s] inline_file_cta scheduled (debounce=%ss) for tool=%s path=%s",
+            self.session_id, self._INLINE_CTA_DEBOUNCE_S, tool, path,
+        )
+
+        async def _emit_after_debounce() -> None:
+            try:
+                await asyncio.sleep(self._INLINE_CTA_DEBOUNCE_S)
+            except asyncio.CancelledError:
+                return
+            # Re-check the already-emitted set in case another path-write
+            # races us during the sleep window.
+            if path in self._inline_cta_emitted:
+                return
+            self._inline_cta_emitted.add(path)
+            self._inline_cta_pending.pop(path, None)
+            label = self._cta_label_for_path(path)
+            logger.info(
+                "[worker:%s] inline_file_cta firing label=%r path=%s",
+                self.session_id, label, path,
+            )
+            try:
+                await self.send_suggested_actions("inline", [{
+                    "label": label,
+                    "path": path,
+                    "hint": path,
+                }])
+            except Exception as e:
+                logger.warning("inline_file_cta emit failed: %s", e)
+
+        task = asyncio.create_task(_emit_after_debounce())
+        self._inline_cta_pending[path] = task
+
+    def _cta_label_for_path(self, path: str) -> str:
+        """Map a workspace-relative path to a user-facing CTA label.
+
+        Resolved titles (from session state) preferred over slugs so the
+        button reads "Read analysis: AlignUI" instead of
+        "Read analysis: alignui_a_method_for_designing_…".
+        """
+        def _title_for_slug(slug: str) -> str:
+            try:
+                state = getattr(self, "state", None) or {}
+                records = state.get("paper_records") or []
+                for rec in records:
+                    if isinstance(rec, dict) and rec.get("slug") == slug:
+                        t = (rec.get("title") or "").strip()
+                        if t:
+                            return t
+                found = state.get("found_papers") or []
+                for fp in found:
+                    if not isinstance(fp, dict):
+                        continue
+                    aid = (fp.get("arxiv_id") or "").replace(".", "").replace("/", "").lower()
+                    if aid == slug:
+                        t = (fp.get("title") or "").strip()
+                        if t:
+                            return t
+            except Exception:
+                pass
+            return ""
+
+        def _shorten(s: str, n: int = 55) -> str:
+            s = " ".join((s or "").split())
+            return s if len(s) <= n else s[: n - 1] + "…"
+
         if path.endswith("instructions.md"):
-            label = "Open instructions.md"
-        elif "/papers/" in path and path.endswith("/analysis.md"):
-            label = "📄 Open analysis"
-        elif "/papers/" in path and path.endswith("/paper.pdf"):
-            label = "📑 Open PDF"
-        elif path.endswith("papers_found.md"):
-            label = "Open papers_found.md"
-        elif path.endswith("context_exploration.md"):
-            label = "Open exploration summary"
-        else:
-            # Generic — show the trailing filename.
-            from pathlib import PurePath
-            label = f"Open {PurePath(path).name}"
-        await self.send_suggested_actions("inline", [{
-            "label": label,
-            "path": path,
-            "hint": path,
-        }])
+            return "📋 View the experimental plan"
+        if path.endswith("deep-analysis.md") and "/papers/" not in path:
+            return "🧪 Open the combined analysis of all papers"
+        if "/papers/" in path and path.endswith("/analysis.md"):
+            slug = path.rsplit("/papers/", 1)[-1].split("/", 1)[0]
+            t = _title_for_slug(slug)
+            return f"📄 Read analysis: {_shorten(t)}" if t else "📄 Read the paper analysis"
+        if "/papers/" in path and path.endswith("/paper.pdf"):
+            slug = path.rsplit("/papers/", 1)[-1].split("/", 1)[0]
+            t = _title_for_slug(slug)
+            return f"📑 Open paper: {_shorten(t)}" if t else "📑 Open the downloaded paper"
+        if path.endswith("papers_found.md"):
+            try:
+                n = len(getattr(self, "state", {}).get("found_papers") or [])
+            except Exception:
+                n = 0
+            return f"🔎 View the {n} papers I found" if n else "🔎 View the papers I found"
+        if path.endswith("context_exploration.md"):
+            return "📓 See what I did this turn"
+        from pathlib import PurePath
+        return f"📎 Open {PurePath(path).name}"
 
     async def wait_user_answer(self, timeout: float = 0) -> str:
         logger.debug("[worker:%s] Waiting for user answer (timeout=%s)",

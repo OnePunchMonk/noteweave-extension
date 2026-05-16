@@ -82,7 +82,7 @@ def exploration_handoff_brief(state: dict) -> str:
             lines.append(f"   • {t[:100]}")
     if instructions:
         lines.append(f"- Experimental plan: generated ({len(instructions)} chars at `.noteweave/instructions.md`)")
-    lines.append("- Full detail on disk: `.noteweave/context_exploration.md`, `.noteweave/analysis.md`, `.noteweave/papers/<slug>/analysis.md`")
+    lines.append("- Full detail on disk: `.noteweave/context_exploration.md`, `.noteweave/deep-analysis.md` (cross-paper synthesis), `.noteweave/papers/<slug>/analysis.md` (per-paper)")
     return "\n".join(lines)
 
 
