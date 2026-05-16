@@ -63,7 +63,15 @@ case "$MODE" in
     # can `curl -sL https://noteweave.io/downloads/noteweave-latest.vsix`.
     # Picks the highest semver-sorted .vsix in ../extension/ (so we don't have
     # to hand-edit a version string every time we publish).
-    LATEST_VSIX=$(ls -1 ../extension/noteweave-*.vsix 2>/dev/null | sort -V | tail -n 1 || true)
+    #
+    # IMPORTANT: exclude any *-dev*.vsix (built with localhost defaults for
+    # internal testing). `sort -V` ranks `0.3.3-dev` ABOVE `0.3.3`, so without
+    # this filter a stray dev VSIX would get published to prod's
+    # /downloads/noteweave-latest.vsix and Cursor/Windsurf users would install
+    # the broken-against-prod build. Mirrors the --local branch.
+    LATEST_VSIX=$(ls -1 ../extension/noteweave-*.vsix 2>/dev/null \
+                  | grep -v -- '-dev' \
+                  | sort -V | tail -n 1 || true)
     if [[ -n "${LATEST_VSIX:-}" ]]; then
       mkdir -p "$DIST_DIR/downloads"
       cp "$LATEST_VSIX" "$DIST_DIR/downloads/noteweave-latest.vsix"
