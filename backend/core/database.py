@@ -18,7 +18,7 @@ from core.config import get_settings
 _pool: asyncpg.Pool | None = None
 
 PLAN_LIMITS = {
-    "free": 100_000,
+    "free": 220_000,
     "pro": 1_000_000,
     "team": 5_000_000,
 }

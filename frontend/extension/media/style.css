@@ -5133,6 +5133,18 @@ body[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
     flex-shrink: 0;
 }
 
+.welcome-greeting {
+    font-family: var(--font);
+    font-size: 22px;
+    font-weight: 600;
+    color: var(--text);
+    letter-spacing: -0.4px;
+    line-height: 1.3;
+    text-align: center;
+    margin-top: 18px;
+    opacity: 0.95;
+}
+
 .welcome-title {
     font-family: var(--font);
     font-size: 18px;

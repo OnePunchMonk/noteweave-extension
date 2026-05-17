@@ -128,7 +128,7 @@ async def signup(req: SignupRequest, request: Request):
                                   email_code, email_code_expires, plan, tokens_used, tokens_limit)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)""",
             uuid.UUID(str(uuid.uuid4())), req.email, pw_hash, req.name, "email",
-            code, code_expires, "free", 0, 100_000,
+            code, code_expires, "free", 0, 220_000,
         )
 
     await send_verification_email(req.email, code)
@@ -329,7 +329,7 @@ async def google_auth(req: GoogleAuthRequest):
                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                    RETURNING *""",
                 uuid.UUID(user_id), info["email"], info["google_id"], info["name"],
-                info["avatar_url"], "google", True, "free", 0, 100_000,
+                info["avatar_url"], "google", True, "free", 0, 220_000,
                 claimed_org, claimed_org or "", False,
             )
         user = dict(row)
@@ -348,7 +348,7 @@ async def google_auth(req: GoogleAuthRequest):
         "needs_onboarding": not bool(user.get("claimed_org") or user.get("organization")),
         "org_verified": bool(user.get("org_verified")),
         "claimed_org": user.get("claimed_org") or user.get("organization") or None,
-        "tokens_limit": user.get("tokens_limit", 100_000),
+        "tokens_limit": user.get("tokens_limit", 220_000),
     }
 
 

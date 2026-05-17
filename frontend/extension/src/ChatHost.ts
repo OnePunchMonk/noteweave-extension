@@ -85,8 +85,8 @@ export class ChatHost {
         try { this._onDispose?.(); } catch { /* noop */ }
     }
 
-    private _postAuthState(authenticated: boolean): void {
-      this._postToWebview({ type: 'auth_state', authenticated });
+    private _postAuthState(authenticated: boolean, userName?: string | null): void {
+      this._postToWebview({ type: 'auth_state', authenticated, userName: userName || null });
     }
 
     private _byokApiBase(): string {
@@ -790,23 +790,12 @@ export class ChatHost {
                 case 'ready': {
                     await this._loadPersistedSessionId();
                   await this._loadPersistedInstanceId();
-                    const hadPersistedSession = Boolean(this._sessionId);
                   this._webviewReady = true;
                   this._flushPendingWebviewMessages();
                     let token: string | null = await this._getToken() || null;
                     if (token) {
                     this._postAuthState(true);
                         await this._initClient();
-                        // Don't auto-restore — ask the user first. Replaying a
-                        // previous session's buffered messages re-executes
-                        // client-side tools (write_file, run_code, …) which can
-                        // crash the extension host.
-                        if (hadPersistedSession && this.client) {
-                            this._postToWebview({
-                                type: 'session_choice_needed',
-                                sessionId: this._sessionId,
-                            });
-                        }
                     } else {
                     this._postAuthState(false);
                     this._postToWebview({ type: 'needs_login', message: 'Login to start using Noteweave.' });
@@ -1151,8 +1140,18 @@ export class ChatHost {
                         this.client = undefined;
                         this._sessionId = `ext_${Date.now()}`;
                         await this._persistSessionId(this._sessionId);
-                        this._postAuthState(true);
-                        this._postToWebview({ type: 'login_success' });
+                        // Re-verify to get user name for the welcome screen. Cheap
+                        // (one HTTP call) and _initClient will verify again anyway.
+                        let userName: string | null = null;
+                        try {
+                            const config = vscode.workspace.getConfiguration('noteweave');
+                            const serverUrl: string = config.get('serverUrl', 'https://api.noteweave.io');
+                            const httpUrl = serverUrl.replace('ws://', 'http://').replace('wss://', 'https://');
+                            const info = await this._verifyToken(httpUrl, token);
+                            if (info?.valid) { userName = info.name || null; }
+                        } catch { /* fall through — name is best-effort */ }
+                        this._postAuthState(true, userName);
+                        this._postToWebview({ type: 'login_success', userName });
                         await this._initClient();
                     }
                     break;
@@ -1690,7 +1689,7 @@ export class ChatHost {
             return;
         }
         identify(this.context, { id: info.user_id, email: info.email, plan: info.plan, name: info.name });
-        this._postAuthState(true);
+        this._postAuthState(true, info.name);
         // Convert to HTTP for REST calls
         const httpUrl = serverUrl.replace('ws://', 'http://').replace('wss://', 'https://');
         const workspacePath = workspaceFolders[0].uri.fsPath;

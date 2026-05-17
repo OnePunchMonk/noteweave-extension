@@ -191,10 +191,16 @@
         return img ? img.getAttribute('src') : '';
     })();
 
+    let _userName = null;
+
     function welcomeScreenMarkup() {
         const src = _welcomeLogoSrc || '';
+        const greeting = _userName
+            ? `<div class="welcome-greeting">Welcome ${escapeHtml(_userName)}</div>`
+            : '';
         return `<div id="welcome-screen">
         <img class="welcome-logo" src="${src}" alt="Noteweave" />
+        ${greeting}
       </div>`;
     }
 
@@ -2379,18 +2385,39 @@
             case 'login_success':
                 hideTypingIndicator();
                 setAuthAction(true);
-                appendSystemMessage('Logged in successfully.');
+                if (msg.userName) { _userName = msg.userName; }
+                // Drop the login prompt banner and any previous chat content,
+                // then re-render the welcome screen with the user's name.
+                document.getElementById('login-prompt-banner')?.remove();
+                messagesEl.innerHTML = welcomeScreenMarkup();
+                currentSessionMsgs = [];
+                resetNoteweaveEventDedup();
+                setChatTitle('');
                 break;
 
             case 'logout_success':
                 hideTypingIndicator();
                 setAuthAction(false);
+                _userName = null;
                 setChatTitle('');
                 appendSystemMessage('Logged out successfully.');
                 break;
 
             case 'auth_state':
                 setAuthAction(!!msg.authenticated);
+                if (msg.authenticated && msg.userName) {
+                    _userName = msg.userName;
+                    // If the welcome screen is on-screen with no greeting yet
+                    // (e.g. user was already logged in on reload), re-render it
+                    // so the name appears.
+                    const welcome = document.getElementById('welcome-screen');
+                    if (welcome && !welcome.querySelector('.welcome-greeting')) {
+                        document.getElementById('login-prompt-banner')?.remove();
+                        messagesEl.innerHTML = welcomeScreenMarkup();
+                    }
+                } else if (!msg.authenticated) {
+                    _userName = null;
+                }
                 break;
 
             case 'tool_call':

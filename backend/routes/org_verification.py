@@ -50,8 +50,8 @@ from routes._deps import require_auth
 router = APIRouter(prefix="/org", tags=["org-verification"])
 
 
-# Mirrors the value used by /auth/signup (100k = free-tier default).
-DEFAULT_TOKEN_LIMIT = 100_000
+# Mirrors the value used by /auth/signup (220k = free-tier default).
+DEFAULT_TOKEN_LIMIT = 220_000
 VERIFIED_TOKEN_LIMIT = 1_000_000
 CODE_TTL_MINUTES = 15
 MAX_ATTEMPTS = 5

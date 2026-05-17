@@ -195,7 +195,7 @@ async def get_plan_options():
     """List available plans."""
     return {
         "plans": [
-            {"name": "free", "tokens_limit": 100_000, "price": "$0"},
+            {"name": "free", "tokens_limit": 220_000, "price": "$0"},
             {"name": "pro", "tokens_limit": 1_000_000, "price": "TBD"},
             {"name": "team", "tokens_limit": 5_000_000, "price": "TBD"},
         ]
