@@ -1237,11 +1237,11 @@ export class ChatHost {
                     break;
 
                 case 'open_feedback':
-                    // Opens the Noteweave feedback Google Form in the user's
-                    // browser. _safeOpenExternal falls back to clipboard if
+                    // Opens the Noteweave contact page in the user's browser.
+                    // _safeOpenExternal falls back to clipboard if
                     // xdg-open is misconfigured (Linux) or the openExternal
                     // call returns false.
-                    await this._safeOpenExternal('https://forms.gle/j5LcBrBcwVJQZsF96');
+                    await this._safeOpenExternal('https://noteweave.io/contact-us');
                     break;
 
                 case 'open_folder':

@@ -105,7 +105,6 @@ export function InstallCard() {
                     className="block h-full w-full object-contain"
                   />
                 </span>
-                <span className="h-5 w-px bg-neutral-300" aria-hidden />
                 <ChevronDown className="h-3.5 w-3.5 text-neutral-900" strokeWidth={2.5} />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="min-w-[180px]">
