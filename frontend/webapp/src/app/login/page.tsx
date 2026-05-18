@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { useState, useEffect, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Loader2, Mail, Lock } from "lucide-react";
 
@@ -16,8 +16,20 @@ import { Separator } from "@/components/ui/separator";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:7432";
 
-export default function LoginPage() {
+/**
+ * Restrict post-login redirects to same-origin paths to prevent open-redirect.
+ * A valid `next` is one that starts with "/" and isn't a protocol-relative URL.
+ */
+function safeNext(raw: string | null): string {
+  if (!raw) return "/dashboard";
+  if (!raw.startsWith("/") || raw.startsWith("//")) return "/dashboard";
+  return raw;
+}
+
+function LoginInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const next = safeNext(searchParams.get("next"));
   const { login, loginWithGoogle, isSignedIn, isLoaded } = useAuth();
 
   const [email, setEmail] = useState("");
@@ -28,15 +40,24 @@ export default function LoginPage() {
   const [googleClientId, setGoogleClientId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (isLoaded && isSignedIn) router.push("/dashboard");
-  }, [isLoaded, isSignedIn, router]);
+    if (isLoaded && isSignedIn) router.push(next);
+  }, [isLoaded, isSignedIn, router, next]);
 
   // Load Google client ID
   useEffect(() => {
+    console.log("[google-config] fetching from", `${API_URL}/auth/google/config`);
     fetch(`${API_URL}/auth/google/config`)
-      .then((r) => r.ok ? r.json() : null)
-      .then((data) => data && setGoogleClientId(data.client_id))
-      .catch(() => {});
+      .then((r) => {
+        console.log("[google-config] response", r.status, r.ok);
+        return r.ok ? r.json() : null;
+      })
+      .then((data) => {
+        console.log("[google-config] body", data);
+        if (data) setGoogleClientId(data.client_id);
+      })
+      .catch((err) => {
+        console.error("[google-config] error", err);
+      });
   }, []);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -47,12 +68,27 @@ export default function LoginPage() {
       const result = await login(email, password);
       if (result.needsVerification) {
         setNeedsVerification(true);
-        router.push(`/signup?verify=${encodeURIComponent(email)}`);
+        // Preserve `next` so the user lands on the accept-invite page
+        // (or wherever) after they finish verification.
+        const params = new URLSearchParams({ verify: email });
+        if (next !== "/dashboard") params.set("next", next);
+        router.push(`/signup?${params.toString()}`);
       } else {
-        router.push("/dashboard");
+        router.push(next);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Login failed");
+      // Network-class failures (backend down, CORS preflight rejected,
+      // DNS error) surface as TypeError or `Failed to fetch` — bounce
+      // the user to /systems-down so they see a calm fallback instead
+      // of a cryptic inline error. Auth errors (401, 403) still render
+      // inline below the form.
+      const msg = err instanceof Error ? err.message : "Login failed";
+      if (err instanceof TypeError || /failed to fetch|network/i.test(msg)) {
+        const back = `/login${next !== "/dashboard" ? `?next=${encodeURIComponent(next)}` : ""}`;
+        router.push(`/systems-down?back=${encodeURIComponent(back)}`);
+        return;
+      }
+      setError(msg);
     } finally {
       setLoading(false);
     }
@@ -69,6 +105,11 @@ export default function LoginPage() {
       access_type: "offline",
       prompt: "consent",
     });
+    // Pass `next` via OAuth `state` so it survives the round-trip to
+    // Google and back. Google echoes `state` to our callback URL.
+    if (next !== "/dashboard") {
+      params.set("state", encodeURIComponent(next));
+    }
     window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
   }
 
@@ -181,12 +222,29 @@ export default function LoginPage() {
 
           <p className="text-center text-sm text-muted-foreground">
             Don&apos;t have an account?{" "}
-            <Link href="/signup" className="text-primary hover:underline">
+            <Link
+              href={next !== "/dashboard" ? `/signup?next=${encodeURIComponent(next)}` : "/signup"}
+              className="text-primary hover:underline"
+            >
               Sign up
             </Link>
           </p>
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-full items-center justify-center">
+          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        </div>
+      }
+    >
+      <LoginInner />
+    </Suspense>
   );
 }

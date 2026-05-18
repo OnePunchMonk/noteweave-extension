@@ -13,12 +13,16 @@ const nextConfig: NextConfig = {
   async headers() {
     // Dev needs 'unsafe-eval' (Next.js HMR uses eval), the local backend on
     // :7432/:7433, and ws:/wss: for the HMR socket. None of these reach prod.
+    // Razorpay Checkout JS lives on checkout.razorpay.com; on success it
+    // POSTs to api.razorpay.com and opens an iframe modal hosted on
+    // razorpay.com / *.rzp.io. All three need to be whitelisted, plus
+    // their telemetry domain (lumberjack.razorpay.com).
     const scriptSrc = isProd
-      ? "script-src 'self' 'unsafe-inline'"
-      : "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
+      ? "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com"
+      : "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://checkout.razorpay.com";
     const connectSrc = isProd
-      ? "connect-src 'self' https://api.noteweave.io https://analytics.noteweave.io https://accounts.google.com"
-      : "connect-src 'self' http://localhost:7432 http://localhost:7433 ws://localhost:3000 ws://localhost:3001 https://api.noteweave.io https://analytics.noteweave.io https://accounts.google.com";
+      ? "connect-src 'self' https://api.noteweave.io https://analytics.noteweave.io https://accounts.google.com https://api.razorpay.com https://lumberjack.razorpay.com"
+      : "connect-src 'self' http://localhost:7432 http://localhost:7433 ws://localhost:3000 ws://localhost:3001 https://api.noteweave.io https://analytics.noteweave.io https://accounts.google.com https://api.razorpay.com https://lumberjack.razorpay.com";
     const imgSrc = isProd
       ? "img-src 'self' data: blob: https:"
       : "img-src 'self' data: blob: http: https:";
@@ -31,7 +35,9 @@ const nextConfig: NextConfig = {
       "font-src 'self' data: https://api.fontshare.com https://cdn.fontshare.com https://fonts.gstatic.com",
       imgSrc,
       connectSrc,
-      "frame-src https://accounts.google.com",
+      // Razorpay opens its checkout in an iframe served from
+       // api.razorpay.com (and *.rzp.io for the hosted-page fallback).
+       "frame-src https://accounts.google.com https://api.razorpay.com https://*.razorpay.com https://*.rzp.io",
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self' https://accounts.google.com",

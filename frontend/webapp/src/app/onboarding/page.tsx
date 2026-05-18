@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, Building2, CheckCircle2 } from "lucide-react";
+import { Loader2, Building2, CheckCircle2, Users } from "lucide-react";
 
 import Image from "next/image";
 import noteweaveLogo from "@/noteweave-logo.png";
@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { VerifyOrgForm } from "@/components/verify-org-form";
+import { checkTeamDomain } from "@/lib/api";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:7432";
 
@@ -30,11 +31,38 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:7432";
  */
 export default function OnboardingPage() {
   const router = useRouter();
-  const { token, isLoaded } = useAuth();
+  const { token, user, isLoaded } = useAuth();
   const [organization, setOrganization] = useState("");
   const [savedOrg, setSavedOrg] = useState<string | null>(null);
   const [savingOrg, setSavingOrg] = useState(false);
   const [verifiedLimit, setVerifiedLimit] = useState<number | null>(null);
+  // Team-existence check: after org verify success, probe /teams/check-domain.
+  // If a team exists for the verified email's domain, show a "join or stay
+  // solo" prompt instead of bouncing straight to /download.
+  const [teamMatch, setTeamMatch] = useState<
+    { team_name: string; domain: string } | null
+  >(null);
+  const [teamCheckDone, setTeamCheckDone] = useState(false);
+
+  // Trigger team-domain check after verification succeeds. We use the user's
+  // verified email (preferred — that's the domain they proved they own) or
+  // fall back to their account email.
+  async function probeTeamDomain() {
+    try {
+      const probeEmail = user?.email || "";
+      if (!probeEmail) {
+        setTeamCheckDone(true);
+        return;
+      }
+      const res = await checkTeamDomain(probeEmail);
+      if (res.team_exists) {
+        setTeamMatch({ team_name: res.team_name || res.domain, domain: res.domain });
+      }
+      setTeamCheckDone(true);
+    } catch {
+      setTeamCheckDone(true);  // fail-open — don't block onboarding
+    }
+  }
 
   async function handleSaveOrg(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -88,9 +116,45 @@ export default function OnboardingPage() {
                 .
               </p>
             </div>
-            <Button className="w-full" onClick={() => router.push("/download")}>
-              Continue to Dashboard
-            </Button>
+
+            {!teamCheckDone ? (
+              <Button
+                className="w-full"
+                onClick={async () => { await probeTeamDomain(); }}
+              >
+                Continue
+              </Button>
+            ) : teamMatch ? (
+              <div className="space-y-3 text-left">
+                <div className="flex items-center gap-2 rounded-md bg-blue-50 p-3 text-sm text-blue-900 ring-1 ring-blue-200">
+                  <Users className="h-4 w-4 flex-none" />
+                  <div>
+                    A team for <strong>{teamMatch.domain}</strong> already exists
+                    on Noteweave (<strong>{teamMatch.team_name}</strong>). You can
+                    ask an admin to invite you — or continue solo for now.
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <Button
+                    className="flex-1"
+                    onClick={() => router.push("/dashboard/team")}
+                  >
+                    View team page
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    className="flex-1"
+                    onClick={() => router.push("/download")}
+                  >
+                    Continue solo
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button className="w-full" onClick={() => router.push("/download")}>
+                Continue to Dashboard
+              </Button>
+            )}
           </CardContent>
         </Card>
       </div>

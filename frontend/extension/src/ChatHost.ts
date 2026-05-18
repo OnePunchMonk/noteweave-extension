@@ -49,6 +49,7 @@ export class ChatHost {
   }>();
   private _chatLogFlushTimer: NodeJS.Timeout | null = null;
   private _chatLogDirtySessions = new Set<string>();
+  private _healthPollTimer: NodeJS.Timeout | null = null;
 
     constructor(
         private readonly context: vscode.ExtensionContext,
@@ -80,6 +81,10 @@ export class ChatHost {
             clearTimeout(this._chatIndexFlushTimer);
             this._chatIndexFlushTimer = null;
         }
+        if (this._healthPollTimer) {
+            clearInterval(this._healthPollTimer);
+            this._healthPollTimer = null;
+        }
         try { this._terminal?.dispose(); } catch { /* noop */ }
         this._terminal = undefined;
         try { this._onDispose?.(); } catch { /* noop */ }
@@ -94,6 +99,36 @@ export class ChatHost {
       const raw = config.get<string>('serverUrl', 'https://api.noteweave.io')
         || 'https://api.noteweave.io';
       return raw.replace('ws://', 'http://').replace('wss://', 'https://');
+    }
+
+    /** Poll the backend's /health every 30s and push a health_state
+     *  message to the webview so the header pill can render live status.
+     *  Started on first webview-ready; cleaned up in dispose(). */
+    private _startHealthPolling(): void {
+      if (this._healthPollTimer) return;
+      const url = `${this._byokApiBase()}/health`;
+      const tick = async (): Promise<void> => {
+        if (this._disposed) return;
+        try {
+          const ctrl = new AbortController();
+          const to = setTimeout(() => ctrl.abort(), 5000);
+          const resp = await fetch(url, { signal: ctrl.signal });
+          clearTimeout(to);
+          if (!resp.ok) throw new Error(`http ${resp.status}`);
+          const data = await resp.json() as { status?: string; queued_jobs?: number };
+          this._postToWebview({
+            type: 'health_state',
+            ok: data.status === 'ok',
+            queued: data.queued_jobs ?? null,
+          });
+        } catch {
+          this._postToWebview({ type: 'health_state', ok: false, queued: null });
+        }
+      };
+      // Fire immediately + every 30s. Webview pill stays "Checking…"
+      // until the first response.
+      void tick();
+      this._healthPollTimer = setInterval(() => { void tick(); }, 30_000);
     }
 
     private async _getSavedApiKeys(): Promise<{
@@ -792,6 +827,10 @@ export class ChatHost {
                   await this._loadPersistedInstanceId();
                   this._webviewReady = true;
                   this._flushPendingWebviewMessages();
+                  // Start backend-health polling so the header pill goes
+                  // live → green/red based on /health. Idempotent — only
+                  // creates the interval once per ChatHost instance.
+                  this._startHealthPolling();
                     let token: string | null = await this._getToken() || null;
                     if (token) {
                     this._postAuthState(true);
@@ -1281,13 +1320,19 @@ export class ChatHost {
                   }
 
                   const uri = vscode.Uri.file(resolvedPath);
+                  // `preview: true` makes VS Code reuse the same preview
+                  // tab on subsequent opens (italic title) — without it,
+                  // every CTA click stacks a new permanent tab. A turn
+                  // that writes papers_found.md → analysis.md →
+                  // instructions.md previously left 3 tabs behind; now
+                  // it's one tab showing the latest opened file.
                   if (/\.pdf$/i.test(rawPath)) {
-                    await vscode.commands.executeCommand('vscode.open', uri, { preview: false, preserveFocus: false });
+                    await vscode.commands.executeCommand('vscode.open', uri, { preview: true, preserveFocus: false });
                     break;
                   }
 
                   const document = await vscode.workspace.openTextDocument(uri);
-                  const editor = await vscode.window.showTextDocument(document, { preview: false, preserveFocus: false });
+                  const editor = await vscode.window.showTextDocument(document, { preview: true, preserveFocus: false });
                   const maxLine = Math.max(0, document.lineCount - 1);
                   const startLine = Math.min(maxLine, Math.max(0, Number(msg.lineStart ?? 1) - 1));
                   const endLine = Math.min(maxLine, Math.max(startLine, Number(msg.lineEnd ?? msg.lineStart ?? 1) - 1));
@@ -1956,7 +2001,7 @@ export class ChatHost {
     <div id="header">
       <img id="nw-symbol-src" class="hidden" src="${logoUri}" alt="" width="1" height="1" decoding="async" aria-hidden="true" />
       <span id="chat-title-text" class="header-chat-title hidden"></span>
-      <span id="status-badge" class="hidden" data-nw-tip="Connection status" data-nw-tip-pos="bottom" role="status" aria-label="All services are operational"><span class="status-badge-dot"></span>Operational</span>
+      <span id="status-badge" data-nw-tip="Backend connection" data-nw-tip-pos="bottom" role="status" aria-label="Checking backend"><span class="status-badge-dot"></span><span class="status-badge-label">Checking…</span></span>
       <div class="header-right">
         <button id="btn-feedback" class="header-icon-btn header-feedback-btn" data-nw-tip="Send feedback" aria-label="Send feedback"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg><span class="header-feedback-label">Feedback</span></button>
         <button id="btn-new-chat" class="header-icon-btn" data-nw-tip="New chat" aria-label="New chat"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/></svg></button>

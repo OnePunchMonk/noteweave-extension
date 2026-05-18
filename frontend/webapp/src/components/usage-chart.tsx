@@ -106,7 +106,7 @@ export function UsageChart({ series, days }: Props) {
   if (yMax === 0 || totalSum === 0) {
     return (
       <div className="rounded-xl bg-card ring-1 ring-foreground/10 p-6 text-sm text-neutral-500">
-        No usage in the last {days} days. Make a call from the extension or CLI to
+        No usage in the last {days} days. Make a call from the extension to
         see the breakdown here.
       </div>
     );

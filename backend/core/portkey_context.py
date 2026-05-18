@@ -38,6 +38,27 @@ _user_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 _extra_metadata: contextvars.ContextVar[dict[str, Any]] = contextvars.ContextVar(
     "portkey.extra_metadata", default={}
 )
+# When True, every LLM call from this task tree gets
+# `x-portkey-debug: false` — Portkey routes the call (we keep gateway
+# features like fallback + cost metrics) but does NOT persist prompt or
+# completion bodies. Used for users who toggle "no data for training"
+# on the dashboard.
+_opt_out_training: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "portkey.opt_out_training", default=False
+)
+
+
+def set_opt_out_training(opt_out: bool) -> None:
+    """Bind the opt-out flag for the current task tree.
+
+    Called once per request alongside set_trace() — typically from the
+    pipeline_job entry point after we load the user row.
+    """
+    _opt_out_training.set(bool(opt_out))
+
+
+def get_opt_out_training() -> bool:
+    return _opt_out_training.get()
 
 
 def set_trace(

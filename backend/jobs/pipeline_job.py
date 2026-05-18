@@ -75,9 +75,38 @@ def run_pipeline_job(session_id: str, message: str, user: dict) -> None:
         # all log under the same session.
         from pathlib import Path
         from services.llm import set_usage_context
+        from services.llm.usage import set_user_context
 
         async def _run_with_usage_ctx():
             set_usage_context(session_id=session_id, runs_dir=Path("runs"))
+            # Bind user_id so the LLM client's internal usage logger can
+            # write to the `token_usage` Postgres table. Without this,
+            # direct LLM callers (deep_analysis, chat_title, etc.) only
+            # log to the JSONL trail and the user's dashboard underreports
+            # token counts. See services/llm/usage.py::record_llm_usage.
+            if user_id:
+                set_user_context(user_id)
+                # Bind the per-user training opt-out so every LLM call
+                # in this task tree picks up the right Portkey header.
+                # One-shot read from users.opt_out_training — if the
+                # toggle changes mid-session it takes effect on the
+                # next pipeline job, not the running one.
+                try:
+                    from core.portkey_context import set_opt_out_training
+                    import psycopg2, os
+                    dsn = os.environ.get("DATABASE_URL")
+                    if dsn:
+                        with psycopg2.connect(dsn) as _c:
+                            with _c.cursor() as _cur:
+                                _cur.execute(
+                                    "SELECT COALESCE(opt_out_training, false) FROM users WHERE id = %s",
+                                    (user_id,),
+                                )
+                                _row = _cur.fetchone()
+                                if _row:
+                                    set_opt_out_training(bool(_row[0]))
+                except Exception:
+                    pass  # never block pipeline on opt-out lookup
             # Load BYOK keys for this user and bind the ContextVar before
             # any agent / LLM call runs. ContextVars propagate to child
             # tasks via asyncio, so every downstream `_resolve_key()` sees

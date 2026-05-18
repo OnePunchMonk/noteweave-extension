@@ -190,7 +190,7 @@ export function TokensListCard({ tokens, sessionToken, onChanged }: ListProps) {
       <CardContent className="space-y-3">
         {tokens.length === 0 && (
           <p className="text-sm text-muted-foreground">
-            No active tokens. Create one above to connect VS Code or CLI.
+            No active tokens. Create one above to connect VS Code.
           </p>
         )}
 

@@ -109,6 +109,55 @@ class OrchestratorAgent(ReACTAgent):
             )
             agent = fallback
 
+        # Server-side guardrail: gpt-5-mini routinely violates Case A
+        # ("if scope_brief is empty MUST route to scoping") even with the
+        # HARD RULE in the prompt — it just emits
+        # route_to_agent("exploration", task="Execute the scope brief")
+        # for a brief that doesn't exist. Empirically saw this several times
+        # on fresh-ask sessions (see ext_1779090978833 @ 13:26:25).
+        #
+        # If the LLM picks exploration but scope_brief is empty AND the user
+        # didn't paste a paper id/URL (Case A0), rewrite to scoping silently.
+        if agent == "exploration" and "scoping" in self._agent_registry:
+            scope_brief = session.state.get("scope_brief")
+            has_scope = isinstance(scope_brief, dict) and bool(scope_brief.get("pill"))
+            if not has_scope:
+                user_msg = (session.state.get("_last_user_message") or "").strip()
+                import re as _re
+                # Case A0 signals — user named a specific paper to analyze.
+                # Allow exploration to skip scoping in this narrow case.
+                _PAPER_REF = _re.compile(
+                    r"(arxiv\.org/(?:abs|pdf)/|"
+                    r"\barxiv:?\s*\d{4}\.\d{4,5}|"
+                    r"\bdoi:?\s*10\.\d{4,9}/|"
+                    r"\b10\.\d{4,9}/[-._;()/:A-Z0-9a-z]+|"
+                    r"\.pdf(\s|$|[?#])|"
+                    r"\bpmid:?\s*\d{6,9}|"
+                    r"\bpmc:?\s*PMC\d+)",
+                    _re.IGNORECASE,
+                )
+                if not _PAPER_REF.search(user_msg):
+                    log.warning(
+                        "orchestrator.route.scope_gate_redirect",
+                        requested=agent,
+                        rewriting_to="scoping",
+                        reason="scope_brief empty AND no paper-ref in user msg",
+                        user_msg_preview=user_msg[:100],
+                        orchestrator_task_preview=task[:100],
+                    )
+                    agent = "scoping"
+                    # Scoping shouldn't see the orchestrator's
+                    # "Execute the scope brief" template since no brief
+                    # exists yet. Hand it a clean task derived from the
+                    # user's literal message so the questionnaire is
+                    # scoped to the actual research ask.
+                    task = (
+                        "Run the scoping questionnaire for the user's "
+                        f"research request: {user_msg[:500]}"
+                        if user_msg else
+                        "Run the scoping questionnaire for the user's research request."
+                    )
+
         specialist = self._agent_registry[agent]
 
         # Prepend the literal user message to the orchestrator's paraphrase.

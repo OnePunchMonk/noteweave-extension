@@ -5,10 +5,10 @@ import { Loader2 } from "lucide-react";
 
 import { useDashboard } from "./layout";
 import { getActivity, getExtensionStatus } from "@/lib/api";
-import { PlanCards } from "@/components/plan-cards";
 import { ActivityHeatmap } from "@/components/activity-heatmap";
 import { InstallCard } from "@/components/install-card";
 import { HealthPill } from "@/components/health-pill";
+import { UsageBanner } from "@/components/usage-banner";
 
 type ActivityPoint = { date: string; count: number };
 type ExtStatus = { connected: boolean; last_seen: string | null; host_apps: string[] };
@@ -89,9 +89,10 @@ export default function OverviewPage() {
         </div>
       </div>
 
-      {/* Plan cards */}
+      {/* Usage + trial countdown — replaces the old plan-cards strip.
+          Full plan picker lives on /dashboard/billing. */}
       <div className="mb-6">
-        <PlanCards currentPlan={profile.plan} />
+        <UsageBanner token={token} />
       </div>
 
       {/* Heatmap */}

@@ -912,11 +912,21 @@ class LLM:
                 pt = getattr(u, "prompt_tokens", None)
                 ct = getattr(u, "completion_tokens", None)
                 tt = getattr(u, "total_tokens", None)
+            # Mark this call as "from the LLM client's internal logger"
+            # so record_llm_usage knows it's safe to write to the
+            # token_usage Postgres table (the agent loop's manual
+            # log_token_usage path doesn't pass this flag, preventing
+            # double-counting). Callers that go DIRECT to LLM.complete*
+            # (deep_analysis, chat_title, etc.) don't have a separate
+            # log_token_usage call so this is the only place those
+            # tokens reach the user dashboard.
+            merged_extra = dict(extra or {})
+            merged_extra["from_stream_internal"] = True
             record_llm_usage(
                 provider=provider, model=self.model, label=label,
                 prompt_tokens=pt, completion_tokens=ct, total_tokens=tt,
                 elapsed_s=round(time.monotonic() - t0, 3),
-                extra=extra,
+                extra=merged_extra,
             )
         except Exception:
             pass
@@ -934,6 +944,7 @@ class LLM:
                 completion_tokens=getattr(usage, "completion_tokens", None),
                 total_tokens=getattr(usage, "total_tokens", None),
                 elapsed_s=round(time.monotonic() - t0, 3),
+                extra={"from_stream_internal": True},
             )
         except Exception:
             pass
@@ -951,6 +962,7 @@ class LLM:
                 prompt_tokens=pt, completion_tokens=ct,
                 total_tokens=((pt or 0) + (ct or 0)) or None,
                 elapsed_s=round(time.monotonic() - t0, 3),
+                extra={"from_stream_internal": True},
             )
         except Exception:
             pass

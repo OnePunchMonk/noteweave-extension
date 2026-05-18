@@ -117,7 +117,17 @@ def _tavily_general(query: str, max_results: int = 5) -> list[dict]:
     are noise for paper-search use cases.
     """
     api_key = os.environ.get("TAVILY_API_KEY", "")
-    if api_key:
+    # Quota gate: when the active user has exhausted their Tavily allowance,
+    # skip the paid API entirely and fall through to DuckDuckGo. Sync check
+    # against Postgres — never raises (soft signal), so existing tool flows
+    # keep working. The /web_search HTTP route enforces the hard 402.
+    from services.llm.usage import get_active_user_id
+    from core.quota import check_web_search_allowed_sync, increment_web_searches_sync
+    _uid = get_active_user_id()
+    _allowed = True
+    if _uid and api_key:
+        _allowed = check_web_search_allowed_sync(_uid)
+    if api_key and _allowed:
         # Tavily supports server-side domain filtering — ask for 2x the
         # results so we still get enough after any post-filtering.
         payload = json.dumps({
@@ -140,6 +150,8 @@ def _tavily_general(query: str, max_results: int = 5) -> list[dict]:
                 # an off-list URL even with include_domains set.
                 filtered = [r for r in parsed["results"] if _is_academic_url(r.get("url", ""))]
                 if filtered:
+                    if _uid:
+                        increment_web_searches_sync(_uid)
                     return filtered[:max_results]
             if "detail" in parsed or "error" in parsed:
                 import logging
@@ -372,6 +384,11 @@ def _tavily_extract(url: str) -> str:
     api_key = os.environ.get("TAVILY_API_KEY", "")
     if not api_key:
         return ""
+    from services.llm.usage import get_active_user_id
+    from core.quota import check_web_search_allowed_sync, increment_web_searches_sync
+    _uid = get_active_user_id()
+    if _uid and not check_web_search_allowed_sync(_uid):
+        return ""  # quota exhausted — caller falls back to raw HTML fetch
     payload = json.dumps({
         "api_key": api_key,
         "urls": [url],
@@ -386,7 +403,10 @@ def _tavily_extract(url: str) -> str:
         data = json.loads(out)
         results = data.get("results") or []
         if results and isinstance(results[0], dict):
-            return results[0].get("raw_content") or results[0].get("content") or ""
+            text = results[0].get("raw_content") or results[0].get("content") or ""
+            if text and _uid:
+                increment_web_searches_sync(_uid)
+            return text
     except Exception:
         pass
     return ""

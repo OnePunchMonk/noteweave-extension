@@ -22,7 +22,6 @@ import { useAuth } from "@/lib/auth-context";
 import { verifyToken } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { UserAvatar } from "@/components/user-avatar";
-import { VerifyOrgBanner } from "@/components/verify-org-banner";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -42,6 +41,16 @@ type Profile = {
   tokens_limit: number;
   avatar_url?: string;
   created_at?: string;
+  // ── Billing model (backend migration 010) ──
+  analyses_used?: number;
+  analyses_limit?: number;
+  web_searches_used?: number;
+  web_searches_limit?: number;
+  sub_status?: "none" | "trialing" | "active" | "pending" | "past_due" | "canceled" | "canceling";
+  trial_ends_at?: string | null;
+  payg_enabled?: boolean;
+  opt_out_training?: boolean;
+  admin_override?: boolean;
 };
 
 type DashboardContextValue = {
@@ -61,6 +70,10 @@ export function useDashboard() {
 const NAV = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
   { href: "/dashboard/settings", label: "Settings", icon: Settings },
+  // Team nav hidden 2026-05-18 — accept-invite + login `next` redirect
+  // still need work before the multi-user flow is reliable. The page +
+  // routes are kept; only the sidebar entry is removed.
+  // { href: "/dashboard/team", label: "Team", icon: Users },
   { href: "/dashboard/tokens", label: "Tokens", icon: Coins },
   { href: "/dashboard/usage", label: "Usage", icon: Activity },
   { href: "/dashboard/billing", label: "Billing & Invoices", icon: Wallet },
@@ -293,21 +306,11 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
 
         {/* Main */}
         <main className="flex-1 min-w-0 overflow-auto">
-          {/* Unverified-org nag. Renders only when org_verified=false AND
-              the user hasn't clicked Skip within the last 7 days. After
-              verify, we re-call /auth/verify-token so the profile reflects
-              the new tokens_limit. */}
-          <VerifyOrgBanner
-            token={token}
-            onVerified={async () => {
-              try {
-                const fresh = await verifyToken(token);
-                setProfile(fresh as unknown as Profile);
-              } catch {
-                /* fall through — banner already refetched its own status */
-              }
-            }}
-          />
+          {/* VerifyOrgBanner removed 2026-05-18 — the 100k → 1M unlock it
+              advertised is superseded by the plan-based billing model
+              (Free 200k / Pro 1.5M / Premium 4M). Banner copy was stale
+              and the unlock feature dormant. Backend /org/* routes and
+              DB columns kept for now in case we revive any subset. */}
           {children}
         </main>
       </div>

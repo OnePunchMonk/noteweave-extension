@@ -469,6 +469,185 @@ async def send_org_verification_email(to_email: str, code: str, org_name: str) -
         raise AuthError("Failed to send verification email")
 
 
+# ── Team-invite emails ───────────────────────────────────────────────────────
+
+async def send_team_invite_email(
+    *, to_email: str, team_name: str, inviter_name: str,
+    inviter_email: str, role: str, accept_url: str,
+) -> None:
+    """Email a magic-link invitation to join a team.
+
+    The accept_url should be a fully-qualified https URL pointing at the
+    webapp's /accept-invite handler with `?token=<invite-token>` appended.
+    Recipient clicks it → frontend calls POST /teams/accept-invite to
+    finalize membership.
+
+    Best-effort: if SMTP isn't configured we log the URL so dev/local can
+    still test by copy-paste. Production must have SMTP_* set in .env.
+    """
+    s = get_settings()
+    if not s.smtp_host:
+        logger.warning(
+            "SMTP not configured — invite URL for %s is: %s",
+            to_email, accept_url,
+        )
+        return
+
+    safe_team = (team_name or "the team").strip() or "the team"
+    safe_inviter = (inviter_name or inviter_email or "A teammate").strip()
+    role_h = "admin" if role == "admin" else "member"
+
+    plain = (
+        f"{safe_inviter} ({inviter_email}) has invited you to join "
+        f"{safe_team} on Noteweave as {role_h}.\n\n"
+        f"Accept the invite:\n{accept_url}\n\n"
+        "This link is valid for 7 days. If you didn't expect this email, "
+        "you can safely ignore it.\n\n"
+        "— Noteweave"
+    )
+    html = f"""\
+<!doctype html><html><body style="font-family: -apple-system, system-ui, Segoe UI, Roboto, sans-serif; color: #1a1a1a; max-width: 540px; margin: 0 auto; padding: 24px;">
+  <h2 style="margin: 0 0 16px 0;">You're invited to {safe_team}</h2>
+  <p>{safe_inviter} (<a href="mailto:{inviter_email}">{inviter_email}</a>) invited you to join <strong>{safe_team}</strong> on Noteweave as <strong>{role_h}</strong>.</p>
+  <p style="margin: 28px 0;">
+    <a href="{accept_url}" style="display: inline-block; padding: 12px 24px; background: #0e639c; color: #fff; text-decoration: none; border-radius: 6px; font-weight: 600;">Accept invite</a>
+  </p>
+  <p style="color: #666; font-size: 13px;">
+    Or paste this link into your browser:<br/>
+    <code style="word-break: break-all;">{accept_url}</code>
+  </p>
+  <p style="color: #999; font-size: 12px; margin-top: 32px;">
+    This invite expires in 7 days. If you didn't expect this email, you can safely ignore it.
+  </p>
+</body></html>"""
+
+    msg = EmailMessage()
+    msg["Subject"] = f"You're invited to {safe_team} on Noteweave"
+    msg["From"] = s.smtp_from
+    msg["To"] = to_email
+    msg.set_content(plain)
+    msg.add_alternative(html, subtype="html")
+
+    try:
+        with smtplib.SMTP(s.smtp_host, s.smtp_port) as server:
+            if s.smtp_port == 587:
+                server.starttls()
+            if s.smtp_user:
+                server.login(s.smtp_user, s.smtp_pass)
+            server.send_message(msg)
+        logger.info("Team invite sent to %s (team=%s, role=%s)", to_email, safe_team, role_h)
+    except Exception as e:
+        logger.error("Failed to send team invite to %s: %s", to_email, e)
+        raise AuthError("Failed to send invite email")
+
+
+async def send_role_change_email(
+    *, to_email: str, team_name: str, new_role: str, changed_by: str,
+) -> None:
+    """Notify a user their role within a team has changed.
+
+    Sent on promotions (member → admin → super_admin) AND demotions.
+    Best-effort: SMTP failure is logged but doesn't raise (we don't want
+    a flaky email server to block the role change itself).
+    """
+    s = get_settings()
+    if not s.smtp_host:
+        logger.warning(
+            "SMTP not configured — role-change for %s in %s is: %s by %s",
+            to_email, team_name, new_role, changed_by,
+        )
+        return
+
+    safe_team = (team_name or "your team").strip() or "your team"
+    role_h = {
+        "super_admin": "super admin",
+        "admin": "admin",
+        "member": "member",
+    }.get(new_role, new_role)
+
+    webapp = s.webapp_url
+    plain = (
+        f"Your role in {safe_team} on Noteweave has been changed to "
+        f"{role_h} by {changed_by}.\n\n"
+        f"Sign in at {webapp} to see the change.\n\n"
+        "— Noteweave"
+    )
+    html = f"""\
+<!doctype html><html><body style="font-family: -apple-system, system-ui, Segoe UI, Roboto, sans-serif; color: #1a1a1a; max-width: 540px; margin: 0 auto; padding: 24px;">
+  <h2 style="margin: 0 0 16px 0;">Your role in {safe_team} changed</h2>
+  <p>Your role on Noteweave has been changed to <strong>{role_h}</strong> by <strong>{changed_by}</strong>.</p>
+  <p style="margin: 28px 0;">
+    <a href="{webapp}/dashboard/team" style="display: inline-block; padding: 12px 24px; background: #0e639c; color: #fff; text-decoration: none; border-radius: 6px; font-weight: 600;">View team</a>
+  </p>
+  <p style="color: #999; font-size: 12px; margin-top: 32px;">
+    If you didn't expect this change, contact your team's super admin.
+  </p>
+</body></html>"""
+
+    msg = EmailMessage()
+    msg["Subject"] = f"Your role in {safe_team} on Noteweave has changed"
+    msg["From"] = s.smtp_from
+    msg["To"] = to_email
+    msg.set_content(plain)
+    msg.add_alternative(html, subtype="html")
+
+    try:
+        with smtplib.SMTP(s.smtp_host, s.smtp_port) as server:
+            if s.smtp_port == 587:
+                server.starttls()
+            if s.smtp_user:
+                server.login(s.smtp_user, s.smtp_pass)
+            server.send_message(msg)
+        logger.info("Role-change email sent to %s (team=%s, role=%s)", to_email, safe_team, role_h)
+    except Exception as e:
+        # Don't raise — role change in DB already happened. Email is
+        # informational; SMTP failure shouldn't block the operation.
+        logger.error("Failed to send role-change email to %s: %s", to_email, e)
+
+
+async def send_member_removed_email(
+    *, to_email: str, team_name: str, removed_by: str,
+) -> None:
+    """Notify a user they've been removed from a team. Best-effort."""
+    s = get_settings()
+    if not s.smtp_host:
+        logger.warning("SMTP not configured — removal notice for %s from %s", to_email, team_name)
+        return
+    safe_team = (team_name or "the team").strip() or "the team"
+    webapp = s.webapp_url
+    plain = (
+        f"You've been removed from {safe_team} on Noteweave by {removed_by}.\n\n"
+        f"Your individual account is unaffected. Sign in at "
+        f"{webapp} to keep using Noteweave solo.\n\n"
+        "— Noteweave"
+    )
+    html = f"""\
+<!doctype html><html><body style="font-family: -apple-system, system-ui, Segoe UI, Roboto, sans-serif; color: #1a1a1a; max-width: 540px; margin: 0 auto; padding: 24px;">
+  <h2 style="margin: 0 0 16px 0;">You've been removed from {safe_team}</h2>
+  <p>You've been removed from <strong>{safe_team}</strong> on Noteweave by <strong>{removed_by}</strong>.</p>
+  <p>Your individual account is unaffected — you can keep using Noteweave solo.</p>
+  <p style="margin: 28px 0;">
+    <a href="{webapp}" style="display: inline-block; padding: 12px 24px; background: #0e639c; color: #fff; text-decoration: none; border-radius: 6px; font-weight: 600;">Open Noteweave</a>
+  </p>
+</body></html>"""
+    msg = EmailMessage()
+    msg["Subject"] = f"You were removed from {safe_team} on Noteweave"
+    msg["From"] = s.smtp_from
+    msg["To"] = to_email
+    msg.set_content(plain)
+    msg.add_alternative(html, subtype="html")
+    try:
+        with smtplib.SMTP(s.smtp_host, s.smtp_port) as server:
+            if s.smtp_port == 587:
+                server.starttls()
+            if s.smtp_user:
+                server.login(s.smtp_user, s.smtp_pass)
+            server.send_message(msg)
+        logger.info("Removal email sent to %s (team=%s)", to_email, safe_team)
+    except Exception as e:
+        logger.error("Failed to send removal email to %s: %s", to_email, e)
+
+
 # ── Google OAuth ─────────────────────────────────────────────────────────────
 
 async def google_exchange_code(code: str, redirect_uri: str) -> dict:

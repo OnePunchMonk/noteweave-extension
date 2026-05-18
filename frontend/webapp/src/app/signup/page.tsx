@@ -16,9 +16,16 @@ import { Separator } from "@/components/ui/separator";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:7432";
 
+function safeNext(raw: string | null): string {
+  if (!raw) return "";
+  if (!raw.startsWith("/") || raw.startsWith("//")) return "";
+  return raw;
+}
+
 function SignupPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const next = safeNext(searchParams.get("next"));
   const { signup, verifyEmail, isSignedIn, isLoaded } = useAuth();
 
   const [step, setStep] = useState<"signup" | "verify">("signup");
@@ -31,8 +38,8 @@ function SignupPageInner() {
   const [googleClientId, setGoogleClientId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (isLoaded && isSignedIn) router.push("/dashboard");
-  }, [isLoaded, isSignedIn, router]);
+    if (isLoaded && isSignedIn) router.push(next || "/dashboard");
+  }, [isLoaded, isSignedIn, router, next]);
 
   // If redirected from login with verify=email param
   useEffect(() => {
@@ -51,6 +58,24 @@ function SignupPageInner() {
       .catch(() => {});
   }, []);
 
+  // Network-class failure (TypeError / "Failed to fetch") → bounce to
+  // /systems-down with the current path encoded as `back` so the page
+  // can return the user once the backend recovers. Inline auth errors
+  // (wrong password etc.) still surface in the form.
+  function isNetworkError(e: unknown): boolean {
+    if (e instanceof TypeError) return true;
+    const msg = e instanceof Error ? e.message : "";
+    return /failed to fetch|network/i.test(msg);
+  }
+  function backToHere(): string {
+    const params = new URLSearchParams();
+    if (next) params.set("next", next);
+    const verify = searchParams.get("verify");
+    if (verify) params.set("verify", verify);
+    const qs = params.toString();
+    return `/signup${qs ? `?${qs}` : ""}`;
+  }
+
   async function handleSignup(e: React.FormEvent) {
     e.preventDefault();
     setError("");
@@ -59,6 +84,10 @@ function SignupPageInner() {
       await signup(email, password, name);
       setStep("verify");
     } catch (err) {
+      if (isNetworkError(err)) {
+        router.push(`/systems-down?back=${encodeURIComponent(backToHere())}`);
+        return;
+      }
       setError(err instanceof Error ? err.message : "Signup failed");
     } finally {
       setLoading(false);
@@ -71,8 +100,15 @@ function SignupPageInner() {
     setLoading(true);
     try {
       await verifyEmail(email, code);
-      router.push("/onboarding");
+      // If the user came in to accept an invite, skip /onboarding — the
+      // invite-accept page is what they need to land on. Same-origin
+      // guard already applied via safeNext().
+      router.push(next || "/onboarding");
     } catch (err) {
+      if (isNetworkError(err)) {
+        router.push(`/systems-down?back=${encodeURIComponent(backToHere())}`);
+        return;
+      }
       setError(err instanceof Error ? err.message : "Verification failed");
     } finally {
       setLoading(false);
@@ -104,6 +140,10 @@ function SignupPageInner() {
       access_type: "offline",
       prompt: "consent",
     });
+    // Carry `next` through Google round-trip in the OAuth state param.
+    if (next) {
+      params.set("state", encodeURIComponent(next));
+    }
     window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
   }
 

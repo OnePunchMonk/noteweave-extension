@@ -131,6 +131,17 @@ async def run_e3_critic(
                 review_text = linkify_paper_mentions(review_text, sources)
         except Exception as e:
             logger.warning("linkify failed (%s); returning raw review", e)
+        # Meter the deep-analysis credit. One successful E3 run = one
+        # analysis credit. Sync increment; safe to call from this
+        # executor thread (uses its own psycopg2 connection).
+        try:
+            from services.llm.usage import get_active_user_id
+            from core.quota import increment_analyses_sync
+            _uid = get_active_user_id()
+            if _uid:
+                increment_analyses_sync(_uid)
+        except Exception:
+            logger.warning("analyses-credit increment failed", exc_info=True)
         return review_text
 
     except ImportError as e:

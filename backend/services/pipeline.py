@@ -240,10 +240,147 @@ def _build_history_context(session: Session, message: str) -> dict:
     }
 
 
+async def _migrate_session_paths(session: Session) -> None:
+    """Once-per-session migration of global `.noteweave/*.md` files into
+    the session-scoped subfolder `.noteweave/sessions/<session_id>/`.
+
+    Per-session scoping is enforced in `Session.send_action` (path rewrite
+    on every write/read), but migration of any pre-existing global file
+    has to happen with no other client tool calls in flight — otherwise
+    `wait_observation` would steal the agent's tool results. So we do
+    the migration here at pipeline start, before the agent loop.
+
+    Tracked in session.state['_paths_migrated'] so it only runs once per
+    session lifetime, not per turn. Best-effort: any file that doesn't
+    exist or fails to read is silently skipped.
+    """
+    if session.state.get("_paths_migrated"):
+        return
+    session.state["_paths_migrated"] = True
+    try:
+        session.save_state()
+    except Exception:
+        pass
+
+    from utils.session_paths import (
+        all_scoped_logical_paths_for_migration,
+        session_scoped_path,
+    )
+
+    sid = getattr(session, "session_id", "")
+    if not sid:
+        return
+
+    # Cheap pre-check: avoid the per-file read/write storm (which shows up as
+    # "Wrote file" pills in the UI on the very first "hi") when migration is
+    # unnecessary. Two cases skip the scan entirely:
+    #   (a) No global .noteweave/context_*.md files exist at all — nothing
+    #       to migrate from. Common for brand-new workspaces.
+    #   (b) The session's scoped folder already has context_*.md files —
+    #       migration ran previously, or the agent already wrote into the
+    #       scoped folder this session. Either way, don't clobber it.
+    async def _list(path: str) -> str:
+        try:
+            session._publish({
+                "type": "action",
+                "agent": "pipeline",
+                "tool": "list_files",
+                "args": {"path": path},
+                "silent": True,
+            })
+            out = await session.wait_observation("list_files", timeout=4)
+            return out if isinstance(out, str) else ""
+        except Exception:
+            return ""
+
+    def _has_context_md(listing: str) -> bool:
+        for line in listing.splitlines():
+            name = line.strip().lstrip("-* ").strip()
+            if name.startswith("context_") and name.endswith(".md"):
+                return True
+        return False
+
+    global_listing = await _list(".noteweave")
+    if not _has_context_md(global_listing):
+        return
+    scoped_listing = await _list(f".noteweave/sessions/{sid}")
+    if _has_context_md(scoped_listing):
+        return
+
+    migrated_count = 0
+    for logical in all_scoped_logical_paths_for_migration():
+        scoped = session_scoped_path(logical, sid)
+        if scoped == logical:
+            continue
+        # Bypass send_action's path-rewriter — we want to read the GLOBAL
+        # file, not the scoped one. Direct _publish + wait_observation.
+        try:
+            session._publish({
+                "type": "action",
+                "agent": "pipeline",
+                "tool": "read_file",
+                "args": {"path": logical, "limit": 200000},
+                "silent": True,
+            })
+        except Exception:
+            continue
+        try:
+            existing = await session.wait_observation("read_file", timeout=4)
+        except Exception:
+            continue
+        if not existing or not isinstance(existing, str):
+            continue
+        low = existing.lower()
+        if any(s in low for s in ("(file not found)", "no such file", "error: read failed")):
+            continue
+        body = existing
+        if body.startswith("Path: "):
+            sep = body.find("\n---\n")
+            if 0 < sep < 200:
+                body = body[sep + 5:]
+        if not body.strip():
+            continue
+        try:
+            session._publish({
+                "type": "action",
+                "agent": "pipeline",
+                "tool": "write_file",
+                "args": {"path": scoped, "content": body},
+                "silent": True,
+            })
+            migrated_count += 1
+            log.info(
+                "session_path.migrate",
+                session_id=sid,
+                logical=logical,
+                scoped=scoped,
+                chars=len(body),
+            )
+        except Exception:
+            continue
+
+    if migrated_count > 0:
+        try:
+            session._publish({
+                "type": "system",
+                "text": f"Restored {migrated_count} file{'s' if migrated_count != 1 else ''} from a previous chat into this session.",
+            })
+        except Exception:
+            pass
+
+
 async def run_pipeline(session: Session, first_message: str) -> None:
     """Run the ReACT agent pipeline."""
 
     try:
+        # Migrate any existing global .noteweave/context_*.md files into
+        # this session's scoped subfolder. One-time per session; subsequent
+        # turns short-circuit via the `_paths_migrated` flag.
+        try:
+            await _migrate_session_paths(session)
+        except Exception as e:
+            log.warning("pipeline.session_path_migrate_failed", error=str(e))
+
         # Fire-and-forget compaction. The summary it produces lands in
         # session.state['history_summary'] and is read by the NEXT turn's
         # _build_history_context — paying the 5-10s LLM cost in the

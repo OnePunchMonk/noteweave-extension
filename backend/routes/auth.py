@@ -65,6 +65,10 @@ class SignupRequest(BaseModel):
     email: EmailStr
     password: str
     name: str = ""
+    # Browser IANA timezone (e.g. "Europe/Amsterdam"). Sent by the
+    # frontend as a GeoIP fallback hint for users behind SSH tunnels
+    # or proxies where request.client.host is loopback / private.
+    client_timezone: str | None = None
 
 class LoginRequest(BaseModel):
     email: EmailStr
@@ -81,6 +85,8 @@ class GoogleAuthRequest(BaseModel):
     # Stored as claimed_org (unverified). To unlock the 1M-token tier the user
     # must then verify via /org/request-code → /org/verify-code.
     claimed_org: str | None = None
+    # Browser IANA timezone — same GeoIP fallback as SignupRequest.
+    client_timezone: str | None = None
 
 class ResendCodeRequest(BaseModel):
     email: EmailStr
@@ -119,16 +125,36 @@ async def signup(req: SignupRequest, request: Request):
     code = generate_email_code()
     code_expires = datetime.now(timezone.utc) + timedelta(minutes=10)
 
+    # GeoIP at signup — best-effort. Used later to route /dashboard/
+    # billing to Razorpay (IN) vs PayPal (non-IN). NULL is fine; the
+    # frontend treats unknown as "show $ / PayPal options" (safe default
+    # because Indian users specifically need ₹ recurring).
+    #
+    # detect_country tries the real public IP first via ipapi.co; on
+    # localhost / SSH-tunnel dev that's loopback and returns None, so
+    # it falls back to the browser-supplied IANA timezone (e.g.
+    # "Europe/Amsterdam" → "NL").
+    from core.geoip import detect_country, client_ip_from_request
+    country: str | None = None
+    try:
+        country = await detect_country(
+            ip=client_ip_from_request(request),
+            timezone=req.client_timezone,
+        )
+    except Exception:
+        pass
+
     from core.database import get_pool
     import uuid
     pool = await get_pool()
     async with pool.acquire() as conn:
         await conn.execute(
             """INSERT INTO users (id, email, password_hash, name, auth_provider,
-                                  email_code, email_code_expires, plan, tokens_used, tokens_limit)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)""",
+                                  email_code, email_code_expires, plan, tokens_used,
+                                  tokens_limit, country)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)""",
             uuid.UUID(str(uuid.uuid4())), req.email, pw_hash, req.name, "email",
-            code, code_expires, "free", 0, 220_000,
+            code, code_expires, "free", 0, 220_000, country,
         )
 
     await send_verification_email(req.email, code)
@@ -271,7 +297,7 @@ async def login(req: LoginRequest, request: Request):
 # ── Google OAuth ─────────────────────────────────────────────────────────────
 
 @router.post("/google")
-async def google_auth(req: GoogleAuthRequest):
+async def google_auth(req: GoogleAuthRequest, request: Request):
     """Exchange Google OAuth authorization code for a JWT.
     Frontend redirects to Google, gets a code, sends it here."""
     try:
@@ -316,6 +342,19 @@ async def google_auth(req: GoogleAuthRequest):
     else:
         # Create new user from Google. Default to 100k tokens, org_verified=false.
         # The user must verify with an org email via /org/verify-code to upgrade.
+
+        # Best-effort country detection — IP first, browser timezone as
+        # fallback when the IP is loopback / private (SSH tunnel, proxy).
+        from core.geoip import detect_country, client_ip_from_request
+        country: str | None = None
+        try:
+            country = await detect_country(
+                ip=client_ip_from_request(request),
+                timezone=req.client_timezone,
+            )
+        except Exception:
+            pass
+
         from core.database import get_pool
         import uuid
         pool = await get_pool()
@@ -325,12 +364,12 @@ async def google_auth(req: GoogleAuthRequest):
                 """INSERT INTO users (id, email, google_id, name, avatar_url,
                                       auth_provider, email_verified, plan,
                                       tokens_used, tokens_limit,
-                                      claimed_org, organization, org_verified)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                                      claimed_org, organization, org_verified, country)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
                    RETURNING *""",
                 uuid.UUID(user_id), info["email"], info["google_id"], info["name"],
                 info["avatar_url"], "google", True, "free", 0, 220_000,
-                claimed_org, claimed_org or "", False,
+                claimed_org, claimed_org or "", False, country,
             )
         user = dict(row)
         for k, v in user.items():
@@ -419,6 +458,16 @@ async def verify_token_endpoint(request: Request):
             "tokens_used": full.get("tokens_used", 0) if full else 0,
             "tokens_limit": full.get("tokens_limit", 0) if full else 0,
             "created_at": full.get("created_at", "") if full else "",
+            # ── Billing model (migration 010) ──
+            "analyses_used": full.get("analyses_used", 0) if full else 0,
+            "analyses_limit": full.get("analyses_limit", 0) if full else 0,
+            "web_searches_used": full.get("web_searches_used", 0) if full else 0,
+            "web_searches_limit": full.get("web_searches_limit", 0) if full else 0,
+            "sub_status": full.get("sub_status", "none") if full else "none",
+            "trial_ends_at": full.get("trial_ends_at") if full else None,
+            "payg_enabled": bool(full.get("payg_enabled", False)) if full else False,
+            "opt_out_training": bool(full.get("opt_out_training", False)) if full else False,
+            "admin_override": bool(full.get("admin_override", False)) if full else False,
         }
     except AuthError as e:
         try:

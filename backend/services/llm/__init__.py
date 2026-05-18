@@ -17,10 +17,12 @@ from .usage import (
     clear_usage_context,
     record_llm_usage,
     set_usage_context,
+    set_user_context,
 )
 
 __all__ = [
     "LLM", "ToolStreamResult",
     "load_config", "AppConfig", "RunStorage",
     "set_usage_context", "clear_usage_context", "record_llm_usage",
+    "set_user_context",
 ]

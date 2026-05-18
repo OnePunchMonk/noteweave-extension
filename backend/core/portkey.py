@@ -258,4 +258,13 @@ def portkey_extra_headers(provider: str = "openai") -> dict[str, str]:
             headers["x-portkey-metadata"] = json.dumps(md, default=str)
         except Exception:
             logger.exception("portkey: failed to serialize metadata header")
+    # Per-user training/log opt-out: when on, Portkey routes the call
+    # (we still get cost + latency metrics) but does not persist prompt
+    # or completion bodies. Docs: portkey.ai/docs/product/observability/logs
+    try:
+        from core.portkey_context import get_opt_out_training
+        if get_opt_out_training():
+            headers["x-portkey-debug"] = "false"
+    except Exception:
+        pass
     return headers

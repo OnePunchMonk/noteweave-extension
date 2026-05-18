@@ -68,6 +68,74 @@ class Settings(BaseSettings):
     # Hypothesis agent
     use_extractor: bool = False
 
+    # Razorpay — TEST mode keys (used when mode=local). Test cards never
+    # actually charge anyone. Safe to use in dev. The plan IDs here point
+    # at the test-mode catalog.
+    razorpay_test_key_id: str = ""
+    razorpay_test_key_secret: str = ""
+    razorpay_test_webhook_secret: str = ""
+    razorpay_test_pro_plan_id: str = ""
+    razorpay_test_premium_plan_id: str = ""
+
+    # Razorpay — LIVE mode keys (used when mode=prod). REAL MONEY. Live
+    # plan IDs need to be created in the Razorpay dashboard separately
+    # from test plans (each mode has its own catalog).
+    razorpay_live_key_id: str = ""
+    razorpay_live_key_secret: str = ""
+    razorpay_live_webhook_secret: str = ""
+    razorpay_live_pro_plan_id: str = ""
+    razorpay_live_premium_plan_id: str = ""
+
+    # Legacy single-pair fields kept so `extra="ignore"` doesn't error
+    # if the env still has them — but the `@property` accessors below
+    # auto-pick TEST vs LIVE based on mode. Read these via the property
+    # form (`s.razorpay_key_id`, not `s.razorpay_key_id_field`).
+    razorpay_key_id_field: str = ""  # populated from RAZORPAY_KEY_ID in .env
+    razorpay_key_secret_field: str = ""
+    razorpay_webhook_secret_field: str = ""
+    razorpay_pro_plan_id_field: str = ""
+    razorpay_premium_plan_id_field: str = ""
+
+    def _pick(self, live: str, test: str) -> str:
+        return (live if self.mode == "prod" else test) or ""
+
+    @property
+    def razorpay_key_id(self) -> str:
+        return self._pick(self.razorpay_live_key_id, self.razorpay_test_key_id)
+
+    @property
+    def razorpay_key_secret(self) -> str:
+        return self._pick(self.razorpay_live_key_secret, self.razorpay_test_key_secret)
+
+    @property
+    def razorpay_webhook_secret(self) -> str:
+        return self._pick(self.razorpay_live_webhook_secret, self.razorpay_test_webhook_secret)
+
+    @property
+    def razorpay_pro_plan_id(self) -> str:
+        return self._pick(self.razorpay_live_pro_plan_id, self.razorpay_test_pro_plan_id)
+
+    @property
+    def razorpay_premium_plan_id(self) -> str:
+        return self._pick(self.razorpay_live_premium_plan_id, self.razorpay_test_premium_plan_id)
+
+    # Webapp + marketing URLs, mode-aware. `webapp_url` and
+    # `main_webapp_url` properties below pick the right one based on
+    # `mode` ("local" vs "prod"). Used for invite-email links and any
+    # URL the backend bakes into outbound mail.
+    webapp_local_url: str = "http://localhost:3000"
+    webapp_prod_url: str = "https://apps.noteweave.io"
+    main_webapp_local_url: str = "http://localhost:3006"
+    main_webapp_prod_url: str = "https://noteweave.io"
+
+    @property
+    def webapp_url(self) -> str:
+        return self.webapp_prod_url if self.mode == "prod" else self.webapp_local_url
+
+    @property
+    def main_webapp_url(self) -> str:
+        return self.main_webapp_prod_url if self.mode == "prod" else self.main_webapp_local_url
+
     # Server
     host: str = "0.0.0.0"
     port: int = 7432  # overridden by mode: local=7432, prod=7433

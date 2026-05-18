@@ -566,11 +566,99 @@ export class AgentClient {
         this.onMessage({ type: 'tool_result', tool, result: `Error: ${message}` });
     }
 
+    // Whitelist of basenames that should auto-open when the agent writes
+    // them. Restricting to high-value artifacts avoids noise from per-stage
+    // machine-internal files (context_scoping.md, context_orchestrator.md,
+    // metadata.json, etc.). PDFs are handled separately by extension below.
+    private static readonly _AUTO_OPEN_MD_BASENAMES: ReadonlySet<string> = new Set([
+        'context_exploration.md',
+        'papers_found.md',
+        'analysis.md',          // per-paper E3 critique
+        'deep-analysis.md',     // parent cross-paper synthesis
+        'instructions.md',      // master experimental plan
+    ]);
+
+    /**
+     * Auto-open a freshly-written file in the editor using a preview tab.
+     *
+     * Two reasons this matters:
+     *   1. UX — the user sees the artifact materialize as soon as the
+     *      agent writes it, without needing to click anything.
+     *   2. Tab management — previous behavior used `preview: false` so
+     *      EVERY write opened a NEW permanent tab. A turn that wrote
+     *      papers_found.md → analysis.md → instructions.md ended with
+     *      3 tabs side-by-side. `preview: true` (Cursor-like) reuses
+     *      the same italic-titled tab so the THIRD write replaces the
+     *      first two, leaving exactly 1 tab showing the latest file.
+     *
+     * Respects `noteweave.autoOpenWrittenFiles` setting (default true).
+     * Whitelisted to .md basenames in _AUTO_OPEN_MD_BASENAMES plus all
+     * .pdf files. Other writes (paper.tex, references.bib, code files,
+     * metadata.json) are silent — user can still click the inline CTA
+     * pill to open them.
+     */
+    private async _maybeAutoOpen(rawPath: string): Promise<void> {
+        if (!rawPath) return;
+        if (this._isRestoring) return;  // history replay — don't pop tabs
+        try {
+            const cfg = vscode.workspace.getConfiguration('noteweave');
+            if (!cfg.get<boolean>('autoOpenWrittenFiles', true)) return;
+        } catch { /* missing config object → default true */ }
+
+        const lowered = rawPath.toLowerCase();
+        const basename = path.basename(lowered);
+        const isPdf = lowered.endsWith('.pdf');
+        const isWhitelistedMd = basename.endsWith('.md')
+            && AgentClient._AUTO_OPEN_MD_BASENAMES.has(basename);
+        if (!isPdf && !isWhitelistedMd) return;
+
+        // Resolve relative path against workspace root (matches the
+        // path resolution already used by the open_file message handler
+        // in ChatHost.ts).
+        const resolved = path.isAbsolute(rawPath)
+            ? rawPath
+            : this.workspacePath
+                ? path.join(this.workspacePath, rawPath)
+                : rawPath;
+        const uri = vscode.Uri.file(resolved);
+
+        // The file was JUST written by fsBridge.writeFile — it's
+        // guaranteed to exist. No fs.stat needed (saves an IO roundtrip).
+        try {
+            if (isPdf) {
+                // VS Code's PDF preview uses the built-in 'vscode.open'
+                // command. The 'preview: true' option here also enables
+                // tab reuse for PDFs.
+                await vscode.commands.executeCommand('vscode.open', uri, {
+                    preview: true,
+                    preserveFocus: true,  // don't yank focus off the chat
+                });
+            } else {
+                const doc = await vscode.workspace.openTextDocument(uri);
+                await vscode.window.showTextDocument(doc, {
+                    preview: true,        // reuse same preview tab
+                    preserveFocus: true,  // keep cursor in chat
+                });
+            }
+        } catch (e) {
+            // Best-effort. If the editor can't open (e.g. file just got
+            // deleted by user, or workspace permissions), don't bubble.
+            console.warn(`[NW] auto-open failed for ${rawPath}:`,
+                e instanceof Error ? e.message : String(e));
+        }
+    }
+
 
     private async _handleAction(msg: any): Promise<void> {
         const tool: string = msg.tool;
         const args: Record<string, any> = msg.args || {};
-        console.log(`[NW][tool] Action: agent=${msg.agent} tool=${tool}${msg._synthetic ? ' (re-exec)' : ''}${this._isRestoring ? ' (restore — display only)' : ''}`);
+        // Backend marks internal probes (e.g. pipeline path migration checks)
+        // with silent:true. We still execute the tool and send the observation
+        // back over WS, but suppress tool_call / tool_result UI events so they
+        // don't render as pills.
+        const silent: boolean = !!msg.silent;
+        const uiEmit = (m: any) => { if (!silent) this.onMessage(m); };
+        console.log(`[NW][tool] Action: agent=${msg.agent} tool=${tool}${silent ? ' (silent)' : ''}${msg._synthetic ? ' (re-exec)' : ''}${this._isRestoring ? ' (restore — display only)' : ''}`);
 
         // During history replay, show the tool call but do NOT re-execute.
         // Re-running write_file / run_code / bash etc. would clobber files
@@ -595,11 +683,16 @@ export class AgentClient {
         // ── Client-side tools ──
 
         if (tool === 'write_file') {
-            this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
+            uiEmit({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
             try {
                 await this.fsBridge.writeFile(args.path, args.content);
                 this.sendWs({ type: 'observation', tool: 'write_file', result: JSON.stringify({ success: true }) });
-                this.onMessage({ type: 'tool_result', tool, result: `✓ Wrote ${args.path}` });
+                uiEmit({ type: 'tool_result', tool, result: `✓ Wrote ${args.path}` });
+                // Auto-open the file in the editor (preview tab → next
+                // auto-open reuses the same tab, so a turn that writes
+                // 3 files ends with 1 tab showing the latest, not 3
+                // stacked tabs).
+                if (!silent) void this._maybeAutoOpen(args.path);
             } catch (e) { this._reportToolFailure(tool, e); }
             return;
         }
@@ -612,12 +705,16 @@ export class AgentClient {
                 await this.fsBridge.writeFileBinary(args.path, args.content || '');
                 this.sendWs({ type: 'observation', tool: 'write_file_binary', result: JSON.stringify({ success: true }) });
                 this.onMessage({ type: 'tool_result', tool, result: `✓ Wrote ${args.path} (binary)` });
+                // Auto-open binary writes too — PDFs benefit (paper.pdf
+                // is the only common case; opens in VS Code's PDF
+                // preview pane via vscode.open command).
+                void this._maybeAutoOpen(args.path);
             } catch (e) { this._reportToolFailure(tool, e); }
             return;
         }
 
         if (tool === 'read_file') {
-            this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
+            uiEmit({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
             try {
                 const res = await this.fsBridge.readFile(args.path, args.offset, args.limit);
                 let observation: string;
@@ -642,7 +739,7 @@ export class AgentClient {
                     uiPreview = res.content.slice(0, 500);
                 }
                 this.sendWs({ type: 'observation', tool: 'read_file', result: observation });
-                this.onMessage({ type: 'tool_result', tool, result: uiPreview });
+                uiEmit({ type: 'tool_result', tool, result: uiPreview });
             } catch (e) { this._reportToolFailure(tool, e); }
             return;
         }
@@ -659,11 +756,11 @@ export class AgentClient {
         }
 
         if (tool === 'list_files') {
-            this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
+            uiEmit({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(args) });
             try {
                 const result = await this.fsBridge.listFiles(args.path || '.');
                 this.sendWs({ type: 'observation', tool: 'list_files', result });
-                this.onMessage({ type: 'tool_result', tool, result: result.slice(0, 500) });
+                uiEmit({ type: 'tool_result', tool, result: result.slice(0, 500) });
             } catch (e) { this._reportToolFailure(tool, e); }
             return;
         }

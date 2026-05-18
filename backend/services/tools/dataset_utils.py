@@ -32,6 +32,11 @@ def _tavily_search(query: str, max_results: int = 8) -> list[dict]:
     api_key = os.environ.get("TAVILY_API_KEY", "")
     if not api_key:
         return []
+    from services.llm.usage import get_active_user_id
+    from core.quota import check_web_search_allowed_sync, increment_web_searches_sync
+    uid = get_active_user_id()
+    if uid and not check_web_search_allowed_sync(uid):
+        return []  # quota exhausted
     payload = json.dumps({
         "api_key": api_key,
         "query": query,
@@ -44,7 +49,10 @@ def _tavily_search(query: str, max_results: int = 8) -> list[dict]:
            "-H", "Content-Type: application/json", "-d", payload]
     try:
         out = subprocess.check_output(cmd, timeout=15).decode()
-        return json.loads(out).get("results", [])
+        results = json.loads(out).get("results", [])
+        if results and uid:
+            increment_web_searches_sync(uid)
+        return results
     except Exception:
         return []
 

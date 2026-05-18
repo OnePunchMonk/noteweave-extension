@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pricing — Noteweave</title>
+
+  <!-- Primary SEO -->
+  <meta name="description" content="Simple, usage-based pricing for Noteweave. Free 14-day trial, then pick Pro or Premium. Enterprise tier with VPC + zero retention." />
+  <meta name="author" content="Noteweave" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#E5E5E5" />
+  <link rel="canonical" href="https://noteweave.io/pricing.html" />
+  <link rel="icon" type="image/x-icon" href="favicon.ico" />
+  <link rel="icon" type="image/png" sizes="16x16" href="assets/images/favicon-16.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/images/favicon-32.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/images/favicon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/images/apple-touch-icon.png" />
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Noteweave" />
+  <meta property="og:title" content="Pricing — Noteweave" />
+  <meta property="og:description" content="Simple, usage-based pricing for Noteweave. Free 14-day trial, then pick Pro or Premium." />
+  <meta property="og:url" content="https://noteweave.io/pricing.html" />
+  <meta property="og:image" content="https://noteweave.io/assets/images/og-image.jpg" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@noteweave_" />
+  <meta name="twitter:title" content="Pricing — Noteweave" />
+  <meta name="twitter:description" content="Simple, usage-based pricing for Noteweave." />
+  <meta name="twitter:image" content="https://noteweave.io/assets/images/og-image.jpg" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=42dot+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700,900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/phosphor-icons.css" />
+  <link rel="stylesheet" href="css/legal.css" />
+  <link rel="stylesheet" href="css/machine.css" />
+  <link rel="stylesheet" href="css/cursor-trail.css" />
+  <link rel="stylesheet" href="css/health-pill.css">
+  <link rel="stylesheet" href="css/pricing.css">
+</head>
+<body>
+  <!-- ===== NAV ===== -->
+  <nav class="nav intersect-bottom">
+    <div class="wrap nav-inner">
+      <a class="nav-logo" href="index.html" aria-label="Noteweave home">
+        <img src="assets/svgs/noteweave-logo.svg" alt="Noteweave" />
+      </a>
+      <ul class="nav-links">
+        <li><a href="about.html">About</a></li>
+        <li><a href="pricing.html" aria-current="page">Pricing</a></li>
+        <li><a href="blog.html">Blog</a></li>
+        <li><a href="contact-us.html">Contact</a></li>
+      </ul>
+      <button class="nav-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="primary-nav">
+        <span></span><span></span><span></span>
+      </button>
+      <div class="nav-cta" id="primary-nav">
+        <a class="btn btn-light" href="https://apps.noteweave.io/login">Log in</a>
+        <a class="btn btn-light" href="https://apps.noteweave.io/signup">Sign up</a>
+        <a class="btn btn-dark" href="contact-us.html">Talk to us</a>
+      </div>
+    </div>
+  </nav>
+
+  <!-- ===== PRICING ===== -->
+  <main class="wrap">
+    <section class="pricing-hero">
+      <h1>Simple, usage-based pricing</h1>
+      <p>Start free for 14 days. Upgrade when you need more credits.</p>
+    </section>
+
+    <div id="pricing-status" class="pricing-status"></div>
+    <div id="pricing-error" class="pricing-error" style="display: none;"></div>
+
+    <div id="pricing-grid" class="pricing-grid">
+      <!-- Populated by js/pricing.js after /billing/plans fetch. -->
+    </div>
+  </main>
+
+  <!-- ===== FOOTER ===== -->
+  <footer class="footer">
+    <div class="footer-content">
+      <div class="footer-row footer-row-top">
+        <a class="footer-logo" href="index.html" aria-label="Noteweave home">
+          <img src="assets/svgs/noteweave-logo.svg" alt="Noteweave" />
+        </a>
+        <ul class="footer-nav">
+          <li><a href="about.html">About</a></li>
+          <li><a href="blog.html">Blog</a></li>
+          <li><a href="contact-us.html">Contact</a></li>
+        </ul>
+        <div class="footer-socials">
+          <a class="footer-slack-pill" href="https://discord.gg/5yr9S7q9N" target="_blank" rel="noopener" aria-label="Join Noteweave Discord community">
+            <i class="ph ph-discord-logo" aria-hidden="true" style="font-size:17px;line-height:1;"></i>
+            <span>Join community</span>
+          </a>
+          <a href="https://x.com/noteweave_" target="_blank" rel="noopener" aria-label="Noteweave on X">
+            <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+              <path d="M214.75,211.71l-62.6-98.38,61.77-67.95a8,8,0,0,0-11.84-10.76L143.24,99.34,102.75,35.71A8,8,0,0,0,96,32H48a8,8,0,0,0-6.75,12.29l62.6,98.38L42.08,210.62a8,8,0,1,0,11.84,10.76l58.84-64.72,40.49,63.63A8,8,0,0,0,160,224h48a8,8,0,0,0,6.75-12.29ZM164.39,208,62.57,48H91.61L193.43,208Z"/>
+            </svg>
+          </a>
+          <a href="https://www.linkedin.com/company/noteweave/" target="_blank" rel="noopener" aria-label="Noteweave on LinkedIn">
+            <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+              <path d="M216,24H40A16,16,0,0,0,24,40V216a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V40A16,16,0,0,0,216,24Zm0,192H40V40H216V216ZM96,112v64a8,8,0,0,1-16,0V112a8,8,0,0,1,16,0Zm88,28v36a8,8,0,0,1-16,0V140a20,20,0,0,0-40,0v36a8,8,0,0,1-16,0V112a8,8,0,0,1,15.79-1.78A36,36,0,0,1,184,140ZM100,84A12,12,0,1,1,88,72,12,12,0,0,1,100,84Z"/>
+            </svg>
+          </a>
+        </div>
+      </div>
+    </div>
+    <div class="footer-divider"></div>
+    <div class="footer-content">
+      <div class="footer-row footer-row-bottom">
+        <div class="footer-copy">Copyright © 2026 Noteweave. All rights reserved</div>
+        <div class="nw-health-pill" id="nw-health-pill" role="status" aria-live="polite" title="Backend status — pinged every 30s">
+          <span class="nw-health-dot" aria-hidden="true"></span>
+          <span class="nw-health-label">Checking status…</span>
+        </div>
+        <ul class="footer-meta">
+          <li><a href="privacy.html">Privacy Policy</a></li>
+          <li><a href="terms.html">Terms &amp; Conditions</a></li>
+        </ul>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/cursor-trail.js"></script>
+  <script src="js/health-pill.js" defer></script>
+  <script src="js/pricing.js" defer></script>
+  <script src="js/webapp-urls.js" defer></script>
+</body>
+</html>

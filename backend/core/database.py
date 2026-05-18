@@ -18,9 +18,15 @@ from core.config import get_settings
 _pool: asyncpg.Pool | None = None
 
 PLAN_LIMITS = {
-    "free": 220_000,
-    "pro": 1_000_000,
+    "free": 200_000,
+    "pro": 1_500_000,
+    "premium": 4_000_000,
+    "enterprise": 2_000_000_000,
+    # Legacy plans kept so existing rows with these values don't reject in
+    # set_user_plan(); these are no longer offered as new-signup targets.
     "team": 5_000_000,
+    "ultra_platinum": 2_147_483_647,
+    "unlimited": 2_000_000_000,
 }
 
 
@@ -180,9 +186,18 @@ async def create_user_from_clerk(
 
     user_id = str(uuid.uuid4())
     async with pool.acquire() as conn:
+        # New signups auto-start their 14-day free trial. They stay on
+        # Free limits — the trial is purely a time window, not a credit
+        # boost. After 14 days the quota gate trips with `trial_expired`
+        # and they must upgrade to Pro/Premium.
         row = await conn.fetchrow(
-            """INSERT INTO users (id, clerk_id, email, name, avatar_url, organization, plan, tokens_used, tokens_limit, email_verified)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            """INSERT INTO users (id, clerk_id, email, name, avatar_url,
+                                  organization, plan, tokens_used, tokens_limit,
+                                  email_verified,
+                                  analyses_limit, web_searches_limit,
+                                  trial_started_at, trial_ends_at, sub_status)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+                       4, 10, now(), now() + INTERVAL '14 days', 'trialing')
                RETURNING *""",
             uuid.UUID(user_id), clerk_id, email, name, avatar_url, organization,
             "free", 0, PLAN_LIMITS["free"], False,

@@ -232,3 +232,272 @@ export async function revokeToken(token: string, tokenId: string) {
 export async function deleteAccount(token: string) {
   return api<{ message: string }>("/users/me", { method: "DELETE", token });
 }
+
+// ── Teams ───────────────────────────────────────────────────────────────
+
+export type TeamRole = "super_admin" | "admin" | "member";
+
+export type TeamMember = {
+  user_id: string;
+  email: string;
+  name: string;
+  avatar_url: string;
+  role: TeamRole;
+  joined_at: string | null;
+  tokens_used: number;
+};
+
+export type PendingInvite = {
+  email: string;
+  role: "admin" | "member";
+  expires_at: string;
+};
+
+export type TeamInfo = {
+  id: string;
+  name: string;
+  domain: string;
+  plan: string;
+  tokens_limit: number;
+  created_at: string | null;
+};
+
+export type MyTeamResponse = {
+  team: TeamInfo | null;
+  members: TeamMember[];
+  my_role: TeamRole | null;
+  pending_invites?: PendingInvite[];
+};
+
+export async function getMyTeam(token: string) {
+  return api<MyTeamResponse>("/teams/me", { token });
+}
+
+export type CheckDomainResponse = {
+  team_exists: boolean;
+  domain: string;
+  team_name?: string;
+};
+
+export async function checkTeamDomain(email: string) {
+  // Unauth — used during signup before the user has a token.
+  return api<CheckDomainResponse>(
+    `/teams/check-domain?email=${encodeURIComponent(email)}`,
+  );
+}
+
+export async function createTeam(token: string, name: string) {
+  return api<{ team: TeamInfo; my_role: TeamRole }>(
+    "/teams/create", { method: "POST", body: { name }, token },
+  );
+}
+
+export async function inviteMember(
+  token: string, email: string, role: "admin" | "member",
+) {
+  return api<{ ok: boolean; email: string; role: string; expires_at: string }>(
+    "/teams/invite", { method: "POST", body: { email, role }, token },
+  );
+}
+
+export async function resendInvite(token: string, email: string) {
+  return api<{ ok: boolean; email: string; expires_at: string }>(
+    "/teams/invite/resend", { method: "POST", body: { email }, token },
+  );
+}
+
+export async function getInviteInfo(inviteToken: string) {
+  // Unauth — used to render the accept-invite landing page.
+  return api<{
+    email: string; role: "admin" | "member"; team_name: string;
+    team_domain: string; expires_at: string;
+  }>(`/teams/invite-info?token=${encodeURIComponent(inviteToken)}`);
+}
+
+export async function acceptInvite(token: string, inviteToken: string) {
+  return api<{ team: TeamInfo; my_role: TeamRole }>(
+    "/teams/accept-invite", { method: "POST", body: { token: inviteToken }, token },
+  );
+}
+
+export async function removeMember(token: string, userId: string) {
+  return api<{ ok: boolean; removed_user_id: string }>(
+    `/teams/members/${userId}`, { method: "DELETE", token },
+  );
+}
+
+export async function changeMemberRole(
+  token: string, userId: string, role: TeamRole,
+) {
+  return api<{ ok: boolean; user_id: string; new_role: TeamRole }>(
+    `/teams/members/${userId}/role`, { method: "POST", body: { role }, token },
+  );
+}
+
+export type MemberUsageResponse = {
+  user: {
+    id: string; email: string; name: string; avatar_url: string;
+    tokens_used: number; tokens_limit: number; plan: string;
+  };
+  breakdown: { agent: string; model: string; input_tokens: number; output_tokens: number; calls: number }[];
+  last_30d: { day: string; tokens: number }[];
+};
+
+export async function getMemberUsage(token: string, memberId?: string) {
+  const q = memberId ? `?member_id=${encodeURIComponent(memberId)}` : "";
+  return api<MemberUsageResponse>(`/teams/usage${q}`, { token });
+}
+
+// ── Billing (Razorpay) ──────────────────────────────────────────────────
+
+export type PlanSlug = "free" | "pro" | "premium" | "enterprise";
+
+export type PlanInfo = {
+  name: string;
+  price_inr_per_month: number | null;
+  price_usd_per_month?: number;
+  tokens_limit: number;
+  analyses_limit: number;
+  web_searches_limit: number;
+  seat_cap: number;
+  features: string[];
+};
+
+export async function getPlans() {
+  return api<{ plans: Record<PlanSlug, PlanInfo> }>("/billing/plans");
+}
+
+export type BillingStatus = {
+  plan: PlanSlug;
+  sub_status: string;
+  trial_started_at: string | null;
+  trial_ends_at: string | null;
+  trial_days_left: number | null;
+  admin_override: boolean;
+  payg_enabled: boolean;
+  opt_out_training: boolean;
+  razorpay_customer_id: string | null;
+  razorpay_sub_id: string | null;
+  tokens_used: number;
+  tokens_limit: number;
+  analyses_used: number;
+  analyses_limit: number;
+  web_searches_used: number;
+  web_searches_limit: number;
+  // Country routing — set by GeoIP at signup, optionally overridden.
+  country: string | null;
+  billing_country: string | null;
+  effective_country: string | null;
+  // PayPal one-off period — only set when user paid via PayPal.
+  plan_expires_at: string | null;
+  plan_days_left: number | null;
+};
+
+export async function getBillingStatus(token: string) {
+  return api<BillingStatus>("/billing/status", { token });
+}
+
+export type UpgradeResponse = {
+  plan: PlanSlug;
+  sub_status: string;
+  razorpay_subscription_id?: string;
+  razorpay_customer_id?: string;
+  razorpay_key_id?: string;
+  checkout_url?: string | null;
+  stub?: boolean;
+};
+
+export async function startUpgrade(token: string, plan: PlanSlug) {
+  return api<UpgradeResponse>("/billing/upgrade", {
+    method: "POST", body: { plan }, token,
+  });
+}
+
+// ── PayPal one-off (non-IN users) ──────────────────────────────────────
+
+export type PayPalOrderResponse = {
+  order_id: string;
+  amount: number;       // in cents (USD)
+  currency: "USD";
+  razorpay_key_id: string;
+  plan: "pro" | "premium";
+};
+
+export async function createPayPalOrder(token: string, plan: "pro" | "premium") {
+  return api<PayPalOrderResponse>("/billing/paypal/create-order", {
+    method: "POST", body: { plan }, token,
+  });
+}
+
+export async function verifyPayPalPayment(
+  token: string,
+  payload: {
+    razorpay_payment_id: string;
+    razorpay_order_id: string;
+    razorpay_signature: string;
+  },
+) {
+  return api<{ plan: "pro" | "premium"; stacked_days: number }>(
+    "/billing/paypal/verify-payment",
+    { method: "POST", body: payload, token },
+  );
+}
+
+export async function setBillingCountry(token: string, country: string) {
+  // Empty string clears the override (falls back to GeoIP-detected
+  // country). Two-letter ISO codes only.
+  return api<{ billing_country: string | null }>("/billing/set-country", {
+    method: "POST", body: { country: country.toUpperCase() }, token,
+  });
+}
+
+export async function verifyPayment(
+  token: string,
+  payload: {
+    razorpay_payment_id: string;
+    razorpay_subscription_id: string;
+    razorpay_signature: string;
+  },
+) {
+  return api<{ plan: PlanSlug; sub_status: string }>("/billing/verify-payment", {
+    method: "POST", body: payload, token,
+  });
+}
+
+export async function cancelSubscription(token: string) {
+  return api<{ sub_status: string; cancel_at_cycle_end?: boolean; immediate?: boolean }>(
+    "/billing/cancel", { method: "POST", token },
+  );
+}
+
+export async function togglePayg(token: string, enabled: boolean) {
+  return api<{ payg_enabled: boolean }>("/billing/payg/toggle", {
+    method: "POST", body: { enabled }, token,
+  });
+}
+
+export async function toggleTrainingOptOut(token: string, enabled: boolean) {
+  return api<{ opt_out_training: boolean }>("/billing/training/toggle", {
+    method: "POST", body: { enabled }, token,
+  });
+}
+
+export type Invoice = {
+  kind: "invoice";
+  id: string;
+  invoice_number: string | null;
+  status: "paid" | "issued" | "partially_paid" | "expired" | "cancelled" | string;
+  amount: number;        // paise
+  amount_paid: number;
+  amount_due: number;
+  currency: string;
+  issued_at: number | null;
+  paid_at: number | null;
+  short_url: string | null;
+  subscription_id: string | null;
+  description: string | null;
+};
+
+export async function getInvoices(token: string) {
+  return api<{ items: Invoice[]; warning?: string }>("/billing/invoices", { token });
+}

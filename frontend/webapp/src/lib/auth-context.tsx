@@ -6,6 +6,22 @@ import { identify, resetIdentity } from "@/lib/analytics";
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:7432";
 const TOKEN_KEY = "nw_token";
 
+/**
+ * Browser-side IANA timezone, e.g. "Europe/Amsterdam" or "Asia/Kolkata".
+ * Sent on signup/login as a GeoIP fallback so backend can route a user
+ * to ₹/Razorpay vs $/PayPal billing when the public IP isn't available
+ * (SSH-tunneled dev, corporate proxy stripping XFF, localhost). Safe
+ * server-side fallback: returns undefined when called during SSR.
+ */
+function clientTimezone(): string | undefined {
+  if (typeof Intl === "undefined") return undefined;
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 type User = {
   user_id: string;
   email: string;
@@ -113,7 +129,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const res = await fetch(`${API_URL}/auth/signup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password, name }),
+      body: JSON.stringify({
+        email, password, name,
+        client_timezone: clientTimezone(),
+      }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: "Signup failed" }));
@@ -145,7 +164,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const res = await fetch(`${API_URL}/auth/google`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code, redirect_uri: redirectUri }),
+      body: JSON.stringify({
+        code, redirect_uri: redirectUri,
+        client_timezone: clientTimezone(),
+      }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: "Google login failed" }));

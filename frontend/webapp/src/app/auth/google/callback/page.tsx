@@ -5,6 +5,15 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 
+/** Same guard as login: only allow same-origin relative paths. */
+function safeNext(raw: string | null): string {
+  if (!raw) return "";
+  let decoded = raw;
+  try { decoded = decodeURIComponent(raw); } catch { /* leave as-is */ }
+  if (!decoded.startsWith("/") || decoded.startsWith("//")) return "";
+  return decoded;
+}
+
 function GoogleCallbackInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -17,11 +26,20 @@ function GoogleCallbackInner() {
       setError("No authorization code received from Google");
       return;
     }
+    // `state` was set on /login as the next URL the user wants to land
+    // on (e.g. /accept-invite?token=...). Falls back to /dashboard or
+    // /onboarding for fresh users.
+    const stateNext = safeNext(searchParams.get("state"));
 
     const redirectUri = `${window.location.origin}/auth/google/callback`;
     loginWithGoogle(code, redirectUri)
       .then((result) => {
-        router.push(result?.needs_onboarding ? "/onboarding" : "/dashboard");
+        const dest = stateNext
+          ? stateNext
+          : result?.needs_onboarding
+            ? "/onboarding"
+            : "/dashboard";
+        router.push(dest);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Google login failed"));
   }, [searchParams, loginWithGoogle, router]);

@@ -46,6 +46,16 @@ async def get_my_profile(user: dict = Depends(require_auth)):
         "tokens_used": full_user.get("tokens_used", 0),
         "tokens_limit": full_user.get("tokens_limit", 0),
         "created_at": full_user.get("created_at", ""),
+        # ── Billing model fields (migration 010) ──
+        "analyses_used": full_user.get("analyses_used", 0),
+        "analyses_limit": full_user.get("analyses_limit", 0),
+        "web_searches_used": full_user.get("web_searches_used", 0),
+        "web_searches_limit": full_user.get("web_searches_limit", 0),
+        "sub_status": full_user.get("sub_status", "none"),
+        "trial_ends_at": full_user.get("trial_ends_at"),
+        "payg_enabled": bool(full_user.get("payg_enabled", False)),
+        "opt_out_training": bool(full_user.get("opt_out_training", False)),
+        "admin_override": bool(full_user.get("admin_override", False)),
     }
 
 

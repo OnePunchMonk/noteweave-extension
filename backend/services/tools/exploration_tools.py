@@ -1685,9 +1685,17 @@ def search_papers_v2_tool(agent_name: str) -> Tool:
             t = (d.get("title") or "")[:40].lower()
             return re.sub(r"[^a-z0-9]+", "-", t).strip("-") or "paper"
 
-        # merged is already truncated to _SHOW_TOP at step 3a, so the
-        # shortlist IS the full returned set.
-        shortlist = merged
+        # Use the SESSION-CUMULATIVE found_papers list, not just this
+        # call's `merged`. Without this, every subsequent search_papers_v2
+        # call in the same turn overwrites papers_found.md with ONLY its
+        # own results — so a query that doesn't surface a key paper (rank
+        # 5 in q1, missing in q3) erases the prior file. Empirically seen:
+        # in ext_1779091731036 the user did 3 searches; q1+q2 had the
+        # target paper, q3 didn't, and q3 won the file. Now the file
+        # shows the de-duped union of all turn's searches, capped to
+        # _SHOW_TOP for readability.
+        accumulated = session.state.get("found_papers") or []
+        shortlist = accumulated[:_SHOW_TOP]
         try:
             md_lines: list[str] = [
                 f"# Search results: \"{original_query}\"",

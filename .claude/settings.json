@@ -1,4 +1,10 @@
 {
+  "permissions": {
+    "allow": [
+      "Bash(awk 'NR>=2078 && NR<=2243' backend/logs/events.jsonl)",
+      "Bash(lsof -ti:3000 -P -n)"
+    ]
+  },
   "hooks": {
     "PreToolUse": [
       {
@@ -10,11 +16,6 @@
           }
         ]
       }
-    ]
-  },
-  "permissions": {
-    "allow": [
-      "Bash(awk 'NR>=2078 && NR<=2243' backend/logs/events.jsonl)"
     ]
   }
 }

@@ -193,6 +193,31 @@ class RedisSession(BaseSession):
         self._publish({"type": "thought", "agent": agent, "text": text})
 
     async def send_action(self, agent: str, tool: str, args: dict) -> None:
+        # Per-session path scoping. Every file action that touches the
+        # agent-managed .noteweave/ surface (context_*.md, instructions.md,
+        # papers_found.md, papers/<slug>/..., etc.) is rewritten to
+        # `.noteweave/sessions/<session_id>/<rest>` so two chats on the same
+        # workspace never overwrite each other's context. See
+        # utils.session_paths for the scope rules. memory.md and user files
+        # are NOT rewritten — they stay global by design.
+        #
+        # Migration of any existing global file into the session subfolder
+        # happens once-per-session in pipeline.run_pipeline before the agent
+        # loop starts — see services/pipeline.py::_migrate_session_paths.
+        # Doing it here would race with in-flight read_file observations
+        # and steal the agent's tool results.
+        if tool in ("write_file", "write_file_binary", "read_file", "list_files", "grep_file") and isinstance(args, dict):
+            path = args.get("path")
+            if isinstance(path, str) and path:
+                try:
+                    from utils.session_paths import session_scoped_path
+                    new_path = session_scoped_path(path, self.session_id)
+                    if new_path != path:
+                        args = dict(args)
+                        args["path"] = new_path
+                except Exception:
+                    pass
+
         if tool == "ask_user":
             logger.info("[worker:%s] %s → ask_user: %.80s",
                         self.session_id, agent, args.get("question", ""))
@@ -212,6 +237,7 @@ class RedisSession(BaseSession):
         if tool in ("write_file", "write_file_binary"):
             self._last_write_path = str(args.get("path") or "")
         self._publish({"type": "action", "agent": agent, "tool": tool, "args": args})
+
 
     async def send_stream(self, agent: str, text: str) -> None:
         self.store.update_runtime(status="running", current_agent=agent)
@@ -242,7 +268,11 @@ class RedisSession(BaseSession):
                 continue
             entry: dict = {"label": label[:80]}
             if path:
-                entry["path"] = path[:512]
+                # FE click-to-open targets the literal path we send. Apply
+                # session-scoping so a CTA pointing at "analysis.md" opens
+                # the session's actual file, not a stale global one from
+                # another chat. See _fe_scoped_path docstring.
+                entry["path"] = self._fe_scoped_path(path)[:512]
             if command:
                 entry["command"] = command[:2000]
             hint = (a.get("hint") or "").strip()
@@ -256,6 +286,25 @@ class RedisSession(BaseSession):
             "agent": agent,
             "actions": cleaned,
         })
+
+    def _fe_scoped_path(self, path: str) -> str:
+        """Apply session path-scoping to a path before it leaves for the FE.
+
+        Callers (send_paper_progress, send_suggested_actions, inline-CTA
+        emitter) hand us logical `.noteweave/papers/<slug>/analysis.md`
+        paths but the actual write happened at the session-scoped
+        location `.noteweave/sessions/<sid>/papers/<slug>/analysis.md`.
+        If we leak the unscoped path to the FE, the click-to-open
+        handler hits a 404. Centralizing the rewrite here keeps every
+        FE-facing path consistent with send_action's actual writes.
+        """
+        if not path:
+            return path
+        try:
+            from utils.session_paths import session_scoped_path
+            return session_scoped_path(path, self.session_id)
+        except Exception:
+            return path
 
     async def send_paper_progress(
         self, *, slug: str, title: str, phase: str,
@@ -273,7 +322,7 @@ class RedisSession(BaseSession):
             "title": title,
             "phase": phase,
             "percent": int(percent),
-            "md_path": md_path,
+            "md_path": self._fe_scoped_path(md_path),
         })
 
     async def send_context_usage(

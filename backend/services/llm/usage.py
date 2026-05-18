@@ -42,6 +42,34 @@ def clear_usage_context() -> None:
     _usage_ctx.set(None)
 
 
+def get_active_user_id() -> Optional[str]:
+    """Read the user_id bound by set_user_context for the current task.
+
+    Returns None when no user is bound (e.g. health-check code paths).
+    Meter wiring (quota.py) uses this to attribute Tavily/E3 increments
+    to the right account without re-plumbing the call signature.
+    """
+    ctx = _usage_ctx.get()
+    if not ctx:
+        return None
+    uid = (ctx.get("user_id") or "").strip()
+    return uid or None
+
+
+def set_user_context(user_id: str) -> None:
+    """Bind the active user_id so LLM-internal token-usage logging can
+    write to the `token_usage` Postgres table (the source of truth for
+    the webapp dashboard). Without a user_id we still write the JSONL
+    trail but the dashboard row is skipped.
+
+    Pipeline job binds this once per turn alongside set_usage_context.
+    """
+    cur = _usage_ctx.get() or {}
+    nxt = dict(cur)
+    nxt["user_id"] = user_id or ""
+    _usage_ctx.set(nxt)
+
+
 def record_llm_usage(
     *,
     provider: str,
@@ -53,11 +81,16 @@ def record_llm_usage(
     elapsed_s: float,
     extra: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Write one record to runs/<session_id>/llm_usage.jsonl if usage context
-    is set; no-op otherwise.
+    """Write one record to runs/<session_id>/llm_usage.jsonl AND to the
+    `token_usage` Postgres table (if user context is set).
 
     Module-level so any call site (LLM class, leftover direct-SDK code) can
-    record usage without instantiating a provider.
+    record usage without instantiating a provider. The Postgres write
+    matters because the webapp dashboard reads only from `token_usage` —
+    if a code path bypasses this function (or this function fails to
+    insert), the user's per-agent / per-model tokens will under-report.
+    Empirically: pre-fix, deep_analysis was the worst offender — its E3
+    calls (often 7000+ tokens each) never made it to the dashboard.
     """
     ctx = _usage_ctx.get()
     if not ctx:
@@ -83,3 +116,87 @@ def record_llm_usage(
             f.write(json.dumps(record) + "\n")
     except Exception as e:
         logger.warning("Failed to write llm_usage.jsonl: %s", e)
+
+    # ── Postgres `token_usage` write — fire-and-forget, NEVER raises ──
+    # Webapp dashboard reads from this table; missing rows here =
+    # undercounting in the user-facing UI. Skip if user_id isn't on the
+    # context (e.g. unit tests, scripts that don't go through pipeline_job).
+    #
+    # Double-counting guard: the agent loop calls record_llm_usage AND
+    # log_token_usage explicitly, so when our caller comes from the
+    # agent loop (extra carries no `from_stream_internal`), we skip the
+    # Postgres write here. The dedicated LLM client `_record_*` methods
+    # pass `from_stream_internal=True` so direct-LLM callers (deep_analysis,
+    # chat_title, etc.) — which DON'T have a separate log_token_usage call
+    # — still get their tokens to the dashboard.
+    if not (extra and extra.get("from_stream_internal")):
+        return
+    user_id = (ctx.get("user_id") or "").strip()
+    in_t = int(prompt_tokens or 0)
+    out_t = int(completion_tokens or 0)
+    if not user_id or (in_t == 0 and out_t == 0):
+        return
+    try:
+        agent_label = "unknown"
+        if extra and isinstance(extra, dict) and extra.get("agent"):
+            agent_label = str(extra["agent"])
+        else:
+            # Fall back to deriving from the label string. Agent loop uses
+            # `agent:<name>`; deep_analysis uses `enhanced_two_pass_p1` /
+            # `enhanced_two_pass_p2`; etc.
+            if label.startswith("agent:"):
+                agent_label = label.split(":", 1)[1] or "unknown"
+            elif label:
+                # e.g. "enhanced_two_pass_p2" → "deep_analysis"
+                if "two_pass" in label or "enhanced_two_pass" in label:
+                    agent_label = "deep_analysis"
+                elif label == "resume_summary":
+                    agent_label = "compaction"
+                elif label == "paperclip.router":
+                    agent_label = "search.router"
+                elif label.startswith("search."):
+                    agent_label = label
+                else:
+                    agent_label = label[:40]
+
+        # Direct psycopg2 INSERT to avoid asyncpg + event-loop coupling.
+        # `record_llm_usage` is sync and may be called from threadpool
+        # workers (e.g. E3 in run_in_executor) where there's no live
+        # asyncio loop. Same pattern as core/llm_call_log.py.
+        import os
+        import psycopg2
+        dsn = os.environ.get(
+            "DATABASE_URL",
+            "postgresql://noteweave:noteweave_pass_2024@localhost:5432/noteweave",
+        )
+        conn = None
+        try:
+            conn = psycopg2.connect(dsn)
+            conn.autocommit = True
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO token_usage (user_id, session_id, agent, model, input_tokens, output_tokens)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (user_id, ctx["session_id"], agent_label, model or "unknown", in_t, out_t),
+            )
+        finally:
+            if conn is not None:
+                try: conn.close()
+                except Exception: pass
+        # Bump the running total on users.tokens_used too so the dashboard
+        # header reads correctly. Best-effort.
+        try:
+            conn2 = psycopg2.connect(dsn)
+            conn2.autocommit = True
+            cur2 = conn2.cursor()
+            cur2.execute(
+                "UPDATE users SET tokens_used = COALESCE(tokens_used, 0) + %s WHERE id = %s",
+                (in_t + out_t, user_id),
+            )
+            conn2.close()
+        except Exception:
+            pass
+    except Exception as e:
+        logger.warning("token_usage insert failed (label=%s): %s", label, e)

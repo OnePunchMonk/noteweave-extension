@@ -52,3 +52,6 @@ pandas>=3.0.0
 
 # ── Structured logging ──────────────────────────────────────────────────
 structlog>=25.1.0
+
+# ── Billing (Razorpay subscriptions + webhook HMAC verify) ──────────────
+razorpay>=2.0.1

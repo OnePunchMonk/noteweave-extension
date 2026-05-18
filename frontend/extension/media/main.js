@@ -2217,6 +2217,10 @@
                 appendStream(msg.agent, msg.text);
                 break;
 
+            case 'system':
+                appendSystemMessage(msg.text || '');
+                break;
+
             case 'paper_progress':
                 handlePaperProgress(msg);
                 break;
@@ -2402,6 +2406,32 @@
                 setChatTitle('');
                 appendSystemMessage('Logged out successfully.');
                 break;
+
+            case 'health_state': {
+                // Render the always-visible #status-badge in the header.
+                // green dot + "Live" when backend /health returned ok=true,
+                // red dot + "Down" otherwise. ChatHost polls /health every 30s.
+                const badge = document.getElementById('status-badge');
+                if (badge) {
+                    const dot = badge.querySelector('.status-badge-dot');
+                    const label = badge.querySelector('.status-badge-label');
+                    const ok = !!msg.ok;
+                    badge.classList.toggle('status-badge--ok', ok);
+                    badge.classList.toggle('status-badge--down', !ok);
+                    if (dot) {
+                        dot.style.background = ok ? '#10b981' : '#ef4444';
+                    }
+                    if (label) {
+                        label.textContent = ok ? 'Live' : 'Down';
+                    }
+                    const tip = ok
+                        ? (msg.queued != null ? `Backend live · ${msg.queued} queued jobs` : 'Backend live')
+                        : 'Backend unreachable — check your connection';
+                    badge.setAttribute('data-nw-tip', tip);
+                    badge.setAttribute('aria-label', tip);
+                }
+                break;
+            }
 
             case 'auth_state':
                 setAuthAction(!!msg.authenticated);

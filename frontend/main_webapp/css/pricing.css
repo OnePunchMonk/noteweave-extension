@@ -1,0 +1,178 @@
+/* pricing.css — pricing page layout.
+ *
+ * Mirrors the visual language of the in-app /dashboard/billing PlanCards
+ * component (React) but in vanilla CSS so the static marketing site can
+ * stand alone. Anonymous visitors see 4 cards (Free / Pro / Premium /
+ * Enterprise). Signed-in users see only progressive plans + a "See all
+ * plans" toggle to reveal the rest.
+ */
+
+.pricing-hero {
+  padding: 80px 0 32px;
+  text-align: center;
+}
+.pricing-hero h1 {
+  font-size: 44px;
+  font-weight: 700;
+  margin: 0 0 14px;
+  color: #1a1a1a;
+  letter-spacing: -0.02em;
+}
+.pricing-hero p {
+  font-size: 17px;
+  color: #555;
+  max-width: 540px;
+  margin: 0 auto;
+}
+
+.pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 18px;
+  padding: 32px 0 80px;
+  align-items: stretch;
+}
+@media (max-width: 720px) {
+  .pricing-grid { grid-template-columns: 1fr; }
+}
+
+.plan-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 14px;
+  padding: 22px;
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+.plan-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.06);
+}
+.plan-card.is-current {
+  border-color: #c8473e;
+  box-shadow: 0 0 0 1px #c8473e inset;
+}
+.plan-card.is-popular {
+  border-color: #f5c453;
+}
+
+.plan-badge {
+  position: absolute;
+  top: -10px;
+  left: 16px;
+  background: #FBF0EF;
+  color: #c8473e;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(200, 71, 62, 0.2);
+}
+.plan-badge.is-popular {
+  left: auto;
+  right: 16px;
+  background: #FFF7E6;
+  color: #b07810;
+  border-color: rgba(176, 120, 16, 0.2);
+}
+
+.plan-name {
+  font-size: 20px;
+  font-weight: 700;
+  color: #1a1a1a;
+  margin: 0 0 4px;
+}
+.plan-price {
+  font-size: 14px;
+  color: #666;
+  margin: 0 0 18px;
+}
+.plan-price strong {
+  color: #1a1a1a;
+  font-weight: 600;
+}
+
+.plan-features {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 22px;
+  flex: 1;
+}
+.plan-features li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 14px;
+  color: #444;
+  line-height: 1.45;
+}
+.plan-features li svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: #10b981;
+}
+
+.plan-cta {
+  display: block;
+  width: 100%;
+  padding: 11px 16px;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  border: 0;
+  transition: opacity 0.15s, background 0.15s;
+}
+.plan-cta-primary {
+  background: #c8473e;
+  color: #fff;
+}
+.plan-cta-primary:hover { opacity: 0.92; }
+.plan-cta-secondary {
+  background: #fff;
+  color: #1a1a1a;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+}
+.plan-cta-secondary:hover { background: #f7f7f7; }
+.plan-cta-disabled {
+  background: #f3f3f3;
+  color: #999;
+  cursor: not-allowed;
+}
+
+.pricing-toggle {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 0 0;
+}
+.pricing-toggle button {
+  background: none;
+  border: 0;
+  font-size: 13px;
+  color: #666;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.pricing-toggle button:hover { color: #1a1a1a; }
+
+.pricing-status {
+  text-align: center;
+  color: #666;
+  font-size: 14px;
+  padding: 8px 0;
+}
+
+.pricing-error {
+  background: #fff5f5;
+  color: #c0392b;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid #f0c8c2;
+  font-size: 14px;
+  margin: 16px 0;
+}
