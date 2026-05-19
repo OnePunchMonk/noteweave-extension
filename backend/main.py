@@ -199,8 +199,14 @@ if __name__ == "__main__":
 
     apply_env()
     # Expose mode to the logger before any import-time configure calls.
+    # NW_MODE is read by ad-hoc imports (e.g. next.config.ts via shell);
+    # MODE is what pydantic-settings auto-binds to Settings.mode — needed
+    # so the mode-aware Razorpay key/plan accessors (Settings.razorpay_*)
+    # actually return the LIVE pair in prod. Without it, the field default
+    # 'local' wins and prod silently uses test keys.
     import os as _os
     _os.environ["NW_MODE"] = args.mode
+    _os.environ["MODE"] = args.mode
     configure_logging()
     s = get_settings()
     port = MODE_PORTS[args.mode]

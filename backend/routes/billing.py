@@ -307,10 +307,11 @@ async def upgrade(body: UpgradeRequest, user: dict = Depends(require_auth)) -> d
             )
         return {"plan": plan, "sub_status": "active", "stub": True}
 
-    # 1. Fetch user row (need email + existing razorpay_customer_id).
+    # 1. Fetch user row (need email + existing razorpay refs).
     async with pool.acquire() as conn:
         urow = await conn.fetchrow(
-            "SELECT email, name, razorpay_customer_id FROM users WHERE id = $1",
+            """SELECT email, name, razorpay_customer_id, razorpay_sub_id
+               FROM users WHERE id = $1""",
             uuid.UUID(user["user_id"]),
         )
     if not urow:
@@ -336,22 +337,66 @@ async def upgrade(body: UpgradeRequest, user: dict = Depends(require_auth)) -> d
             logger.exception("razorpay: customer create failed")
             raise HTTPException(status_code=502, detail=f"Razorpay customer error: {e}")
 
-    # 3. Create subscription. total_count = 60 → run for 5 years before
-    #    auto-stop. User can cancel anytime.
-    try:
-        sub = rzp.subscription.create({
-            "plan_id": plan_id,
-            "customer_id": customer_id,
-            "total_count": 60,
-            "customer_notify": 1,  # Razorpay sends invoice email on each charge
-            "notes": {
-                "noteweave_user_id": user["user_id"],
-                "noteweave_plan": plan,
-            },
-        })
-    except Exception as e:
-        logger.exception("razorpay: subscription create failed")
-        raise HTTPException(status_code=502, detail=f"Razorpay subscription error: {e}")
+    # 3. Reuse existing pending sub if one exists for the same plan.
+    #    Without this, every "Upgrade to Pro" click creates a NEW Razorpay
+    #    subscription — if the user opens the modal, dismisses, and clicks
+    #    again, we leave orphaned subs that auto-fail and trigger
+    #    "payment failed" emails per dismissed attempt. Reuse instead.
+    #
+    #    Reusable when: status is 'created' or 'authenticated' (not yet
+    #    paid, not cancelled), and the plan_id matches what was requested.
+    #    If the plan differs (e.g. user clicked Pro then Premium), we
+    #    cancel the old one and create fresh — they semantically wanted
+    #    to switch.
+    sub = None
+    existing_sub_id = urow["razorpay_sub_id"]
+    if existing_sub_id:
+        try:
+            existing = rzp.subscription.fetch(existing_sub_id)
+            existing_status = existing.get("status", "")
+            existing_plan_id = existing.get("plan_id", "")
+            if existing_status in ("created", "authenticated") and existing_plan_id == plan_id:
+                logger.info(
+                    "billing.upgrade reusing pending sub user=%s sub=%s plan=%s",
+                    user["user_id"], existing_sub_id, plan,
+                )
+                sub = existing
+            elif existing_status in ("created", "authenticated") and existing_plan_id != plan_id:
+                # Plan changed — kill the old sub so it doesn't auto-fail
+                # and email the user.
+                try:
+                    rzp.subscription.cancel(existing_sub_id, {"cancel_at_cycle_end": 0})
+                    logger.info(
+                        "billing.upgrade cancelled stale sub user=%s sub=%s (plan changed)",
+                        user["user_id"], existing_sub_id,
+                    )
+                except Exception:
+                    logger.warning("billing.upgrade: failed to cancel stale sub %s", existing_sub_id)
+            # active/cancelled/halted/expired → don't touch, just create fresh.
+        except Exception as e:
+            # Sub no longer exists in Razorpay (race with mode switch /
+            # test→live, or a manual cancel via dashboard). Fall through.
+            logger.warning(
+                "billing.upgrade: existing sub %s not fetchable (%s) — creating fresh",
+                existing_sub_id, e,
+            )
+
+    # 4. Create a fresh subscription if we couldn't reuse one.
+    if sub is None:
+        try:
+            sub = rzp.subscription.create({
+                "plan_id": plan_id,
+                "customer_id": customer_id,
+                "total_count": 60,
+                "customer_notify": 1,  # Razorpay sends invoice email on each charge
+                "notes": {
+                    "noteweave_user_id": user["user_id"],
+                    "noteweave_plan": plan,
+                },
+            })
+        except Exception as e:
+            logger.exception("razorpay: subscription create failed")
+            raise HTTPException(status_code=502, detail=f"Razorpay subscription error: {e}")
 
     short_url = sub.get("short_url")
     sub_id = sub.get("id")
@@ -878,7 +923,21 @@ async def razorpay_webhook(request: Request) -> dict:
             secret.encode("utf-8"), raw_body, hashlib.sha256
         ).hexdigest()
         if not hmac.compare_digest(expected, signature):
-            logger.warning("razorpay.webhook signature mismatch")
+            # Forensic logging: shows secret prefix + body prefix +
+            # both signatures so we can brute-force which secret
+            # Razorpay actually used. Sigs are one-time / non-reusable,
+            # safe to log in prod.
+            logger.warning(
+                "razorpay.webhook signature mismatch: "
+                "secret_prefix=%s secret_len=%d "
+                "body_len=%d body_prefix=%s "
+                "expected=%s... got=%s... "
+                "x-razorpay-event-id=%s",
+                secret[:8], len(secret),
+                len(raw_body), raw_body[:120].decode('utf-8', errors='replace'),
+                expected[:16], signature[:16] if signature else '(none)',
+                request.headers.get("x-razorpay-event-id", "(none)"),
+            )
             raise HTTPException(status_code=400, detail="invalid signature")
     else:
         logger.warning("razorpay.webhook RUNNING WITHOUT SIGNATURE VERIFICATION")
