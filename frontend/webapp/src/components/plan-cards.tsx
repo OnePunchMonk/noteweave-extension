@@ -192,7 +192,11 @@ export function PlanCards({ currentPlan, onUpgraded, effectiveCountry }: Props) 
         // `subscription_id`.
         const order = await createPayPalOrder(token, plan);
         await ensureRazorpayLoaded();
-        const rzp = new window.Razorpay({
+        // ensureRazorpayLoaded guarantees window.Razorpay exists or
+        // throws; the cast tells TS what control-flow analysis can't
+        // see across the async boundary.
+        const Razorpay = window.Razorpay!;
+        const rzp = new Razorpay({
           key: order.razorpay_key_id,
           order_id: order.order_id,
           amount: order.amount,
@@ -238,7 +242,8 @@ export function PlanCards({ currentPlan, onUpgraded, effectiveCountry }: Props) 
       if (!up.razorpay_subscription_id || !up.razorpay_key_id) {
         throw new Error("Backend missing Razorpay credentials");
       }
-      const rzp = new window.Razorpay({
+      const Razorpay = window.Razorpay!;
+      const rzp = new Razorpay({
         key: up.razorpay_key_id,
         subscription_id: up.razorpay_subscription_id,
         name: "Noteweave",
