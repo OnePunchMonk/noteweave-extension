@@ -21,6 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Loader2, Crown, X, ChevronDown } from "lucide-react";
 
 import { useAuth } from "@/lib/auth-context";
+import { useCountry } from "@/lib/use-country";
 import {
   getPlans,
   startUpgrade,
@@ -79,7 +80,12 @@ export function PlanCards({ currentPlan, onUpgraded, effectiveCountry }: Props) 
   // foreign users whose GeoIP misfired — they at least see USD prices
   // and can pay; the legacy default to ₹ subscription would lock them
   // out if their card couldn't do INR recurring.
-  const usePaypalFlow = (effectiveCountry ?? "").toUpperCase() !== "IN";
+  // Client-side ipapi.co detection (mirrors main_webapp). Seeds from the
+  // parent's `effectiveCountry` so we skip the network hit when the
+  // backend's stored value is good. Cookie / fresh lookup wins if the
+  // user moved or signed up through a VPN.
+  const detectedCountry = useCountry(effectiveCountry);
+  const usePaypalFlow = (detectedCountry ?? "").toUpperCase() !== "IN";
   const { token, user } = useAuth();
   const [plans, setPlans] = useState<Record<PlanSlug, PlanInfo> | null>(null);
   const [busy, setBusy] = useState<PlanSlug | null>(null);
@@ -331,13 +337,22 @@ export function PlanCards({ currentPlan, onUpgraded, effectiveCountry }: Props) 
         <div className="flex items-baseline justify-between">
           <div className="text-lg font-semibold text-neutral-900">{p.name}</div>
           <div className="text-sm text-neutral-500">
-            {p.price_inr_per_month === null
-              ? "Contact us"
-              : p.price_inr_per_month === 0
-              ? "Free"
-              : usePaypalFlow && p.price_usd_per_month
-              ? `$${p.price_usd_per_month}/mo`
-              : `₹${p.price_inr_per_month}/mo`}
+            {p.price_inr_per_month === null ? (
+              <a
+                href="https://noteweave.io/contact-us.html#contact-form"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline-offset-2 hover:underline"
+              >
+                Contact us
+              </a>
+            ) : p.price_inr_per_month === 0 ? (
+              "Free"
+            ) : usePaypalFlow && p.price_usd_per_month ? (
+              `$${p.price_usd_per_month}/mo`
+            ) : (
+              `₹${p.price_inr_per_month}/mo`
+            )}
           </div>
         </div>
 
@@ -440,7 +455,16 @@ export function PlanCards({ currentPlan, onUpgraded, effectiveCountry }: Props) 
               <div>
                 <h2 className="text-lg font-semibold text-neutral-900">Choose a plan</h2>
                 <p className="mt-0.5 text-sm text-neutral-500">
-                  Upgrade, downgrade, or contact us for Enterprise.
+                  Upgrade, downgrade, or{" "}
+                  <a
+                    href="https://noteweave.io/contact-us.html#contact-form"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline underline-offset-2 hover:text-neutral-700"
+                  >
+                    contact us
+                  </a>{" "}
+                  for Enterprise.
                 </p>
               </div>
               <button

@@ -4528,14 +4528,17 @@
     // We intentionally override whatever `text` was passed in — exception
     // strings, prompt fragments, or LLM error bodies must never reach the
     // user. Keep these two strings in sync if either changes.
+    //
+    // The copy is intentionally neutral: most "errors" that surface here
+    // are transient (deploy in progress, worker restart, network blip).
+    // Telling users to email support for what's a 30-second outage is
+    // worse than a calm "we're on it." If support is needed they'll find
+    // the contact page in their own time.
     const SAFE_USER_ERROR_HTML =
-        'There was an error on our side. Please contact ' +
-        '<a href="mailto:contact@noteweave.io">contact@noteweave.io</a> or ' +
-        '<a href="mailto:yashwardhan@resxiv.com">yashwardhan@resxiv.com</a> ' +
-        'with a screenshot.';
+        '<strong>Our systems are temporarily down.</strong><br>' +
+        "We're on it — they should be back shortly. Please retry in a moment.";
     const SAFE_USER_ERROR_TEXT =
-        'There was an error on our side. Please contact ' +
-        'contact@noteweave.io or yashwardhan@resxiv.com with a screenshot.';
+        "Our systems are temporarily down. We're on it — they should be back shortly. Please retry in a moment.";
 
     function appendErrorMessage(_text) {
         // _text is logged for debugging but never rendered — see comment above.

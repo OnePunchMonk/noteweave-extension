@@ -72,6 +72,11 @@ class QuotaSnapshot:
 
     @property
     def trial_expired(self) -> bool:
+        # `trial_expired` sub_status: set by the nightly sweep once the
+        # clock has passed. Treated identically here so we don't have to
+        # care whether the sweep has run yet.
+        if self.sub_status == "trial_expired":
+            return True
         if self.sub_status != "trialing" or self.trial_ends_at is None:
             return False
         return datetime.now(timezone.utc) >= self.trial_ends_at
@@ -189,6 +194,8 @@ def check_web_search_allowed_sync(user_id: str) -> bool:
                 override, payg, status, ends_at, used, limit_ = row
                 if override or payg:
                     return True
+                if status == "trial_expired":
+                    return False
                 if status == "trialing" and ends_at is not None:
                     if datetime.now(timezone.utc) >= ends_at:
                         return False
@@ -198,43 +205,132 @@ def check_web_search_allowed_sync(user_id: str) -> bool:
         return True
 
 
-def increment_web_searches_sync(user_id: str, n: int = 1) -> None:
-    """Fire-and-forget increment from sync code (Tavily curl wrapper).
+def _increment_with_payg(
+    user_id: str, n: int, *, used_col: str, limit_col: str, kind: str,
+) -> None:
+    """Shared body for increment_web_searches_sync + increment_analyses_sync.
 
-    Uses the same psycopg2 connection pattern as llm_call_log.py so we
-    don't depend on the async pool being reachable from arbitrary
-    threads.
+    Does two things in one transaction:
+      1. UPDATE users SET <used_col> = <used_col> + n  (always — usage
+         is tracked even on Free).
+      2. If user has payg_enabled=true AND new used > limit, insert one
+         payg_charges row per overage unit. Hard-cap stops insertion
+         once the user has burned hard_cap_mult × limit total.
+
+    PAYG insert is best-effort — if the catalog lookup throws or the
+    pricing helper returns None, we still increment the usage column.
+    Caller (the tool wrapper) treats the action as "happened" regardless.
     """
     import os
     try:
         import psycopg2
-        dsn = os.environ.get("DATABASE_URL")
-        if not dsn:
-            return
+    except Exception:
+        return
+    dsn = os.environ.get("DATABASE_URL")
+    if not dsn:
+        return
+    try:
         with psycopg2.connect(dsn) as conn:
             with conn.cursor() as cur:
+                # Atomic: increment + read new state in one statement so
+                # we know exactly how many units fell into overage. Also
+                # grab country to pick invoicing currency.
                 cur.execute(
-                    "UPDATE users SET web_searches_used = web_searches_used + %s WHERE id = %s",
+                    f"""UPDATE users
+                        SET {used_col} = {used_col} + %s
+                        WHERE id = %s
+                        RETURNING plan, payg_enabled, admin_override,
+                                  {used_col} AS new_used,
+                                  {limit_col} AS limit_,
+                                  COALESCE(billing_country, country) AS country""",
                     (n, user_id),
                 )
-            conn.commit()
+                row = cur.fetchone()
+                if not row:
+                    conn.commit()
+                    return
+                plan, payg, override, new_used, limit_, country = row
+                if override or not payg:
+                    conn.commit()
+                    return
+                if limit_ is None or limit_ >= 2_000_000_000:
+                    conn.commit()
+                    return  # legacy unlimited tiers; no PAYG math
+                # Number of units in this increment that crossed into
+                # overage. Could be 0 (still under limit), all of n (was
+                # already over before this call), or somewhere in between.
+                old_used = new_used - n
+                overage_units = max(0, new_used - max(old_used, limit_))
+                if overage_units <= 0:
+                    conn.commit()
+                    return
+                # Lazy import — quota.py shouldn't depend on routes/ at
+                # module load; circular-import risk otherwise.
+                from routes.billing import (
+                    payg_unit_price_usd,
+                    billing_currency_for_country,
+                    USD_TO_INR_FALLBACK,
+                )
+                currency = billing_currency_for_country(country)
+                rows_to_insert = []
+                for i in range(overage_units):
+                    units_already_over = max(0, old_used - limit_) + i
+                    price_usd = payg_unit_price_usd(plan, kind, units_already_over, limit_)
+                    if price_usd is None:
+                        # Hard cap or unknown plan — stop billing. Usage
+                        # was already incremented above; the tool ran,
+                        # but we just don't charge for it. Operator
+                        # should investigate the runaway script.
+                        logger.warning(
+                            "quota: PAYG hard cap reached for user=%s plan=%s kind=%s "
+                            "(units_already_over=%d limit=%d) — usage incremented "
+                            "but not billed",
+                            user_id, plan, kind, units_already_over, limit_,
+                        )
+                        break
+                    # INR users: stamp INR using the fallback rate so the
+                    # invoice we eventually create has a real INR amount.
+                    # USD users: leave NULL — the webhook will backfill
+                    # from Payment.base_amount (Razorpay's actual rate).
+                    price_inr = (
+                        round(price_usd * USD_TO_INR_FALLBACK, 2)
+                        if currency == "INR" else None
+                    )
+                    rows_to_insert.append((
+                        user_id, kind, 1, price_usd, price_inr, currency,
+                    ))
+                if rows_to_insert:
+                    cur.executemany(
+                        """INSERT INTO payg_charges
+                             (user_id, kind, units,
+                              unit_price_usd, unit_price_inr, currency, billed)
+                           VALUES (%s, %s, %s, %s, %s, %s, false)""",
+                        rows_to_insert,
+                    )
+                conn.commit()
     except Exception:
-        logger.exception("quota: failed to increment web_searches for %s", user_id)
+        logger.exception("quota: increment+payg failed for user=%s kind=%s", user_id, kind)
+
+
+def increment_web_searches_sync(user_id: str, n: int = 1) -> None:
+    """Fire-and-forget increment from sync code (Tavily curl wrapper).
+
+    Uses sync psycopg2 (not the async pool) since the Tavily curl site
+    is sync. Also writes payg_charges rows when the user is over-limit
+    and has payg_enabled=true.
+    """
+    _increment_with_payg(
+        user_id, n,
+        used_col="web_searches_used", limit_col="web_searches_limit",
+        kind="web_search",
+    )
 
 
 def increment_analyses_sync(user_id: str, n: int = 1) -> None:
-    import os
-    try:
-        import psycopg2
-        dsn = os.environ.get("DATABASE_URL")
-        if not dsn:
-            return
-        with psycopg2.connect(dsn) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE users SET analyses_used = analyses_used + %s WHERE id = %s",
-                    (n, user_id),
-                )
-            conn.commit()
-    except Exception:
-        logger.exception("quota: failed to increment analyses for %s", user_id)
+    """Same as increment_web_searches_sync, but for the deep-analysis (E3)
+    meter. Writes payg_charges when over-limit + payg_enabled."""
+    _increment_with_payg(
+        user_id, n,
+        used_col="analyses_used", limit_col="analyses_limit",
+        kind="analysis",
+    )

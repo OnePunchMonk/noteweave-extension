@@ -101,14 +101,47 @@ PLANS: dict[str, dict[str, Any]] = {
     },
     "pro": {
         "name": "Pro",
-        "price_inr_per_month": 1925,        # ₹1925 ≈ $20 @ ₹96.24/USD
-        "price_usd_per_month": 19.99,       # PayPal one-off (non-IN users)
+        # Must match Razorpay plan_SqyUJjQnc6uUSN (live). Change here +
+        # in the Razorpay dashboard together — they drive different
+        # surfaces (catalog → UI display; Razorpay plan → actual charge).
+        "price_inr_per_month": 1799,
+        "price_usd_per_month": 18.99,       # PayPal one-off (non-IN users)
         "tokens_limit": 1_500_000,
         "analyses_limit": 40,
         "web_searches_limit": 250,
         "seat_cap": 5,
-        "payg_inr_per_analysis": 24,        # paise per analysis ~ $0.25
-        "payg_inr_per_seat": 48,            # paise per seat ~ $0.50
+        # PAYG: per-unit overage pricing, applied AFTER the user has
+        # consumed their monthly allocation AND has payg_enabled=true.
+        #
+        # Zone model: discounted price up to (2x the cap), flat price
+        # beyond. Pro's two zones happen to be equal — keep the structure
+        # symmetric with Premium so the catalog has one shape.
+        #
+        # Pricing is in USD; the monthly invoice converts to INR via
+        # Razorpay's FX at invoice creation time for Indian customers.
+        # Razorpay's order/invoice API accepts currency=USD natively for
+        # non-Indian customers, so no FX is hardcoded in our code.
+        "payg": {
+            "analysis": {
+                "zone1_usd": 0.25,            # per analysis, up to 2× cap
+                "zone2_usd": 0.25,            # per analysis, beyond 2× cap
+                "zone2_starts_at_mult": 2.0,  # zone1 ends at limit × this
+            },
+            "web_search": {
+                "zone1_usd": 0.005,           # nominal — placeholder until product decides
+                "zone2_usd": 0.005,
+                "zone2_starts_at_mult": 2.0,
+            },
+            "seat": {
+                "zone1_usd": 0.50,            # per extra seat beyond seat_cap
+                "zone2_usd": 0.50,            # flat — Pro's seat zones are equal
+                "zone2_starts_at_mult": 2.0,
+            },
+            # Safety cap: stop billing PAYG once total usage hits N×
+            # monthly limit in a single cycle. Catches runaway scripts;
+            # admin override (e.g. enterprise) ignores this.
+            "hard_cap_mult": 5.0,
+        },
         "features": [
             "40 deep analysis credits",
             "250 web searches",
@@ -117,14 +150,31 @@ PLANS: dict[str, dict[str, Any]] = {
     },
     "premium": {
         "name": "Premium",
-        "price_inr_per_month": 3850,        # ₹3850 ≈ $40 @ ₹96.24/USD
-        "price_usd_per_month": 39.97,       # PayPal one-off (non-IN users)
+        # Must match Razorpay plan_SqyVFneXnhyTxE (live).
+        "price_inr_per_month": 3899,
+        "price_usd_per_month": 39.99,       # PayPal one-off (non-IN users)
         "tokens_limit": 4_000_000,
         "analyses_limit": 100,
         "web_searches_limit": 1000,
         "seat_cap": 10,
-        "payg_inr_per_analysis": 14,
-        "payg_inr_per_seat": 24,
+        "payg": {
+            "analysis": {
+                "zone1_usd": 0.15,            # cheaper for Premium up to 2× cap
+                "zone2_usd": 0.25,            # falls to Pro rate after 2×
+                "zone2_starts_at_mult": 2.0,
+            },
+            "web_search": {
+                "zone1_usd": 0.003,
+                "zone2_usd": 0.005,
+                "zone2_starts_at_mult": 2.0,
+            },
+            "seat": {
+                "zone1_usd": 0.25,            # cheaper extra-seat for Premium
+                "zone2_usd": 0.50,            # falls to Pro rate after 2×
+                "zone2_starts_at_mult": 2.0,
+            },
+            "hard_cap_mult": 5.0,
+        },
         "features": [
             "100 deep analysis credits",
             "1000 web searches",
@@ -146,6 +196,64 @@ PLANS: dict[str, dict[str, Any]] = {
         ],
     },
 }
+
+
+def payg_unit_price_usd(
+    plan: str, kind: str, units_already_over: int, monthly_cap: int,
+) -> float | None:
+    """USD price for the NEXT overage unit of `kind` on `plan`.
+
+    `units_already_over` = how many overage units the user has consumed
+    THIS BILLING CYCLE so far (NOT counting the unit we're about to bill).
+    `monthly_cap` = the plan's normal monthly cap for this kind (e.g.
+    analyses_limit for kind='analysis').
+
+    Returns None if the plan has no PAYG block (Free / Enterprise) or
+    if the user has hit the hard cap (caller should refuse the action).
+
+    Doesn't make Razorpay calls; pure local lookup. Razorpay only sees
+    the aggregated bill when we sweep payg_charges into an invoice.
+    """
+    p = PLANS.get(plan)
+    if not p or "payg" not in p:
+        return None
+    block = p["payg"].get(kind)
+    if not block:
+        return None
+    # Hard cap is on total usage relative to the monthly cap — including
+    # the units inside the free quota. So units_already_over = total_used
+    # − monthly_cap, and the cap is (hard_cap_mult × monthly_cap) total.
+    hard_cap_units = int(monthly_cap * float(p["payg"].get("hard_cap_mult", 5.0)))
+    if units_already_over >= hard_cap_units - monthly_cap:
+        return None  # at hard cap; refuse rather than bill
+    # Zone 1 spans the first (zone2_mult - 1) × monthly_cap overage units.
+    zone2_mult = float(block.get("zone2_starts_at_mult", 2.0))
+    zone1_overage_capacity = int(monthly_cap * (zone2_mult - 1.0))
+    if units_already_over < zone1_overage_capacity:
+        return float(block["zone1_usd"])
+    return float(block["zone2_usd"])
+
+
+# ── USD → INR fallback rate ─────────────────────────────────────────────
+#
+# Used at PAYG charge time for users whose invoicing currency is INR
+# (i.e. billing_country='IN'). Razorpay has no FX lookup endpoint, so we
+# need *some* INR number to stamp on the row before the invoice is paid.
+# For USD-invoiced users we don't need this — Razorpay converts at
+# settlement and the webhook backfills `unit_price_inr` from the captured
+# Payment's `base_amount`.
+#
+# Refresh quarterly. Last set 2026-05-20 from open.er-api.com (USD→INR).
+USD_TO_INR_FALLBACK: float = 96.38
+
+
+def billing_currency_for_country(country: str | None) -> str:
+    """INR for India, USD for everyone else (including unknown).
+
+    Used both at PAYG charge time and at invoice-sweep time so a user's
+    charges stay in one currency per bill.
+    """
+    return "INR" if (country or "").upper() == "IN" else "USD"
 
 
 def _apply_plan_columns(plan: str) -> dict[str, Any]:
@@ -266,8 +374,39 @@ async def upgrade(body: UpgradeRequest, user: dict = Depends(require_auth)) -> d
                 ),
             )
 
-    # Free + enterprise: stub-flip immediately, no Razorpay.
+    # Free + enterprise: no Razorpay payment, but if the user had an
+    # active subscription, we MUST cancel it before clearing the ref —
+    # otherwise Razorpay keeps auto-debiting on the recurring schedule
+    # while our DB says they're on Free. Use the same /cancel semantics
+    # (immediate cancel for downgrade; user explicitly chose to leave).
     if plan in ("free", "enterprise"):
+        # Step 1: kill any active recurring Razorpay subscription. Free
+        # = immediate cancel (they don't want to pay anymore). Enterprise
+        # = same — they're moving to a custom contract; the old self-serve
+        # sub should not keep charging.
+        async with pool.acquire() as conn:
+            urow = await conn.fetchrow(
+                "SELECT razorpay_sub_id FROM users WHERE id = $1",
+                uuid.UUID(user["user_id"]),
+            )
+        sub_id = urow["razorpay_sub_id"] if urow else None
+        rzp = _razorpay()
+        if sub_id and rzp:
+            try:
+                rzp.subscription.cancel(sub_id, {"cancel_at_cycle_end": 0})
+                logger.info("billing.upgrade cancelled active sub user=%s sub=%s "
+                            "(downgrading to %s)", user["user_id"], sub_id, plan)
+            except Exception as e:
+                # If Razorpay refused (already cancelled / sub_id stale)
+                # don't block the DB flip — the user wanted off, and
+                # we'll catch it on the next webhook anyway. But log it
+                # so an operator can investigate.
+                logger.warning("billing.upgrade: cancel of sub %s failed (%s) "
+                               "— proceeding with DB downgrade", sub_id, e)
+
+        # Step 2: flip plan + clear sub refs. plan_expires_at also gets
+        # zeroed because a downgrade-to-Free is immediate — no "you've
+        # paid through end of month" grace period.
         cols = _apply_plan_columns(plan)
         async with pool.acquire() as conn:
             await conn.execute(
@@ -276,7 +415,9 @@ async def upgrade(body: UpgradeRequest, user: dict = Depends(require_auth)) -> d
                        sub_status = CASE WHEN $2 = 'free' THEN 'none' ELSE 'active' END,
                        tokens_limit = $3, analyses_limit = $4, web_searches_limit = $5,
                        tokens_used = 0, analyses_used = 0, web_searches_used = 0,
-                       trial_ends_at = NULL
+                       trial_ends_at = NULL,
+                       razorpay_sub_id = NULL,
+                       plan_expires_at = NULL
                    WHERE id = $1""",
                 uuid.UUID(user["user_id"]), plan,
                 cols["tokens_limit"], cols["analyses_limit"], cols["web_searches_limit"],
@@ -779,21 +920,28 @@ async def set_billing_country(
 
 @router.post("/admin/expire-paypal-plans")
 async def expire_paypal_plans() -> dict:
-    """Nightly sweep: downgrades users whose plan_expires_at has passed
-    to Free. Safe to call repeatedly; idempotent (each row gets touched
-    at most once because the WHERE clause also requires plan != 'free').
+    """Nightly sweep — two responsibilities, both idempotent:
 
-    No auth (just an admin/ops endpoint) — restrict via nginx allowlist
-    or a header check before exposing publicly. Intended to be hit by
-    a cron / tmux loop like:
+    1. Downgrade users whose PayPal one-off `plan_expires_at` has passed
+       (Pro/Premium → Free).
+    2. Mark `sub_status` as `'trial_expired'` for users whose 14-day
+       trial clock ran out (so /billing/status + the frontend banner
+       can show "trial ended" instead of perpetually rendering "0 days
+       left" while sub_status stays at `'trialing'`). The actual quota
+       gate doesn't depend on this field — it computes "is now() past
+       trial_ends_at?" on every request. The flip exists for UI clarity
+       and reporting.
 
+    No auth — gate via nginx allowlist or a header check before exposing
+    publicly. Hit by tmux loop:
         tmux new-session -d -s nw-paypal-expiry \\
-          'while true; do curl -sX POST http://localhost:7432/billing/admin/expire-paypal-plans; sleep 3600; done'
+          'while true; do curl -sX POST http://localhost:7433/billing/admin/expire-paypal-plans; sleep 3600; done'
     """
     pool = await get_pool()
     cols_free = _apply_plan_columns("free")
     async with pool.acquire() as conn:
-        rows = await conn.fetch(
+        # Sweep 1: PayPal one-off plans whose period ended.
+        downgraded = await conn.fetch(
             """UPDATE users SET
                  plan = 'free',
                  sub_status = 'canceled',
@@ -810,11 +958,30 @@ async def expire_paypal_plans() -> dict:
             cols_free["analyses_limit"],
             cols_free["web_searches_limit"],
         )
-    if rows:
-        logger.info("paypal.expiry_sweep downgraded=%d users", len(rows))
-        for r in rows:
-            logger.info("  → %s (%s)", r["email"], r["id"])
-    return {"downgraded": len(rows)}
+        # Sweep 2: trialing users whose trial ended.
+        # We DON'T touch trial_ends_at — keep it for analytics. We also
+        # don't reset tokens_used/limits — those stay at Free defaults
+        # (which is what trialing users already had).
+        expired_trials = await conn.fetch(
+            """UPDATE users SET sub_status = 'trial_expired'
+               WHERE sub_status = 'trialing'
+                 AND trial_ends_at IS NOT NULL
+                 AND trial_ends_at < now()
+                 AND admin_override = false
+               RETURNING id, email""",
+        )
+    if downgraded:
+        logger.info("expiry_sweep: downgraded=%d users (paypal one-off)", len(downgraded))
+        for r in downgraded:
+            logger.info("  paypal-expired → %s (%s)", r["email"], r["id"])
+    if expired_trials:
+        logger.info("expiry_sweep: trial_expired=%d users", len(expired_trials))
+        for r in expired_trials:
+            logger.info("  trial-expired → %s (%s)", r["email"], r["id"])
+    return {
+        "downgraded": len(downgraded),
+        "trial_expired": len(expired_trials),
+    }
 
 
 @router.post("/payg/toggle")
@@ -952,6 +1119,7 @@ async def razorpay_webhook(request: Request) -> dict:
     sub_entity = payload.get("subscription", {}).get("entity", {}) or {}
     pay_entity = payload.get("payment", {}).get("entity", {}) or {}
     order_entity = payload.get("order", {}).get("entity", {}) or {}
+    inv_entity = payload.get("invoice", {}).get("entity", {}) or {}
     sub_id = sub_entity.get("id") or pay_entity.get("subscription_id")
     order_id = order_entity.get("id") or pay_entity.get("order_id")
     # Notes can live on the subscription, payment, OR order entity. Pick
@@ -1066,5 +1234,57 @@ async def razorpay_webhook(request: Request) -> dict:
                 logger.info("oneoff.webhook stacked +30d user=%s plan=%s", nw_user_id, plan)
             else:
                 logger.info("oneoff.webhook idempotent skip user=%s (recently stacked)", nw_user_id)
+
+        # ── PAYG invoice settled. We issued this invoice via
+        # jobs/payg_invoice_sweep.py with a customer_id but no
+        # subscription link, so we identify it by invoice_id matching
+        # rows in payg_charges. For USD invoices, the captured Payment
+        # carries base_amount (paise) = the actual INR Razorpay credited
+        # us — we backfill unit_price_inr proportionally so finance has
+        # the real settled value, not the fallback rate.
+        elif event_type == "invoice.paid":
+            inv_id = inv_entity.get("id")
+            if inv_id:
+                rows = await conn.fetch(
+                    "SELECT id, currency, units, unit_price_usd FROM payg_charges WHERE invoice_id = $1",
+                    inv_id,
+                )
+                if rows:
+                    # base_amount + base_currency live on the Payment entity
+                    # post-capture (INR paise, always). For USD invoices this
+                    # is how we learn what Razorpay's actual FX rate was.
+                    base_amount_paise = pay_entity.get("base_amount")
+                    total_usd = sum(
+                        float(r["unit_price_usd"] or 0) * int(r["units"])
+                        for r in rows
+                    )
+                    settled_at = datetime.now(timezone.utc)
+                    for r in rows:
+                        if r["currency"] == "USD" and base_amount_paise and total_usd > 0:
+                            # Pro-rate this row's share of the total INR
+                            # Razorpay credited, then divide by units.
+                            row_usd = float(r["unit_price_usd"] or 0) * int(r["units"])
+                            row_inr_total = (row_usd / total_usd) * (base_amount_paise / 100.0)
+                            row_unit_inr = round(row_inr_total / int(r["units"]), 2)
+                            await conn.execute(
+                                """UPDATE payg_charges
+                                   SET billed = true, settled_at = $2, unit_price_inr = $3
+                                   WHERE id = $1""",
+                                r["id"], settled_at, row_unit_inr,
+                            )
+                        else:
+                            # INR invoice — unit_price_inr was already set
+                            # at charge time via the fallback rate. Just
+                            # stamp billed + settled_at.
+                            await conn.execute(
+                                """UPDATE payg_charges
+                                   SET billed = true, settled_at = $2
+                                   WHERE id = $1""",
+                                r["id"], settled_at,
+                            )
+                    logger.info(
+                        "payg.invoice.paid inv=%s rows=%d base_amount_paise=%s",
+                        inv_id, len(rows), base_amount_paise,
+                    )
 
     return {"received": True, "event": event_type}

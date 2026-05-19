@@ -12,7 +12,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, AlertCircle, ShieldOff, Wallet, X, ExternalLink, Receipt, Globe } from "lucide-react";
+import { Loader2, AlertCircle, Wallet, X, ExternalLink, Receipt } from "lucide-react";
 
 import { useDashboard } from "../layout";
 import { PlanCards } from "@/components/plan-cards";
@@ -24,15 +24,14 @@ import {
 } from "@/components/ui/table";
 import {
   getBillingStatus,
-  toggleTrainingOptOut,
   togglePayg,
   cancelSubscription,
   getProfile,
   getInvoices,
-  setBillingCountry,
   type BillingStatus,
   type Invoice,
 } from "@/lib/api";
+import { useCountry } from "@/lib/use-country";
 
 function fmt(n: number): string {
   if (n >= 2_000_000_000) return "Unlimited";
@@ -46,6 +45,33 @@ function pct(used: number, limit: number): number {
   return Math.min(100, Math.round((used / limit) * 100));
 }
 
+// Per-plan PAYG rates. Mirrors the catalog in backend/routes/billing.py.
+// INR figures are USD × ~96 rounded to the user-friendly value the
+// backend stamps via USD_TO_INR_FALLBACK at charge time.
+const PAYG_RATES: Record<"pro" | "premium", {
+  analysis_usd: string; analysis_inr: string;
+  search_usd: string;  search_inr: string;
+}> = {
+  pro:     { analysis_usd: "$0.25", analysis_inr: "₹24",
+             search_usd:   "$0.005", search_inr:  "₹0.50" },
+  premium: { analysis_usd: "$0.15", analysis_inr: "₹15",
+             search_usd:   "$0.005", search_inr:  "₹0.50" },
+};
+
+function paygCopy(plan: string, country: string | null): string {
+  const isIN = (country || "").toUpperCase() === "IN";
+  const r = PAYG_RATES[plan as "pro" | "premium"];
+  if (!r) return "";
+  const analysis = isIN ? r.analysis_inr : r.analysis_usd;
+  const search   = isIN ? r.search_inr   : r.search_usd;
+  const cur      = isIN ? "INR" : "USD";
+  return (
+    `Continue using the product after you hit your monthly limits. ` +
+    `Each extra analysis bills at ${analysis}, each extra web search at ${search}. ` +
+    `Razorpay issues a ${cur} invoice at the end of each billing cycle.`
+  );
+}
+
 export default function BillingPage() {
   const { profile, setProfile, token } = useDashboard();
   const [status, setStatus] = useState<BillingStatus | null>(null);
@@ -54,6 +80,10 @@ export default function BillingPage() {
   const [err, setErr] = useState<string | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelBusy, setCancelBusy] = useState(false);
+  // Client-side ipapi.co detection, same as main_webapp pricing page.
+  // Seeds from the backend's stored value so we don't refetch when we
+  // already know the answer; cookie / fresh lookup still override.
+  const detectedCountry = useCountry(status?.effective_country);
 
   const refresh = useCallback(async () => {
     if (!token) return;
@@ -192,51 +222,32 @@ export default function BillingPage() {
         <PlanCards
           currentPlan={status.plan}
           onUpgraded={refresh}
-          effectiveCountry={status.effective_country}
+          effectiveCountry={detectedCountry ?? status.effective_country}
         />
       </div>
 
-      {/* Toggles */}
-      <div className="rounded-xl bg-card p-5 ring-1 ring-foreground/10 space-y-4">
-        <ToggleRow
-          icon={<ShieldOff className="h-4 w-4 text-neutral-500" />}
-          title="Don't use my data for training"
-          description="Razorpay still routes calls (we keep cost + latency metrics) but prompts and completions are NOT persisted in the observability dashboard."
-          enabled={!!status.opt_out_training}
-          onChange={async (v) => {
-            if (!token) return;
-            await toggleTrainingOptOut(token, v);
-            await refresh();
-          }}
-        />
-
-        <ToggleRow
-          icon={<Wallet className="h-4 w-4 text-neutral-500" />}
-          title="Pay-as-you-go overage"
-          description={
-            (status.effective_country || "").toUpperCase() === "IN"
-              // Indian users — billed in ₹ via Razorpay recurring.
-              ? "Continue using the product after you hit your monthly limits. Each extra analysis bills at ₹24 (Pro) or ₹14 (Premium); extra searches at our standard rate. Billed via Razorpay monthly."
-              // Non-Indian (or unknown) — billed in $ via PayPal one-off
-              // top-ups when their plan_expires_at lapses. We don't auto-
-              // recur PayPal; user re-purchases for another 30 days.
-              : "Continue using the product after you hit your monthly limits. Each extra analysis bills at $0.25 (Pro) or $0.14 (Premium); extra searches at our standard rate. Billed via PayPal at the end of each 30-day period."
-          }
-          enabled={!!status.payg_enabled}
-          onChange={async (v) => {
-            if (!token) return;
-            await togglePayg(token, v);
-            await refresh();
-          }}
-        />
-
-        {/* Billing region — manual override on the GeoIP-detected
-            country. IN gets Razorpay subscriptions; non-IN gets the
-            PayPal one-off flow. Defaults to the auto-detected value;
-            this lets a user explicitly switch when GeoIP misfires
-            (VPN, travel). */}
-        <BillingRegionRow status={status} token={token} onChanged={refresh} />
-      </div>
+      {/* Toggles — PAYG only. Training opt-out lives on the Settings
+          page now. Billing region is auto-detected client-side via
+          ipapi.co (no manual override). */}
+      {(status.plan === "pro" || status.plan === "premium") &&
+       (status.sub_status === "active" || status.admin_override) && (
+        <div className="rounded-xl bg-card p-5 ring-1 ring-foreground/10">
+          <ToggleRow
+            icon={<Wallet className="h-4 w-4 text-neutral-500" />}
+            title="Pay-as-you-go overage"
+            description={paygCopy(
+              status.plan,
+              (detectedCountry || status.effective_country) || null,
+            )}
+            enabled={!!status.payg_enabled}
+            onChange={async (v) => {
+              if (!token) return;
+              await togglePayg(token, v);
+              await refresh();
+            }}
+          />
+        </div>
+      )}
 
       {/* Payments & Invoices */}
       <InvoicesTable invoices={invoices} />
@@ -446,72 +457,3 @@ function ToggleRow({
   );
 }
 
-/** Two-button switch: ₹ India (Razorpay subs) vs $ Outside India (PayPal
- *  one-off). Defaults to whatever GeoIP picked at signup. The user can
- *  toggle this when the auto-detection misfires (VPN, travel). */
-function BillingRegionRow({
-  status, token, onChanged,
-}: {
-  status: BillingStatus;
-  token: string;
-  onChanged: () => void | Promise<void>;
-}) {
-  const [busy, setBusy] = useState<"IN" | "US" | null>(null);
-  // Effective country drives the visual highlight: "selected" is whatever
-  // currently routes the user's checkout, regardless of whether that came
-  // from auto-detection or manual override.
-  const current = (status.effective_country || "").toUpperCase();
-  const isIN = current === "IN";
-
-  async function pick(c: "IN" | "US") {
-    setBusy(c);
-    try {
-      await setBillingCountry(token, c);
-      await onChanged();
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  return (
-    <div className="flex items-start justify-between gap-4">
-      <div className="flex items-start gap-3">
-        <div className="mt-0.5"><Globe className="h-4 w-4 text-neutral-500" /></div>
-        <div className="flex-1">
-          <div className="text-sm font-medium text-neutral-900">Billing region</div>
-          <div className="mt-1 text-xs text-neutral-500">
-            We auto-detected your country as{" "}
-            <strong>{(status.country || "unknown").toUpperCase()}</strong>.{" "}
-            India uses Razorpay (recurring ₹); other regions use PayPal (one-off $, 30 days at a time).
-            {status.billing_country &&
-              status.billing_country !== status.country && (
-                <span className="text-neutral-400"> · Manually set to {status.billing_country.toUpperCase()}.</span>
-              )}
-          </div>
-        </div>
-      </div>
-      <div className="flex items-center gap-1 rounded-md bg-neutral-100 p-0.5">
-        <button
-          type="button"
-          onClick={() => pick("IN")}
-          disabled={busy !== null}
-          className={`rounded px-3 py-1 text-xs font-medium transition ${
-            isIN ? "bg-white text-neutral-900 shadow-sm" : "text-neutral-600 hover:text-neutral-900"
-          }`}
-        >
-          {busy === "IN" ? <Loader2 className="h-3 w-3 animate-spin" /> : "₹ India"}
-        </button>
-        <button
-          type="button"
-          onClick={() => pick("US")}
-          disabled={busy !== null}
-          className={`rounded px-3 py-1 text-xs font-medium transition ${
-            !isIN ? "bg-white text-neutral-900 shadow-sm" : "text-neutral-600 hover:text-neutral-900"
-          }`}
-        >
-          {busy === "US" ? <Loader2 className="h-3 w-3 animate-spin" /> : "$ Other"}
-        </button>
-      </div>
-    </div>
-  );
-}

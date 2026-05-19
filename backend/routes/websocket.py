@@ -365,13 +365,35 @@ async def websocket_endpoint(
                         logger.warning("[ws:%s] byok lookup failed (treating as platform): %s",
                                        resolved_id, bx)
                 if not byok_active:
-                    from core.database import check_quota
-                    has_quota = await check_quota(uid)
-                    if not has_quota:
-                        logger.warning("[ws:%s] Quota exceeded — rejecting message", resolved_id)
+                    # Full quota gate via core.quota — handles three
+                    # cases the old check_quota missed:
+                    #   1. Trial expired (sub_status='trial_expired' OR
+                    #      sub_status='trialing' AND trial_ends_at < now)
+                    #   2. PAYG users with payg_enabled (always pass)
+                    #   3. admin_override accounts (always pass)
+                    #
+                    # The reason field surfaces to the FE so it can render
+                    # a specific message ("trial ended" vs "tokens out")
+                    # instead of one generic upsell string.
+                    from core.quota import assert_can_call_llm, QuotaExceeded
+                    try:
+                        await assert_can_call_llm(uid)
+                    except QuotaExceeded as qe:
+                        message_map = {
+                            "trial_expired": "Your 14-day free trial has ended. Upgrade to Pro or Premium to continue.",
+                            "tokens":        "You've used all your tokens this month. Upgrade or enable pay-as-you-go.",
+                            "analyses":      "You've used all your deep-analysis credits. Upgrade your plan to keep going.",
+                            "web_searches":  "You've used all your web searches this month. Upgrade or enable pay-as-you-go.",
+                            "unknown_user":  "Account not found — try signing in again.",
+                        }
+                        msg = message_map.get(qe.reason, "Quota exceeded. Upgrade your plan to continue.")
+                        logger.warning("[ws:%s] gate refused: reason=%s plan=%s",
+                                       resolved_id, qe.reason, qe.plan)
                         await bridge.store.append_event(
                             {"type": "quota_exceeded",
-                             "message": "You've used all your tokens. Upgrade your plan or contact support."},
+                             "reason": qe.reason,
+                             "plan": qe.plan,
+                             "message": msg},
                             publish_live=True)
                         continue
 

@@ -1,14 +1,21 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 
 import { useDashboard } from "../layout";
 import { useAuth } from "@/lib/auth-context";
-import { updateProfile, deleteAccount } from "@/lib/api";
+import {
+  updateProfile,
+  deleteAccount,
+  getBillingStatus,
+  toggleTrainingOptOut,
+  type BillingStatus,
+} from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { UserAvatar } from "@/components/user-avatar";
 
 function Section({
@@ -62,6 +69,27 @@ export default function SettingsPage() {
   });
   const [savingProfile, setSavingProfile] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  // Training opt-out lives on the billing/status endpoint. We fetch
+  // status (not full plans) so the toggle can render plan-gated:
+  // Free hides it entirely; Pro/Premium see the row.
+  const [status, setStatus] = useState<BillingStatus | null>(null);
+  const [trainingBusy, setTrainingBusy] = useState(false);
+  useEffect(() => {
+    if (!token) return;
+    getBillingStatus(token).then(setStatus).catch(() => { /* ignore */ });
+  }, [token]);
+
+  async function flipTraining(v: boolean) {
+    if (!token || !status) return;
+    setTrainingBusy(true);
+    try {
+      await toggleTrainingOptOut(token, v);
+      setStatus({ ...status, opt_out_training: v });
+    } finally {
+      setTrainingBusy(false);
+    }
+  }
 
   async function saveProfile() {
     setSavingProfile(true);
@@ -143,6 +171,26 @@ export default function SettingsPage() {
           </div>
         </div>
       </Section>
+
+      {/* Privacy — Pro/Premium only. Free users don't see this section
+          (their data is always used for training; no opt-out on the
+          free tier). */}
+      {status && (status.plan === "pro" || status.plan === "premium") && (
+        <Section title="Privacy">
+          <div className="rounded-xl bg-card ring-1 ring-foreground/10 divide-y divide-neutral-200 px-4">
+            <Row
+              title="Don't use my data for training"
+              right={
+                <Switch
+                  checked={!!status.opt_out_training}
+                  onCheckedChange={flipTraining}
+                  disabled={trainingBusy}
+                />
+              }
+            />
+          </div>
+        </Section>
+      )}
 
       {/* More */}
       <Section title="More">

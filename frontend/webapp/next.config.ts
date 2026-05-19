@@ -20,9 +20,12 @@ const nextConfig: NextConfig = {
     const scriptSrc = isProd
       ? "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com"
       : "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://checkout.razorpay.com";
+    // ipapi.co: client-side country detection (useCountry hook). Same
+    // host main_webapp/pricing.js calls — keeps logged-in + public
+    // pricing surfaces using identical GeoIP signal.
     const connectSrc = isProd
-      ? "connect-src 'self' https://api.noteweave.io https://analytics.noteweave.io https://accounts.google.com https://api.razorpay.com https://lumberjack.razorpay.com"
-      : "connect-src 'self' http://localhost:7432 http://localhost:7433 ws://localhost:3000 ws://localhost:3001 https://api.noteweave.io https://analytics.noteweave.io https://accounts.google.com https://api.razorpay.com https://lumberjack.razorpay.com";
+      ? "connect-src 'self' https://api.noteweave.io https://analytics.noteweave.io https://accounts.google.com https://api.razorpay.com https://lumberjack.razorpay.com https://ipapi.co"
+      : "connect-src 'self' http://localhost:7432 http://localhost:7433 ws://localhost:3000 ws://localhost:3001 https://api.noteweave.io https://analytics.noteweave.io https://accounts.google.com https://api.razorpay.com https://lumberjack.razorpay.com https://ipapi.co";
     const imgSrc = isProd
       ? "img-src 'self' data: blob: https:"
       : "img-src 'self' data: blob: http: https:";
