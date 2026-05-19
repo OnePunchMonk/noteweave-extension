@@ -1016,24 +1016,25 @@ class ReACTAgent:
 
             llm_ms = tsr.elapsed_ms
 
-            # Log token usage (include_usage gives us a final usage chunk)
+            # Log token usage (include_usage gives us a final usage chunk).
+            # NOTE: `log_token_usage` is NOT called here — `LLM.stream_with_tools`
+            # already writes the row to `token_usage` via `_record_usage_obj`
+            # (which passes `from_stream_internal=True`). Calling
+            # `log_token_usage` again here previously produced a duplicate
+            # row 20-30 ms after the first one for every agent-loop LLM
+            # call, doubling users' billed tokens (incident 2026-05-19).
             if usage_data:
-                from utils.llm_utils import log_token_usage
                 from services.llm import record_llm_usage
                 in_t = getattr(usage_data, "prompt_tokens", 0) or 0
                 out_t = getattr(usage_data, "completion_tokens", 0) or 0
                 tot_t = getattr(usage_data, "total_tokens", None)
-                await log_token_usage(
-                    user_id=self.session.user.get("user_id", ""),
-                    session_id=self.session.session_id,
-                    agent=self.name,
-                    model=model_id,
-                    input_tokens=in_t,
-                    output_tokens=out_t,
-                )
                 # Per-session JSONL trail for cost analysis. No-op when
                 # _usage_ctx isn't set (e.g. unit tests, scripts that
                 # invoke the agent loop outside the pipeline_job entrypoint).
+                # Does NOT carry `from_stream_internal=True`, so it stays
+                # out of the Postgres write path — the client's record
+                # call (above, inside stream_with_tools) is the one that
+                # hits the dashboard.
                 record_llm_usage(
                     provider="openai",
                     model=model_id,
@@ -1468,18 +1469,13 @@ class ReACTAgent:
             output_tokens = tsr.usage.get("completion_tokens") or 0
             llm_ms = tsr.elapsed_ms
 
-            # Log token usage
+            # Log token usage. `LLM.stream_with_tools` (Anthropic branch)
+            # already writes to `token_usage` via `_record_anthropic_usage`
+            # (which passes `from_stream_internal=True`) — we don't call
+            # `log_token_usage` again here. See the OpenAI branch comment
+            # above for the dedup-bug history.
             if input_tokens or output_tokens:
-                from utils.llm_utils import log_token_usage
                 from services.llm import record_llm_usage
-                await log_token_usage(
-                    user_id=self.session.user.get("user_id", ""),
-                    session_id=self.session.session_id,
-                    agent=self.name,
-                    model=model_id,
-                    input_tokens=input_tokens,
-                    output_tokens=output_tokens,
-                )
                 # Per-session JSONL trail for cost analysis (mirrors the
                 # OpenAI branch above). No-op outside the pipeline_job
                 # entrypoint where set_usage_context isn't called.

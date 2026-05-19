@@ -1474,14 +1474,10 @@ def search_papers_v2_tool(agent_name: str) -> Tool:
         from services.tools.web import _tavily_general
 
         # Query enrichment. Users paste messy queries with typos, filler
-        # ("help me find…"), redundancy ("spanwise/sentencewise/wordwise"
-        # repeated), and narrow framings that exclude what they actually
-        # want ("benchmarks" when they want methods + benchmarks). A tiny
-        # LLM pass cleans this into a focused keyword query AND broadens
-        # narrow framings into adjacent useful results. The enriched
-        # query is used for BOTH paperclip retrieval AND the LLM rerank,
-        # so the broadened intent is honored end-to-end. The original
-        # user query is still saved for display.
+        # ("help me find…"), and redundant synonyms. A tiny LLM pass
+        # rewrites into a focused keyword query without adding terms or
+        # intent beyond the input. The enriched query is used for
+        # paperclip retrieval + routing; the original is saved for display.
         original_query = query
         search_query = query
         try:
@@ -1493,18 +1489,21 @@ def search_papers_v2_tool(agent_name: str) -> Tool:
                     "Rewrite the user's research query into a focused "
                     "keyword search query for an academic paper engine. "
                     "Rules:\n"
-                    "1. Fix typos. Drop filler ('help me find', 'can you', "
-                    "'please'). Collapse redundant synonyms.\n"
+                    "1. Fix typos. Drop conversational filler. Collapse "
+                    "redundant synonyms.\n"
                     "2. PRESERVE EVERY TECHNICAL TERM, ACRONYM, AND "
                     "ABBREVIATION exactly as written, even if you don't "
-                    "recognize it (S1DZ, BQP, MERS-CoV, fMRI, GLP-1, "
-                    "CRISPR-Cas9, etc.). These are critical disambiguators "
+                    "recognize it. These are critical disambiguators "
                     "and rare-token matches in the search index. Never "
                     "drop, expand, or paraphrase them.\n"
                     "3. Keep all named entities: datasets, methods, "
                     "venues, years, model names, gene/protein names.\n"
-                    "4. Output ONLY the rewritten query — no explanation, "
-                    "no quotes, no prefix. 5-20 words."
+                    "4. Use ONLY information present in the input. Do not "
+                    "add terms, topics, paraphrases, broader fields, or "
+                    "inferred intent beyond what the user stated. Never "
+                    "invent years, venues, or methods they did not mention.\n"
+                    "5. Output ONLY the rewritten query — no explanation, "
+                    "no quotes, no prefix. 5-12 words."
                 ),
                 user=query,
                 reasoning_effort="minimal",

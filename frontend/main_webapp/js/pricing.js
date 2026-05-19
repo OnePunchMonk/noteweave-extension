@@ -37,31 +37,60 @@
       .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  /** Detect the visitor's country. Tries ipapi.co with a 2s timeout;
-   *  falls back to a browser-timezone hint (Asia/Kolkata → IN). Returns
-   *  null if neither resolves — caller treats null as "show USD." */
+  /** Detect the visitor's country via ipapi.co. Falls back to a
+   *  browser-timezone hint (Asia/Kolkata → IN) only if the request
+   *  fails (network error, CSP block, bad payload). Returns null if
+   *  neither resolves — caller treats null as "show USD."
+   *
+   *  Side effects:
+   *    - logs `[pricing] geo` with ip + country to console.
+   *    - writes session cookie `nw_country=<XX>` (host-only, no Max-Age,
+   *      SameSite=Lax) so other pages on noteweave.io can read it
+   *      without re-hitting ipapi.co. Cookie is not set if detection
+   *      fell back to timezone (we don't have an IP to associate). */
   function detectCountry() {
     return new Promise(function (resolve) {
-      var done = false;
-      var settle = function (val) {
-        if (done) return;
-        done = true;
-        resolve(val);
-      };
-      // Cap the wait so a slow ipapi.co doesn't delay the page render.
-      setTimeout(function () { settle(tzFallback()); }, 2000);
-
       try {
-        fetch('https://ipapi.co/country/', { method: 'GET' })
-          .then(function (r) { return r.ok ? r.text() : null; })
-          .then(function (txt) {
-            var c = (txt || '').trim().toUpperCase();
-            if (/^[A-Z]{2}$/.test(c)) settle(c);
-            else settle(tzFallback());
+        // /json/ gives ip + country_code + city + region in one call,
+        // so we can log a real IP alongside the country code. Free
+        // tier is 1000 req/day per IP.
+        fetch('https://ipapi.co/json/', { method: 'GET' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) {
+            if (!data) {
+              var c = tzFallback();
+              console.log('[pricing] geo: ipapi.co empty body, tz fallback ->', c);
+              return resolve(c);
+            }
+            var c = String(data.country_code || data.country || '').trim().toUpperCase();
+            console.log('[pricing] geo:', {
+              ip: data.ip,
+              country: c || null,
+              city: data.city,
+              region: data.region,
+              org: data.org,
+              ua: navigator.userAgent,
+            });
+            if (/^[A-Z]{2}$/.test(c)) {
+              // Session cookie — no Max-Age, host-only (no domain attr),
+              // path=/ so any page on the marketing site can read it.
+              try {
+                document.cookie = 'nw_country=' + c + '; path=/; SameSite=Lax';
+              } catch (e) { /* ignore */ }
+              resolve(c);
+            } else {
+              var fb = tzFallback();
+              console.log('[pricing] geo: bad country code from ipapi.co, tz fallback ->', fb);
+              resolve(fb);
+            }
           })
-          .catch(function () { settle(tzFallback()); });
+          .catch(function (err) {
+            var c = tzFallback();
+            console.log('[pricing] geo: ipapi.co fetch failed (' + (err && err.message) + '), tz fallback ->', c);
+            resolve(c);
+          });
       } catch (e) {
-        settle(tzFallback());
+        resolve(tzFallback());
       }
     });
   }
@@ -113,6 +142,17 @@
       slug === 'free' ? 'Start free' :
       'Get started';
 
+    // CTA variant per tier — maps to the site-wide button language:
+    //   free       → outlined transparent (low-emphasis, signals "no payment")
+    //   pro        → solid primary (.btn-dark) — popular tier, strongest CTA
+    //   premium    → solid secondary (.btn-light)
+    //   enterprise → solid secondary (.btn-light) — secondary because it
+    //                routes to sales, not self-serve checkout
+    var ctaVariant =
+      slug === 'free' ? 'plan-cta-outline' :
+      slug === 'pro' ? 'plan-cta-primary' :
+      'plan-cta-secondary';
+
     var featuresHtml = filterFeatures(plan.features).map(function (f) {
       return '<li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg><span>' + escapeHtml(f) + '</span></li>';
     }).join('');
@@ -123,7 +163,7 @@
         '<h3 class="plan-name">' + escapeHtml(plan.name) + '</h3>' +
         '<p class="plan-price"><strong>' + fmtPrice(plan) + '</strong></p>' +
         '<ul class="plan-features">' + featuresHtml + '</ul>' +
-        '<button type="button" class="plan-cta plan-cta-primary" data-action-slug="' + slug + '">' +
+        '<button type="button" class="plan-cta ' + ctaVariant + '" data-action-slug="' + slug + '">' +
           escapeHtml(ctaLabel) +
         '</button>' +
       '</div>'

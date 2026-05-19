@@ -40,9 +40,9 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  background: #fff;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 14px;
+  background: var(--c-7);
+  border: 1px solid var(--c-4);
+  border-radius: 0;
   padding: 22px;
   transition: transform 0.15s, box-shadow 0.15s;
 }
@@ -51,31 +51,31 @@
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.06);
 }
 .plan-card.is-current {
-  border-color: #c8473e;
-  box-shadow: 0 0 0 1px #c8473e inset;
+  border-color: var(--c-1);
+  box-shadow: 0 0 0 1px var(--c-1) inset;
 }
 .plan-card.is-popular {
-  border-color: #f5c453;
+  border-color: var(--c-2);
 }
 
 .plan-badge {
   position: absolute;
   top: -10px;
   left: 16px;
-  background: #FBF0EF;
-  color: #c8473e;
+  background: var(--c-6);
+  color: var(--c-1);
   font-size: 11px;
   font-weight: 600;
   padding: 3px 8px;
-  border-radius: 6px;
-  border: 1px solid rgba(200, 71, 62, 0.2);
+  border-radius: 0;
+  border: 1px solid var(--c-4);
 }
 .plan-badge.is-popular {
   left: auto;
   right: 16px;
-  background: #FFF7E6;
-  color: #b07810;
-  border-color: rgba(176, 120, 16, 0.2);
+  background: var(--c-1);
+  color: var(--c-7);
+  border-color: var(--c-1);
 }
 
 .plan-name {
@@ -115,33 +115,63 @@
   color: #10b981;
 }
 
+/* Button styles mirror the site's .btn / .btn-dark / .btn-light from
+ * home.css. We deliberately don't reuse `.btn` here so the pricing
+ * card layout (block, full-width) doesn't have to fight the inline-flex
+ * defaults — but the colours, weights, and hover transitions stay 1:1.
+ * No border-radius anywhere on this page per design rule. */
 .plan-cta {
   display: block;
   width: 100%;
-  padding: 11px 16px;
-  border-radius: 9px;
-  font-size: 14px;
-  font-weight: 600;
+  padding: 12px 18px;
+  border-radius: 0;
+  font-family: var(--font-body);
+  font-size: var(--fs-button);
+  font-weight: 700;
+  line-height: 1;
   text-align: center;
   text-decoration: none;
   cursor: pointer;
   border: 0;
-  transition: opacity 0.15s, background 0.15s;
+  white-space: nowrap;
+  transition: background-color 200ms ease, color 200ms ease, border-color 200ms ease;
 }
+/* Solid primary — matches .btn-dark (free tier's neighbour, used for Pro). */
 .plan-cta-primary {
-  background: #c8473e;
-  color: #fff;
+  background: var(--c-1);
+  color: var(--c-7);
 }
-.plan-cta-primary:hover { opacity: 0.92; }
+.plan-cta-primary:hover {
+  background: var(--c-2);
+  color: var(--c-7);
+}
+/* Solid secondary — matches .btn-light (used for Premium + Enterprise). */
 .plan-cta-secondary {
-  background: #fff;
-  color: #1a1a1a;
-  border: 1px solid rgba(0, 0, 0, 0.12);
+  background: var(--c-5);
+  color: var(--c-1);
 }
-.plan-cta-secondary:hover { background: #f7f7f7; }
+.plan-cta-secondary:hover {
+  background: #C7C7C8;
+  color: var(--c-1);
+}
+/* Outlined transparent — used for Free. No site-wide equivalent in
+ * home.css, so this is the new neutral variant: transparent fill,
+ * dark border + text, inverts to .btn-dark on hover. */
+.plan-cta-outline {
+  background: transparent;
+  color: var(--c-1);
+  border: 1px solid var(--c-1);
+  /* Compensate for the 1px border so this button is the same height
+   * as the borderless solid variants in the same row. */
+  padding: 11px 17px;
+}
+.plan-cta-outline:hover {
+  background: var(--c-1);
+  color: var(--c-7);
+}
 .plan-cta-disabled {
-  background: #f3f3f3;
-  color: #999;
+  background: var(--c-6);
+  color: var(--c-3);
   cursor: not-allowed;
 }
 
@@ -168,11 +198,11 @@
 }
 
 .pricing-error {
-  background: #fff5f5;
-  color: #c0392b;
+  background: var(--c-6);
+  color: var(--c-1);
   padding: 10px 14px;
-  border-radius: 8px;
-  border: 1px solid #f0c8c2;
+  border-radius: 0;
+  border: 1px solid var(--c-4);
   font-size: 14px;
   margin: 16px 0;
 }
