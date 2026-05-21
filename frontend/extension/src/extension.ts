@@ -1,13 +1,21 @@
 import * as vscode from 'vscode';
 import { SidebarProvider } from './SidebarProvider';
 import { ChatPanel } from './ChatPanel';
-import { track } from './analytics';
+import { track, identifyFromCachedToken } from './analytics';
 import { checkForExtensionUpdate } from './UpdateChecker';
 
 const SEEN_INSTALL_KEY = 'noteweave.seenInstall';
 
 export function activate(context: vscode.ExtensionContext) {
     const provider = new SidebarProvider(context);
+
+    // Kick off a best-effort identify from the cached extension token before
+    // we start firing events. Returning signed-in users land in Umami with
+    // their real name/email/plan attached from the very next event onwards —
+    // previously identify() only fired when the sidebar webview booted, so
+    // most session activity stayed anonymous. Fire-and-forget — does NOT
+    // block activate(), and is bounded by a 4s timeout inside.
+    void identifyFromCachedToken(context);
 
     track(context, 'extension_activated');
 

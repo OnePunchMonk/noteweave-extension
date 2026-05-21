@@ -35,7 +35,36 @@ function SignupPageInner() {
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [emailSuggestion, setEmailSuggestion] = useState<string | null>(null);
   const [googleClientId, setGoogleClientId] = useState<string | null>(null);
+
+  // Mirror the backend's TLD-typo guard so users get instant feedback before
+  // hitting submit. Keep in lock-step with backend/core/email_typos.py.
+  const TLD_TYPOS: Record<string, string> = {
+    con: "com", cmo: "com", comm: "com", ocm: "com",
+    vom: "com", xom: "com", co: "com", cm: "com",
+  };
+  const TYPO_PROVIDERS = new Set([
+    "gmail", "yahoo", "hotmail", "outlook", "icloud",
+    "live", "proton", "protonmail",
+  ]);
+  function localEmailSuggestion(value: string): string | null {
+    const at = value.lastIndexOf("@");
+    if (at < 0) return null;
+    const domain = value.slice(at + 1).toLowerCase();
+    const dot = domain.lastIndexOf(".");
+    if (dot < 0) return null;
+    const stem = domain.slice(0, dot);
+    const tld = domain.slice(dot + 1);
+    if (!TYPO_PROVIDERS.has(stem)) return null;
+    const fixed = TLD_TYPOS[tld];
+    if (!fixed || fixed === tld) return null;
+    return value.slice(0, at + 1) + stem + "." + fixed;
+  }
+
+  // HTML5 email regex is permissive; this matches what type=email accepts.
+  const emailLooksValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  const liveSuggestion = email ? localEmailSuggestion(email) : null;
 
   useEffect(() => {
     if (isLoaded && isSignedIn) router.push(next || "/dashboard");
@@ -79,6 +108,7 @@ function SignupPageInner() {
   async function handleSignup(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    setEmailSuggestion(null);
     setLoading(true);
     try {
       await signup(email, password, name);
@@ -88,6 +118,8 @@ function SignupPageInner() {
         router.push(`/systems-down?back=${encodeURIComponent(backToHere())}`);
         return;
       }
+      const suggestion = (err as Error & { suggestion?: string })?.suggestion;
+      if (suggestion) setEmailSuggestion(suggestion);
       setError(err instanceof Error ? err.message : "Signup failed");
     } finally {
       setLoading(false);
@@ -290,11 +322,48 @@ function SignupPageInner() {
                   type="email"
                   placeholder="you@example.com"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="pl-10"
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setEmailSuggestion(null);
+                  }}
+                  className={`pl-10 ${
+                    email && !emailLooksValid
+                      ? "border-destructive focus-visible:ring-destructive"
+                      : email && emailLooksValid && !liveSuggestion
+                      ? "border-green-500/60"
+                      : ""
+                  }`}
                   required
+                  aria-invalid={!!email && !emailLooksValid}
                 />
               </div>
+              {email && !emailLooksValid && (
+                <p className="text-xs text-destructive">
+                  Enter a valid email like name@example.com.
+                </p>
+              )}
+              {(liveSuggestion || emailSuggestion) && (
+                <p className="text-xs text-amber-600 dark:text-amber-400">
+                  Did you mean{" "}
+                  <button
+                    type="button"
+                    className="underline font-medium"
+                    onClick={() => {
+                      const s = (liveSuggestion || emailSuggestion)!;
+                      setEmail(s);
+                      setEmailSuggestion(null);
+                    }}
+                  >
+                    {liveSuggestion || emailSuggestion}
+                  </button>
+                  ?
+                </p>
+              )}
+              {email && emailLooksValid && !liveSuggestion && !emailSuggestion && (
+                <p className="text-xs text-green-600 dark:text-green-400">
+                  Looks good.
+                </p>
+              )}
             </div>
 
             <div className="space-y-2">

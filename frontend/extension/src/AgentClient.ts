@@ -3,6 +3,7 @@ import * as path from 'path';
 import WebSocket from 'ws';
 import { FileSystemBridge } from './FileSystemBridge';
 import { BftsRunner } from './BftsRunner';
+import { isClaudeCodeInstalled } from './ClaudeCodeBridge';
 
 /**
  * Noteweave AgentClient — ReconnectingWSClient.
@@ -693,6 +694,19 @@ export class AgentClient {
                 // 3 files ends with 1 tab showing the latest, not 3
                 // stacked tabs).
                 if (!silent) void this._maybeAutoOpen(args.path);
+                // If the agent just wrote the master plan (`instructions.md`)
+                // AND the user has Claude Code installed, surface a CTA so
+                // they can hand the plan off in one click. Detection happens
+                // here (host side) — webview can't query vscode.extensions.
+                if (!silent
+                    && typeof args.path === 'string'
+                    && path.basename(args.path).toLowerCase() === 'instructions.md'
+                    && isClaudeCodeInstalled()) {
+                    uiEmit({
+                        type: 'claude_code_offer',
+                        path: args.path,
+                    });
+                }
             } catch (e) { this._reportToolFailure(tool, e); }
             return;
         }

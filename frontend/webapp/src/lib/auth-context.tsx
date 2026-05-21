@@ -136,6 +136,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: "Signup failed" }));
+      // Backend returns structured detail for email typos:
+      // { code: "email_typo", message, suggestion }. Surface message
+      // but preserve the suggestion on the Error so the form can render
+      // a "Did you mean …?" affordance instead of plain red text.
+      if (err.detail && typeof err.detail === "object") {
+        const e = new Error(err.detail.message || "Signup failed");
+        (e as Error & { suggestion?: string; code?: string }).suggestion = err.detail.suggestion;
+        (e as Error & { suggestion?: string; code?: string }).code = err.detail.code;
+        throw e;
+      }
       throw new Error(err.detail || "Signup failed");
     }
   }, []);

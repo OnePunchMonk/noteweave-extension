@@ -5,6 +5,7 @@ import * as os from 'os';
 import { AgentClient } from './AgentClient';
 import { PixelLabPanel } from './PixelLabPanel';
 import { track, identify, clearIdentity } from './analytics';
+import { openInClaudeCode } from './ClaudeCodeBridge';
 
 const SECRET_TOKEN = 'noteweave.authToken';
 const API_KEYS_SECRET = 'noteweave.apiKeys';
@@ -1340,6 +1341,20 @@ export class ChatHost {
                   editor.selection = new vscode.Selection(startLine, 0, startLine, 0);
                   editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
                   break;
+                }
+
+                case 'open_in_claude_code': {
+                    const rawPath = typeof msg.path === 'string' ? msg.path : '';
+                    if (!rawPath) break;
+                    const workspacePath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+                    const resolvedPath = path.isAbsolute(rawPath)
+                        ? rawPath
+                        : workspacePath
+                            ? path.join(workspacePath, rawPath)
+                            : rawPath;
+                    track(this.context, 'open_in_claude_code_clicked', { path: rawPath });
+                    await openInClaudeCode(resolvedPath);
+                    break;
                 }
             }
         });

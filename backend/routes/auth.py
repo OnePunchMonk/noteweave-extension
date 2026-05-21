@@ -34,6 +34,7 @@ from core.database import (
     update_user,
 )
 from core.disposable_emails import is_disposable_email
+from core.email_typos import suggest_email_correction
 from core.rate_limit import RateLimitExceeded, check_rate_limit_by_ip
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -119,6 +120,17 @@ async def signup(req: SignupRequest, request: Request):
         raise HTTPException(
             status_code=400,
             detail="Disposable email addresses are not allowed.",
+        )
+
+    suggestion = suggest_email_correction(req.email)
+    if suggestion:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "email_typo",
+                "message": f"Looks like a typo. Did you mean {suggestion}?",
+                "suggestion": suggestion,
+            },
         )
 
     pw_hash = hash_password(req.password)

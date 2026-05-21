@@ -2,7 +2,7 @@
   "name": "noteweave",
   "displayName": "Noteweave",
   "description": "AI research agent: hypothesis → experiments → paper, inside VSCode.",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "publisher": "noteweave",
   "icon": "media/icon.png",
   "repository": {
@@ -80,6 +80,11 @@
           "type": "string",
           "default": "https://apps.noteweave.io",
           "description": "Noteweave dashboard URL (for sign in / sign up)."
+        },
+        "noteweave.forceUmami": {
+          "type": "boolean",
+          "default": false,
+          "description": "Force analytics events to fire even when serverUrl points at localhost. Dev-only knob — lets you verify the Umami pipeline end-to-end without shipping to prod."
         },
         "noteweave.autoOpenWrittenFiles": {
           "type": "boolean",

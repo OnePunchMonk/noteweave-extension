@@ -44,7 +44,8 @@ _SCOPED_PREFIXES: tuple[str, ...] = (
     ".noteweave/instructions.md",  # master plan
     ".noteweave/papers_found.md",  # search index
     ".noteweave/execution_flow.md",
-    ".noteweave/analysis.md",      # parent index
+    ".noteweave/analysis.md",      # legacy name — kept for back-compat
+    ".noteweave/deep-analysis.md", # cross-paper synthesis (current name; was analysis.md)
 )
 
 # Paths that must stay GLOBAL (shared across all sessions on the workspace).
@@ -131,3 +132,4 @@ def all_scoped_logical_paths_for_migration() -> Iterable[str]:
     yield ".noteweave/papers_found.md"
     yield ".noteweave/execution_flow.md"
     yield ".noteweave/analysis.md"
+    yield ".noteweave/deep-analysis.md"

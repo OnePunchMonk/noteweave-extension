@@ -193,10 +193,20 @@
 
     let _userName = null;
 
+    // Trim a full name down to the first whitespace-separated token so the
+    // welcome greeting stays compact ("Welcome Yashwardhan" not
+    // "Welcome Yashwardhan Singh Jadon"). Returns null/empty unchanged.
+    function _firstName(full) {
+        if (!full || typeof full !== 'string') return full;
+        const trimmed = full.trim();
+        if (!trimmed) return trimmed;
+        return trimmed.split(/\s+/)[0];
+    }
+
     function welcomeScreenMarkup() {
         const src = _welcomeLogoSrc || '';
         const greeting = _userName
-            ? `<div class="welcome-greeting">Welcome ${escapeHtml(_userName)}</div>`
+            ? `<div class="welcome-greeting">Welcome ${escapeHtml(_firstName(_userName))}</div>`
             : '';
         return `<div id="welcome-screen">
         <img class="welcome-logo" src="${src}" alt="Noteweave" />
@@ -2552,6 +2562,16 @@
                 }
                 break;
 
+            case 'claude_code_offer':
+                // Emitted by AgentClient when `instructions.md` is written
+                // AND the user has the Claude Code extension installed.
+                // Renders a single CTA pill that asks the host to hand the
+                // file off via ClaudeCodeBridge.
+                if (msg.path) {
+                    appendClaudeCodeOffer(msg.path);
+                }
+                break;
+
             case 'chat_done':
                 hideTypingIndicator();
                 finalizeStream();
@@ -3111,6 +3131,39 @@
         scrollBottom();
     }
 
+    function appendClaudeCodeOffer(filePath) {
+        // Single-pill CTA shown when instructions.md is written AND the host
+        // detected the Claude Code extension. Distinct visual treatment
+        // (dark, with Claude wordmark) so it reads as a hand-off, not a
+        // generic file shortcut.
+        finalizeStream();
+        _sealToolStreamBundle();
+
+        const wrap = document.createElement('div');
+        wrap.className = 'nw-claude-code-offer';
+        wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;margin:8px 0 14px 0;';
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.title = 'Hand the plan off to Claude Code (a new terminal opens with `claude <path>` pre-typed).';
+        btn.style.cssText = 'display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:10px;border:1px solid #d97706;background:#1f1f1f;color:#f0b34a;cursor:pointer;font-size:13px;font-weight:500;font-family:inherit;transition:background 0.12s, transform 0.08s;';
+        btn.innerHTML = `<span style="font-size:15px;">✦</span><span>Open in Claude Code</span>`;
+        btn.addEventListener('mouseenter', () => { btn.style.background = '#2a2a2a'; });
+        btn.addEventListener('mouseleave', () => { btn.style.background = '#1f1f1f'; });
+        btn.addEventListener('mousedown', () => { btn.style.transform = 'scale(0.98)'; });
+        btn.addEventListener('mouseup', () => { btn.style.transform = ''; });
+        btn.addEventListener('click', () => {
+            btn.disabled = true;
+            btn.style.opacity = '0.6';
+            btn.style.cursor = 'default';
+            vscode.postMessage({ type: 'open_in_claude_code', path: filePath });
+        });
+        wrap.appendChild(btn);
+
+        _groupAppend(wrap);
+        scrollBottom();
+    }
+
     function appendAgentSwitch(agent, description) {
         hideTypingIndicator();
         finalizeStream();
@@ -3206,40 +3259,15 @@
         const contentEl = _streamLiveContentEl(currentStreamMsg) || currentStreamMsg.querySelector('.answer-content');
         if (contentEl) {
             const hasText = String(text || '').trim().length > 0;
-            // Min-hold gate: for fast replies, buffer content until the goofy
-            // phrase has been on screen long enough to read. Without this, the
-            // loading word flashes for ~50ms and vanishes — the user just sees
-            // a stutter before the answer.
-            const hold = _streamHoldState;
-            const elapsed = hold ? Date.now() - hold.startedAt : Infinity;
-            if (hasText && hold && !hold.flushed && elapsed < GOOFY_MIN_HOLD_MS) {
-                hold.buffered += text;
-                if (!hold.timer) {
-                    hold.timer = setTimeout(() => {
-                        if (!_streamHoldState || _streamHoldState !== hold) { return; }
-                        hold.flushed = true;
-                        const ce = _streamLiveContentEl(currentStreamMsg) || currentStreamMsg?.querySelector('.answer-content');
-                        if (ce && hold.buffered) {
-                            _incrAppend(ce, hold.buffered);
-                            hold.buffered = '';
-                            if (currentStreamMsg) {
-                                currentStreamMsg.classList.remove('nw-streaming-placeholder');
-                            }
-                            stopAnswerStatusUpdates();
-                            const waitEl = currentStreamMsg?.querySelector('.nw-streaming-wait');
-                            if (waitEl) { waitEl.remove(); }
-                            scrollBottom({ instant: true });
-                        }
-                    }, GOOFY_MIN_HOLD_MS - elapsed);
-                }
-                return;
-            }
-
-            // Either past min-hold, no hold state, or empty/whitespace chunk —
-            // fall through to direct append.
+            // Render every chunk immediately. The previous 2.2s min-hold
+            // gate buffered the first chunks behind a goofy-phrase delay,
+            // which made short replies feel laggy (drop instead of stream).
+            // The incremental renderer now live-paints markdown into the
+            // tail span per chunk, so users see token-by-token output the
+            // way ChatGPT / Claude.ai do.
             _incrAppend(contentEl, text);
             if (hasText) {
-                if (hold) { hold.flushed = true; }
+                if (_streamHoldState) { _streamHoldState.flushed = true; }
                 currentStreamMsg.classList.remove('nw-streaming-placeholder');
                 // First real content chunk arrived — kill the goofy/spinner
                 // indicator immediately.
@@ -5621,7 +5649,75 @@
         if (!state) { state = _incrInitLiveEl(liveEl); }
         state.pending += chunk;
         _incrFlushBlocks(state);
-        _incrPaintTail(state, chunk);
+        // Schedule a tail repaint via rAF so we re-parse markdown at most
+        // ~60fps even if chunks arrive faster. This is what gives the
+        // ChatGPT/Claude.ai feel: every chunk shows up, but the markdown
+        // parser doesn't run for every single token (which would peg CPU
+        // on long replies).
+        _scheduleTailRepaint(state, chunk);
+    }
+
+    let _tailRafScheduled = false;
+    const _tailRepaintQueue = new Set();
+    function _scheduleTailRepaint(state, chunk) {
+        state._lastChunk = chunk;
+        _tailRepaintQueue.add(state);
+        if (_tailRafScheduled) { return; }
+        _tailRafScheduled = true;
+        requestAnimationFrame(() => {
+            _tailRafScheduled = false;
+            const batch = Array.from(_tailRepaintQueue);
+            _tailRepaintQueue.clear();
+            for (const s of batch) {
+                try {
+                    _incrPaintTail(s, s._lastChunk || '');
+                } catch (e) {
+                    // Defensive — a renderer regression shouldn't kill the stream.
+                    if (s.tailEl) { s.tailEl.textContent = s.pending; }
+                }
+            }
+        });
+    }
+
+    // Make the in-flight markdown buffer safe to render in isolation:
+    //  - close an odd code fence so the tail isn't stuck inside <code>,
+    //  - close an odd $$ math block so KaTeX doesn't gobble the rest,
+    //  - close an odd ` (inline code) span on the last line.
+    // Returns {text, hasOpenFence, hasOpenMath}. Caller uses the open
+    // flags to decide whether the closing block can be safely committed
+    // (we never commit an open fence — it has to close first).
+    function _balancePartialMarkdown(buf) {
+        let text = buf;
+        let hasOpenFence = false;
+        let hasOpenMath = false;
+        // Count fenced code blocks. ``` or ~~~ at line-start.
+        const fenceMatches = text.match(/^(```|~~~)/gm);
+        if (fenceMatches && fenceMatches.length % 2 === 1) {
+            hasOpenFence = true;
+            // Make sure the fence has a trailing newline before the close
+            // so markdown-it treats it as a block, not an inline literal.
+            if (!text.endsWith('\n')) { text += '\n'; }
+            text += '```\n';
+        }
+        // Display-mode math $$ … $$. Only count when NOT inside a fence
+        // (the balancer already closed an odd fence above, so it's safe).
+        if (!hasOpenFence) {
+            const mathMatches = text.match(/\$\$/g);
+            if (mathMatches && mathMatches.length % 2 === 1) {
+                hasOpenMath = true;
+                text += '$$';
+            }
+        }
+        // Inline code on the last line — only if it doesn't span multiple
+        // lines (multi-line backticks are usually accidental and resolve
+        // on next chunk; closing them would create flicker).
+        if (!hasOpenFence) {
+            const lastNl = text.lastIndexOf('\n');
+            const lastLine = lastNl >= 0 ? text.slice(lastNl + 1) : text;
+            const tickCount = (lastLine.match(/`/g) || []).length;
+            if (tickCount % 2 === 1) { text += '`'; }
+        }
+        return { text, hasOpenFence, hasOpenMath };
     }
 
     // GFM table delimiter row: |---|:---:|---:| etc.
@@ -5635,6 +5731,11 @@
 
     function _incrPaintTail(state, chunk) {
         const pending = state.pending;
+        if (!pending) {
+            state.tailEl.textContent = '';
+            state.tailIsHtml = false;
+            return;
+        }
         // Table mode: re-render the tail as HTML when a row just completed
         // (chunk ended with newline). Skip mid-row chunks so partial cells
         // don't flicker into half-rendered tables.
@@ -5652,7 +5753,23 @@
                 return;
             }
         }
-        // Default: raw text tail.
+        // Live-markdown tail: render the in-flight buffer through
+        // markdown-it on every chunk so headings, **bold**, lists, code,
+        // and KaTeX math appear formatted as soon as the syntax is typed
+        // — not after the paragraph closes. The balancer ensures partial
+        // fences/math don't bleed into the tail's siblings.
+        try {
+            const { text: balanced } = _balancePartialMarkdown(pending);
+            const html = renderFormattedMessage(balanced);
+            if (html) {
+                state.tailEl.innerHTML = html;
+                renderPendingKatex(state.tailEl);
+                state.tailIsHtml = true;
+                return;
+            }
+        } catch (_e) {
+            // Fall through to raw-text tail on any parser hiccup.
+        }
         state.tailEl.textContent = pending;
         state.tailIsHtml = false;
     }
@@ -5677,6 +5794,14 @@
         const idx = state.pending.lastIndexOf('\n\n');
         if (idx < 0) { return; }
         const blockText = state.pending.slice(0, idx);
+
+        // If the candidate block has an unclosed code fence or display-math
+        // pair, the `\n\n` is INSIDE the fence/math — don't commit yet, or
+        // we'd freeze a half-fence into the committed DOM and the rest of
+        // the code would render as prose. Hold until the closer arrives.
+        const probe = _balancePartialMarkdown(blockText);
+        if (probe.hasOpenFence || probe.hasOpenMath) { return; }
+
         state.pending = state.pending.slice(idx + 2);
         if (!blockText.trim()) { return; }
 

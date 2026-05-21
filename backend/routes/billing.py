@@ -94,7 +94,7 @@ PLANS: dict[str, dict[str, Any]] = {
         "web_searches_limit": 10,
         "seat_cap": 1,
         "features": [
-            "4 paper analyses (one-time)",
+            "4 paper analyses",
             "10 web searches",
             "14-day trial of Pro features",
         ],
