@@ -542,9 +542,18 @@ def download_and_read_tool(agent_name: str) -> Tool:
         if not full_text.strip():
             return f"No text could be extracted from PDF: {title}"
 
-        # Store in session state
+        # Store in session state — key by BOTH the record slug (arxiv-id-
+        # derived when called as `download_and_read(arxiv_id=...)`) AND the
+        # title-derived slug. deep_analysis_batch only knows the title and
+        # re-derives slug via PaperRecord.slug_from_title(); without the
+        # second key, that lookup misses and the tool returns "No text
+        # found" even though the paper was downloaded.
         paper_texts = session.state.get("paper_texts", {})
         paper_texts[record.slug] = full_text
+        if record.title:
+            title_slug = PaperRecord.slug_from_title(record.title)
+            if title_slug and title_slug != record.slug:
+                paper_texts[title_slug] = full_text
         session.state["paper_texts"] = paper_texts
 
         # Copy metadata to client

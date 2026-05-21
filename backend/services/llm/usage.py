@@ -174,29 +174,46 @@ def record_llm_usage(
             conn = psycopg2.connect(dsn)
             conn.autocommit = True
             cur = conn.cursor()
+            # Record whether this call was served by the user's own
+            # provider key (BYOK active for THIS provider, since
+            # _resolve_key errors out instead of falling back when BYOK
+            # is on). Used by finance reporting — BYOK calls cost us $0.
+            byok_flag = False
+            try:
+                from core.byok_context import get_byok
+                _b = get_byok()
+                byok_flag = bool(_b is not None and _b.is_active())
+            except Exception:
+                pass
             cur.execute(
                 """
-                INSERT INTO token_usage (user_id, session_id, agent, model, input_tokens, output_tokens)
-                VALUES (%s, %s, %s, %s, %s, %s)
+                INSERT INTO token_usage (user_id, session_id, agent, model, input_tokens, output_tokens, byok)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
                 """,
-                (user_id, ctx["session_id"], agent_label, model or "unknown", in_t, out_t),
+                (user_id, ctx["session_id"], agent_label, model or "unknown", in_t, out_t, byok_flag),
             )
         finally:
             if conn is not None:
                 try: conn.close()
                 except Exception: pass
-        # Bump the running total on users.tokens_used too so the dashboard
-        # header reads correctly. Best-effort.
-        try:
-            conn2 = psycopg2.connect(dsn)
-            conn2.autocommit = True
-            cur2 = conn2.cursor()
-            cur2.execute(
-                "UPDATE users SET tokens_used = COALESCE(tokens_used, 0) + %s WHERE id = %s",
-                (in_t + out_t, user_id),
-            )
-            conn2.close()
-        except Exception:
-            pass
+        # Bump the running total on users.tokens_used so the dashboard
+        # header + the gating logic in core/quota.py see the right number.
+        # Skip the bump when the call was BYOK — those tokens didn't come
+        # out of the user's platform allowance; counting them would let
+        # BYOK usage trigger a false "you're out of tokens" upsell.
+        # (We still wrote the token_usage row above with byok=True so
+        # finance reporting can see the volume.)
+        if not byok_flag:
+            try:
+                conn2 = psycopg2.connect(dsn)
+                conn2.autocommit = True
+                cur2 = conn2.cursor()
+                cur2.execute(
+                    "UPDATE users SET tokens_used = COALESCE(tokens_used, 0) + %s WHERE id = %s",
+                    (in_t + out_t, user_id),
+                )
+                conn2.close()
+            except Exception:
+                pass
     except Exception as e:
         logger.warning("token_usage insert failed (label=%s): %s", label, e)

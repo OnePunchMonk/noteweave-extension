@@ -6,7 +6,9 @@ Replaces Supabase with direct local PostgreSQL.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import logging
 import secrets
 import uuid
 from datetime import datetime
@@ -15,7 +17,18 @@ import asyncpg
 
 from core.config import get_settings
 
-_pool: asyncpg.Pool | None = None
+logger = logging.getLogger(__name__)
+
+# Pools are keyed by id(running_loop). RQ workers (jobs/pipeline_job.py)
+# call asyncio.new_event_loop() per job, so the module-global pool that
+# worked for the FastAPI server would bind to the first job's loop and
+# every subsequent job would hit "Event loop is closed" on every query.
+# Symptom in prod: every `agent.budget_check_failed` log line carried
+# error="Event loop is closed" → budget checks silently bypassed.
+# Holding one pool per running loop is the standard asyncpg-with-RQ
+# pattern; entries for dead loops just leak (small, dict-of-dead-ints,
+# trimmed at create time).
+_pools: dict[int, asyncpg.Pool] = {}
 
 PLAN_LIMITS = {
     "free": 200_000,
@@ -125,20 +138,41 @@ def tool_to_label(tool_name: str | None) -> str | None:
 
 
 async def get_pool() -> asyncpg.Pool:
-    """Return (and lazily create) the global connection pool."""
-    global _pool
-    if _pool is None:
-        s = get_settings()
-        _pool = await asyncpg.create_pool(s.database_url, min_size=2, max_size=10)
-    return _pool
+    """Return the connection pool bound to the CURRENT running event loop.
+
+    Creates one lazily if this loop doesn't have one yet. Also trims
+    entries whose loops have since closed (so the dict doesn't grow
+    unbounded as RQ workers churn through jobs).
+    """
+    loop = asyncio.get_running_loop()
+    loop_id = id(loop)
+    pool = _pools.get(loop_id)
+    if pool is not None and not pool._closed:  # type: ignore[attr-defined]
+        return pool
+    # Trim dead entries — loops that are no longer running. Cheap, runs
+    # only on pool-creation path.
+    for stale_id, stale_pool in list(_pools.items()):
+        if getattr(stale_pool, "_closed", False) or stale_id == loop_id:
+            _pools.pop(stale_id, None)
+    s = get_settings()
+    pool = await asyncpg.create_pool(s.database_url, min_size=2, max_size=10)
+    _pools[loop_id] = pool
+    return pool
 
 
 async def close_pool() -> None:
-    """Shutdown the pool (call on app teardown)."""
-    global _pool
-    if _pool is not None:
-        await _pool.close()
-        _pool = None
+    """Shutdown the pool bound to the current running loop.
+
+    Called on FastAPI app teardown. RQ jobs don't call this — their loop
+    just gets garbage-collected and the next job creates a fresh pool.
+    """
+    loop = asyncio.get_running_loop()
+    pool = _pools.pop(id(loop), None)
+    if pool is not None:
+        try:
+            await pool.close()
+        except Exception:
+            logger.exception("close_pool: pool.close() failed")
 
 
 def _row_to_dict(row: asyncpg.Record | None) -> dict | None:

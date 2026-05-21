@@ -207,6 +207,58 @@ class OrchestratorAgent(ReACTAgent):
 
         session.state.update(result.output)
 
+        # Mirror of scope_gate_redirect (HARD RULE 1): after scoping
+        # completes successfully and scope_brief is now SET, HARD RULE 2
+        # says orchestrator MUST chain into exploration on the same turn.
+        # The LLM violates this routinely (see ext_1779347116263 @ 12:44 —
+        # orchestrator emitted final_answer instead of routing). Enforce
+        # server-side: invoke exploration inline and merge the result.
+        if (
+            agent == "scoping"
+            and "exploration" in self._agent_registry
+            and isinstance(session.state.get("scope_brief"), dict)
+            and session.state["scope_brief"].get("pill")
+        ):
+            log.info(
+                "orchestrator.route.post_scoping_autochain",
+                reason="scope_brief now SET; chaining into exploration",
+                session_id=getattr(session, "session_id", "?"),
+            )
+            user_msg_after = (session.state.get("_last_user_message") or "").strip()
+            exploration_task = (
+                "Execute the scope brief. The user's original message was: "
+                f"{user_msg_after[:500]}" if user_msg_after
+                else "Execute the scope brief."
+            )
+            forward_ctx2 = dict(session.state)
+            forward_ctx2["_history_turns"] = self._history_turns
+            forward_ctx2["_history_summary"] = self._history_summary
+            forward_ctx2["_user_instruction"] = (
+                user_msg_after or self._user_instruction
+            )
+            prior_brief2 = (session.state.get("_last_handoff_brief") or "").strip()
+            parts2: list[str] = []
+            if user_msg_after:
+                parts2.append(f"User said: {user_msg_after}")
+            if prior_brief2:
+                parts2.append(prior_brief2)
+            parts2.append(f"Orchestrator routing note: {exploration_task}")
+            specialist2_task = "\n\n".join(parts2)
+            specialist2 = self._agent_registry["exploration"]
+            result2 = await specialist2.run(specialist2_task, context=forward_ctx2)
+            if getattr(result2, "handoff_brief", "").strip():
+                session.state["_last_handoff_brief"] = result2.handoff_brief
+            if result2.error:
+                return (
+                    f"Agent scoping completed. Output: {list(result.output.keys())}. "
+                    f"Auto-chained exploration failed: {result2.error}"
+                )
+            session.state.update(result2.output)
+            return (
+                f"Agent scoping completed. Output: {list(result.output.keys())}. "
+                f"Auto-chained into exploration. Output: {list(result2.output.keys())}"
+            )
+
         return f"Agent {agent} completed. Output: {list(result.output.keys())}"
 
     async def run(self, task: str, context: dict | None = None) -> AgentResult:

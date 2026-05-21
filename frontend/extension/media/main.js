@@ -3220,7 +3220,7 @@
                         hold.flushed = true;
                         const ce = _streamLiveContentEl(currentStreamMsg) || currentStreamMsg?.querySelector('.answer-content');
                         if (ce && hold.buffered) {
-                            ce.textContent += hold.buffered;
+                            _incrAppend(ce, hold.buffered);
                             hold.buffered = '';
                             if (currentStreamMsg) {
                                 currentStreamMsg.classList.remove('nw-streaming-placeholder');
@@ -3237,7 +3237,7 @@
 
             // Either past min-hold, no hold state, or empty/whitespace chunk —
             // fall through to direct append.
-            contentEl.textContent += text;
+            _incrAppend(contentEl, text);
             if (hasText) {
                 if (hold) { hold.flushed = true; }
                 currentStreamMsg.classList.remove('nw-streaming-placeholder');
@@ -3261,7 +3261,7 @@
         if (_streamHoldState && !_streamHoldState.flushed && _streamHoldState.buffered) {
             const liveEl = _streamLiveContentEl(currentStreamMsg) || currentStreamMsg?.querySelector('.answer-content');
             if (liveEl) {
-                liveEl.textContent += _streamHoldState.buffered;
+                _incrAppend(liveEl, _streamHoldState.buffered);
             }
             _streamHoldState.buffered = '';
             _streamHoldState.flushed = true;
@@ -3283,7 +3283,13 @@
         }
 
         const liveContent = _streamLiveContentEl(currentStreamMsg);
-        const streamRaw = liveContent?.textContent || '';
+        // Prefer the raw markdown captured by the incremental renderer over
+        // liveContent.textContent (which is a mix of rendered HTML text +
+        // tail raw text after incremental flushes).
+        const incrState = liveContent ? _streamIncrState.get(liveContent) : null;
+        const streamRaw = incrState
+            ? (incrState.committed + (incrState.committed && incrState.pending ? '\n\n' : '') + incrState.pending)
+            : (liveContent?.textContent || '');
         const readStatsExtract = _consumeLeadingPaperReadStats(streamRaw);
         if (readStatsExtract.stats) {
             _injectReadStatsIntoLastBinaryToolRow(readStatsExtract.stats);
@@ -3352,14 +3358,27 @@
             // collapses extra blank lines so the rendered output is clean.
             const cleanStream = _normalizeStoredMarkdown(streamBody);
             let sessionText = cleanStream;
-            let inner = renderAssistantAnswer(cleanStream);
-            if (thoughtTrim) {
-                sessionText = `${thoughtTrim}\n\n${cleanStream.trim()}`;
-                inner = `<div class="nw-thought-persist">${thoughtSlot.innerHTML}</div>${inner}`;
+            // Fast path: if the incremental renderer was used and the
+            // normalize pass didn't change anything (no list renumbering
+            // needed), just flush the pending tail into the existing
+            // committed DOM — no full re-render, no flash.
+            const canFastFinalize = incrState
+                && cleanStream === streamBody
+                && !readStatsExtract.stats
+                && !thoughtTrim;
+            if (canFastFinalize) {
+                _incrFlushAll(liveContent);
+                body.classList.add('formatted-answer');
+            } else {
+                let inner = renderAssistantAnswer(cleanStream);
+                if (thoughtTrim) {
+                    sessionText = `${thoughtTrim}\n\n${cleanStream.trim()}`;
+                    inner = `<div class="nw-thought-persist">${thoughtSlot.innerHTML}</div>${inner}`;
+                }
+                body.innerHTML = inner;
+                renderPendingKatex(body);
+                body.classList.add('formatted-answer');
             }
-            body.innerHTML = inner;
-            renderPendingKatex(body);
-            body.classList.add('formatted-answer');
             // Persist via _pushSessionMsg (NOT bare currentSessionMsgs.push) so
             // the host receives a chat_event and writes to disk. Without this,
             // every streamed agent reply was being skipped from .noteweave/chats
@@ -5571,6 +5590,126 @@
             ? `<div class="nw-streaming-reply-shell"><div class="${contentClass}">${bodyHtml}</div></div>`
             : `<div class="${contentClass}">${bodyHtml}</div>`;
         return `${statusHtml}${streamBlock}`;
+    }
+
+    // ── Incremental block-level streaming render ─────────────────────────────
+    // Splits the in-flight stream on blank-line boundaries. Everything before
+    // the last blank line is rendered (markdown-it + DOMPurify + pills) and
+    // appended as committed HTML; the remainder shows as raw text in a tail
+    // span until its paragraph closes. Prose + tables + pills only — no
+    // code-fence or LaTeX state tracking (we don't currently emit either).
+    const _streamIncrState = new WeakMap();
+
+    function _incrInitLiveEl(liveEl) {
+        // Replace whatever's in liveEl (probably raw textContent from the
+        // pre-incremental code path) with the committed/tail structure.
+        const existing = liveEl.textContent || '';
+        liveEl.textContent = '';
+        const committed = document.createElement('div');
+        committed.className = 'answer-committed';
+        const tail = document.createElement('span');
+        tail.className = 'answer-tail';
+        liveEl.appendChild(committed);
+        liveEl.appendChild(tail);
+        const state = { committed: '', pending: existing, committedEl: committed, tailEl: tail };
+        _streamIncrState.set(liveEl, state);
+        return state;
+    }
+
+    function _incrAppend(liveEl, chunk) {
+        let state = _streamIncrState.get(liveEl);
+        if (!state) { state = _incrInitLiveEl(liveEl); }
+        state.pending += chunk;
+        _incrFlushBlocks(state);
+        _incrPaintTail(state, chunk);
+    }
+
+    // GFM table delimiter row: |---|:---:|---:| etc.
+    const _TABLE_DELIM_RE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/m;
+
+    function _pendingLooksLikeTable(pending) {
+        const firstLine = pending.split('\n').find((l) => l.trim().length) || '';
+        if (!firstLine.trim().startsWith('|')) { return false; }
+        return _TABLE_DELIM_RE.test(pending);
+    }
+
+    function _incrPaintTail(state, chunk) {
+        const pending = state.pending;
+        // Table mode: re-render the tail as HTML when a row just completed
+        // (chunk ended with newline). Skip mid-row chunks so partial cells
+        // don't flicker into half-rendered tables.
+        if (_pendingLooksLikeTable(pending)) {
+            const justFinishedRow = chunk.endsWith('\n');
+            if (justFinishedRow || !state.tailIsHtml) {
+                const html = renderFormattedMessage(pending);
+                if (html) {
+                    state.tailEl.innerHTML = html;
+                    state.tailIsHtml = true;
+                    return;
+                }
+            } else {
+                // Mid-row chunk inside a table — keep last rendered HTML, don't repaint.
+                return;
+            }
+        }
+        // Default: raw text tail.
+        state.tailEl.textContent = pending;
+        state.tailIsHtml = false;
+    }
+
+    function _incrFlushBlocks(state) {
+        // First-flush gate: leading text might be a paper-read-stats line
+        // that finalizeStream wants to strip and reroute to a tool row. Strip
+        // it from pending here before any block render. Hold if it could
+        // still be growing into a match.
+        if (!state.statsChecked) {
+            const m = state.pending.match(_PAPER_READ_STATS_RE);
+            if (m) {
+                state.pending = state.pending.slice(m[0].length);
+                state.statsChecked = true;
+            } else if (state.pending.length < 80 && /^\s*Read\b/i.test(state.pending)) {
+                return;
+            } else {
+                state.statsChecked = true;
+            }
+        }
+
+        const idx = state.pending.lastIndexOf('\n\n');
+        if (idx < 0) { return; }
+        const blockText = state.pending.slice(0, idx);
+        state.pending = state.pending.slice(idx + 2);
+        if (!blockText.trim()) { return; }
+
+        const html = renderFormattedMessage(blockText);
+        if (!html) { return; }
+        const tpl = document.createElement('template');
+        tpl.innerHTML = html;
+        // KaTeX render any math placeholders we just inserted.
+        const wrap = document.createElement('div');
+        wrap.appendChild(tpl.content);
+        renderPendingKatex(wrap);
+        while (wrap.firstChild) { state.committedEl.appendChild(wrap.firstChild); }
+        state.committed += (state.committed ? '\n\n' : '') + blockText;
+    }
+
+    function _incrFlushAll(liveEl) {
+        const state = _streamIncrState.get(liveEl);
+        if (!state) { return null; }
+        if (state.pending.trim()) {
+            const html = renderFormattedMessage(state.pending);
+            if (html) {
+                const tpl = document.createElement('template');
+                tpl.innerHTML = html;
+                const wrap = document.createElement('div');
+                wrap.appendChild(tpl.content);
+                renderPendingKatex(wrap);
+                while (wrap.firstChild) { state.committedEl.appendChild(wrap.firstChild); }
+                state.committed += (state.committed ? '\n\n' : '') + state.pending;
+            }
+            state.pending = '';
+        }
+        state.tailEl.remove();
+        return state;
     }
 
     // ── LaTeX / KaTeX support ────────────────────────────────────────────────
