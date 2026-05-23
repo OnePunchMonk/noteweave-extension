@@ -55,3 +55,10 @@ structlog>=25.1.0
 
 # ── Billing (Razorpay subscriptions + webhook HMAC verify) ──────────────
 razorpay>=2.0.1
+
+# ── PDF extraction for deep_analysis (markdown with tables + headers) ──
+# pymupdf4llm turns PDFs into markdown with multi-column-aware text,
+# proper markdown tables, and section headers. CPU-only, ~0.01s/page,
+# no VRAM cost. Strictly better than bare PyMuPDF text extraction for
+# the E3 critic's input quality.
+pymupdf4llm>=0.0.17

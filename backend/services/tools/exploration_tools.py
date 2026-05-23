@@ -484,6 +484,25 @@ def download_and_read_tool(agent_name: str) -> Tool:
                 url=url or None,
             )
 
+        # Only arXiv is supported for download. bioRxiv/medRxiv/PMC/MDPI etc.
+        # sit behind Cloudflare bot challenges and consistently return 403 to
+        # scripted clients — better to reject upfront with a clear message
+        # than spam the logs and waste the user's wait time. paperclip search
+        # is filtered to arxiv-only at the router, so this path is mostly
+        # triggered by a user manually pasting a non-arxiv DOI.
+        _is_arxiv_paper = bool(paper.arxiv_id) or (
+            (paper.pdf_url or "").startswith("https://arxiv.org/")
+            or (paper.url or "").startswith("https://arxiv.org/")
+        )
+        if not _is_arxiv_paper:
+            return (
+                f"Error: only arXiv papers are supported for download right now. "
+                f"`{display_title}` is from a non-arXiv source "
+                "(bioRxiv/medRxiv/PMC/MDPI publishers block scripted PDF fetches). "
+                "Search again with search_papers_v2 — results are now arXiv-only — "
+                "or pick a different paper."
+            )
+
         cfg = SearchConfig()
         dm = DownloadManager(cfg)
         loop = asyncio.get_event_loop()
@@ -519,25 +538,16 @@ def download_and_read_tool(agent_name: str) -> Tool:
         if not record.pdf_downloaded:
             return f"Could not download PDF for: {title}"
 
-        # Extract text with PyMuPDF
+        # Extract text via docling (rich markdown with tables + figure
+        # captions + RapidOCR) when this worker holds a docling slot;
+        # PyMuPDF otherwise. See services/search/pdf_extract.py for the
+        # winner/loser policy.
         pdf_path = Path(dm.base_dir) / record.slug / "paper.pdf"
         if not pdf_path.exists():
             return f"PDF file not found at {pdf_path}"
 
-        try:
-            import pymupdf
-
-            doc = pymupdf.open(str(pdf_path))
-            pages = []
-            for i, page in enumerate(doc):
-                text = page.get_text("text").strip()
-                if text:
-                    pages.append(f"--- PAGE {i + 1} ---\n{text}")
-            doc.close()
-            full_text = "\n\n".join(pages)
-        except Exception as e:
-            logger.exception("PyMuPDF extraction failed for %s", title)
-            return f"Error reading PDF: {e}"
+        from services.search.pdf_extract import extract_paper_text
+        full_text = extract_paper_text(pdf_path)
 
         if not full_text.strip():
             return f"No text could be extracted from PDF: {title}"

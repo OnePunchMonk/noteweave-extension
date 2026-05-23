@@ -325,7 +325,7 @@ def job_fetch_paper_pdf(
             from services.search.models import Paper, PaperRecord
             from services.search.download_manager import DownloadManager
             from services.search.config import load_config as load_search_config
-            import pymupdf  # type: ignore
+            from services.search.pdf_extract import extract_paper_text
             import requests as _req
             from pathlib import Path
 
@@ -396,13 +396,10 @@ def job_fetch_paper_pdf(
 
             text = ""
             if pdf_path.exists():
-                def _extract(path: Path) -> str:
-                    doc = pymupdf.open(str(path))
-                    pages = [page.get_text() for page in doc]
-                    doc.close()
-                    return "\n".join(pages)
                 try:
-                    text = await loop.run_in_executor(None, _extract, pdf_path)
+                    text = await loop.run_in_executor(
+                        None, extract_paper_text, pdf_path
+                    )
                 except Exception:
                     text = ""
 

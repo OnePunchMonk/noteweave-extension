@@ -193,13 +193,26 @@ def _paper_from_search_row(row: dict) -> dict:
     """Normalize a paperclip result row (from search/lookup/searches) to the
     shared Paper dict shape used across the backend. Title / authors / year /
     venue are *always* populated when paperclip returned the row at all —
-    those four fields are the contract the exploration agent relies on."""
+    those four fields are the contract the exploration agent relies on.
+
+    Non-arXiv rows return {} (caller filters those out). Search plans force
+    `source="arxiv"` at the router, but the lookup path (bare DOI/PMC/PMID)
+    bypasses that, and a direct `paperclip_client.search()` call could too —
+    this guard is the single source of truth. Only arXiv full-text downloads
+    work reliably; other sources hit Cloudflare 403s in DownloadManager."""
     if not isinstance(row, dict):
         return {}
 
     doi = (row.get("doi") or "").strip() or None
     document_id = row.get("document_id") or None
     arxiv_id = _arxiv_id_from(document_id)
+
+    raw_source = row.get("source") or None
+    is_arxiv = raw_source == "arxiv" or (
+        isinstance(document_id, str) and document_id.startswith("arx_")
+    )
+    if not is_arxiv:
+        return {}
 
     # Authors come as a comma-joined string from paperclip; split + trim.
     authors_raw = row.get("authors") or ""

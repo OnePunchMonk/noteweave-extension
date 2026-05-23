@@ -38,6 +38,25 @@ case "$MODE" in
       cp -f "$LATEST_VSIX" downloads/noteweave-latest.vsix
       echo "[local] Published $(basename "$LATEST_VSIX") -> ./downloads/noteweave-latest.vsix"
     fi
+
+    # ── CLI installer + binaries (local mirror) ──
+    if [[ -f ../cli/install.sh ]]; then
+      cp -f ../cli/install.sh ./install.sh
+      chmod +x ./install.sh
+      echo "[local] Published cli/install.sh -> /install.sh"
+    fi
+    if [[ -d ../cli/dist ]]; then
+      mkdir -p downloads/cli
+      for d in ../cli/dist/noteweave-*; do
+        [[ -d "$d" && -f "$d/noteweave" ]] || continue
+        name="$(basename "$d")"; slug="${name#noteweave-}"
+        os="${slug%-*}"; arch="${slug##*-}"
+        mkdir -p "downloads/cli/$os/$arch"
+        cp -f "$d/noteweave" "downloads/cli/$os/$arch/noteweave"
+        chmod +x "downloads/cli/$os/$arch/noteweave"
+        echo "[local] Published cli binary -> /downloads/cli/$os/$arch/noteweave"
+      done
+    fi
     echo "[local] main_webapp on :$LOCAL_PORT (live working tree)"
     exec pnpm dlx serve@14 . -l "tcp://127.0.0.1:$LOCAL_PORT" --no-clipboard
     ;;
@@ -80,10 +99,38 @@ case "$MODE" in
       echo "[prod] WARN: no .vsix found in ../extension/ — Cursor install URL will 404"
     fi
 
+    # ── CLI binaries + installer ──
+    # The terminal install card on the homepage links to
+    # https://noteweave.io/install.sh, which downloads binaries from
+    # https://noteweave.io/downloads/cli/{os}/{arch}/noteweave. Publish both
+    # from frontend/cli/ on prod restart (mirroring the VSIX flow above).
+    if [[ -f ../cli/install.sh ]]; then
+      cp ../cli/install.sh "$DIST_DIR/install.sh"
+      chmod +x "$DIST_DIR/install.sh"
+      echo "[prod] Published cli/install.sh -> /install.sh"
+    fi
+    if [[ -d ../cli/dist ]]; then
+      mkdir -p "$DIST_DIR/downloads/cli"
+      # build.sh outputs dist/noteweave-{os}-{arch}/noteweave — fan out into
+      # downloads/cli/{os}/{arch}/noteweave so install.sh's URL pattern works.
+      for d in ../cli/dist/noteweave-*; do
+        [[ -d "$d" && -f "$d/noteweave" ]] || continue
+        name="$(basename "$d")"           # e.g. noteweave-linux-x86_64
+        slug="${name#noteweave-}"          # → linux-x86_64
+        os="${slug%-*}"; arch="${slug##*-}"
+        mkdir -p "$DIST_DIR/downloads/cli/$os/$arch"
+        cp -f "$d/noteweave" "$DIST_DIR/downloads/cli/$os/$arch/noteweave"
+        chmod +x "$DIST_DIR/downloads/cli/$os/$arch/noteweave"
+        echo "[prod] Published cli binary -> /downloads/cli/$os/$arch/noteweave"
+      done
+    else
+      echo "[prod] no ../cli/dist/ — CLI binaries skipped (run frontend/cli/build.sh first)"
+    fi
+
     # Ship aeo-tokens.map to EC2 so nginx can emit X-Markdown-Tokens per .md request.
     # Soft-fail if SSH key/host isn't reachable — local prod testing still works,
     # the live site just won't have the (informational) tokens header until next deploy.
-    EC2_HOST="${EC2_HOST:-ec2-user@35.154.46.100}"
+    EC2_HOST="${EC2_HOST:-ec2-user@54.211.47.215}"
     EC2_KEY="${EC2_KEY:-/home/yashwardhan/noteweave/prod/system/noteweave .pem}"
     if [[ -f "$EC2_KEY" ]]; then
       echo "[prod] Syncing aeo-tokens.map to $EC2_HOST:/etc/nginx/aeo/"

@@ -88,18 +88,14 @@ class AnalysisEngine:
     def _pdf_to_json(pdf_path: Path, title: str) -> Dict[str, Any]:
         """
         Convert a PDF to the {section: text} JSON format expected by
-        deep_analysis.analyze_paper(). Uses pymupdf only.
+        deep_analysis.analyze_paper(). Uses docling when this worker holds
+        a docling slot (rich markdown with tables + figure captions +
+        RapidOCR), PyMuPDF otherwise (text only).
         """
-        import pymupdf
+        from services.search.pdf_extract import extract_paper_text
 
-        doc = pymupdf.open(str(pdf_path))
-        pages = len(doc)
-        parts = [
-            f"--- PAGE {i+1} ---\n{page.get_text('text').strip()}"
-            for i, page in enumerate(doc)
-        ]
-        text = "\n\n".join(parts)
-        logger.info("  pymupdf: %d chars over %d pages", len(text), pages)
+        text = extract_paper_text(pdf_path)
+        logger.info("  pdf_extract: %d chars from %s", len(text), pdf_path.name)
 
         if not text.strip():
             raise RuntimeError(f"No text extracted from {pdf_path}")

@@ -271,6 +271,12 @@ def _validate_plans(plans: Any) -> list[dict]:
             for flag in ("exact", "metadata", "regex", "recent"):
                 if p.get(flag):
                     cleaned[flag] = True
+            # Only arXiv papers have reliably downloadable PDFs. Other
+            # paperclip sources (bioRxiv/medRxiv/PMC) sit behind Cloudflare
+            # bot challenges and OpenAlex (`abstracts_only`) has no full text
+            # at all — surfacing them produces 403s in download_and_read and
+            # a poor UX. Force arxiv-only at the API layer.
+            cleaned["source"] = "arxiv"
             # Strip CS-venue journals — paperclip can't filter on those.
             if _is_cs_venue(cleaned.get("journal")):
                 bad = cleaned.pop("journal", None)
@@ -312,7 +318,7 @@ def _validate_plans(plans: Any) -> list[dict]:
 
 def _fallback_plan(query: str) -> list[dict]:
     """If the LLM fails, ship a single plain search — never block the user."""
-    return [{"op": "search", "query": query.strip(), "limit": 15}]
+    return [{"op": "search", "query": query.strip(), "limit": 15, "source": "arxiv"}]
 
 
 # Pre-LLM fast-path: bare-identifier queries are cheap to detect with regex
@@ -363,7 +369,7 @@ def _ensure_topical_search(plans: list[dict], query: str) -> list[dict]:
         return plans
     if len(plans) >= _MAX_PLANS:
         return plans
-    plans.append({"op": "search", "query": stripped, "limit": 15})
+    plans.append({"op": "search", "query": stripped, "limit": 15, "source": "arxiv"})
     return plans
 
 

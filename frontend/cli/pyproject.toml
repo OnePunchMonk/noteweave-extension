@@ -3,35 +3,19 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "noteweave"
-version = "0.1.3"
-description = "Noteweave CLI — AI Research Assistant in your terminal"
+name = "noteweave-cli"
+version = "0.1.0"
+description = "Noteweave terminal — AI research agent in your terminal"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
-authors = [
-    { name = "Noteweave", email = "hello@noteweave.io" },
-]
-keywords = ["research", "ai", "agent", "cli", "noteweave"]
-classifiers = [
-    "Development Status :: 3 - Alpha",
-    "Environment :: Console",
-    "Intended Audience :: Science/Research",
-    "Topic :: Scientific/Engineering :: Artificial Intelligence",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
-]
+authors = [{ name = "Noteweave", email = "hello@noteweave.io" }]
 
 dependencies = [
-    "rich>=13.0",
-    "requests>=2.28",
+    "textual>=0.86",
+    "rich>=13.7",
+    "httpx>=0.27",
     "websockets>=12.0",
-]
-
-[project.optional-dependencies]
-voice = [
-    # No Python deps — uses system arecord/ffmpeg
 ]
 
 [project.scripts]
@@ -39,7 +23,6 @@ noteweave = "noteweave_cli.main:cli_main"
 
 [project.urls]
 Homepage = "https://noteweave.io"
-Repository = "https://github.com/Sj0605-DataSci/noteweave-cli"
 
 [tool.hatch.build.targets.wheel]
-packages = ["noteweave_cli"]
+packages = ["src/noteweave_cli"]
