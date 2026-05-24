@@ -39,23 +39,23 @@ case "$MODE" in
       echo "[local] Published $(basename "$LATEST_VSIX") -> ./downloads/noteweave-latest.vsix"
     fi
 
-    # ── CLI installer + binaries (local mirror) ──
+    # ── CLI installer + sdist tarball (local mirror) ──
     if [[ -f ../cli/install.sh ]]; then
       cp -f ../cli/install.sh ./install.sh
       chmod +x ./install.sh
-      echo "[local] Published cli/install.sh -> /install.sh"
+      mkdir -p download
+      cp -f ../cli/install.sh ./download/cli
+      echo "[local] Published cli/install.sh -> /install.sh AND /download/cli"
     fi
-    if [[ -d ../cli/dist ]]; then
+    if [[ -f ../cli/dist/noteweave-cli-latest.tar.gz ]]; then
       mkdir -p downloads/cli
-      for d in ../cli/dist/noteweave-*; do
-        [[ -d "$d" && -f "$d/noteweave" ]] || continue
-        name="$(basename "$d")"; slug="${name#noteweave-}"
-        os="${slug%-*}"; arch="${slug##*-}"
-        mkdir -p "downloads/cli/$os/$arch"
-        cp -f "$d/noteweave" "downloads/cli/$os/$arch/noteweave"
-        chmod +x "downloads/cli/$os/$arch/noteweave"
-        echo "[local] Published cli binary -> /downloads/cli/$os/$arch/noteweave"
+      cp -f ../cli/dist/noteweave-cli-latest.tar.gz downloads/cli/noteweave-cli-latest.tar.gz
+      # Also publish the versioned filename so pipx logs are honest about what's installed.
+      for f in ../cli/dist/noteweave_cli-*.tar.gz; do
+        [[ -f "$f" ]] || continue
+        cp -f "$f" "downloads/cli/$(basename "$f")"
       done
+      echo "[local] Published cli sdist -> /downloads/cli/noteweave-cli-latest.tar.gz"
     fi
     echo "[local] main_webapp on :$LOCAL_PORT (live working tree)"
     exec pnpm dlx serve@14 . -l "tcp://127.0.0.1:$LOCAL_PORT" --no-clipboard
@@ -99,32 +99,29 @@ case "$MODE" in
       echo "[prod] WARN: no .vsix found in ../extension/ — Cursor install URL will 404"
     fi
 
-    # ── CLI binaries + installer ──
-    # The terminal install card on the homepage links to
-    # https://noteweave.io/install.sh, which downloads binaries from
-    # https://noteweave.io/downloads/cli/{os}/{arch}/noteweave. Publish both
-    # from frontend/cli/ on prod restart (mirroring the VSIX flow above).
+    # ── CLI installer + sdist tarball ──
+    # install.sh runs `pipx install <tarball_url>`. One artifact, runs anywhere
+    # Python 3.10+ is installed. Both files served as static assets by serve@14.
     if [[ -f ../cli/install.sh ]]; then
       cp ../cli/install.sh "$DIST_DIR/install.sh"
       chmod +x "$DIST_DIR/install.sh"
-      echo "[prod] Published cli/install.sh -> /install.sh"
+      # Alias served at noteweave.io/download/cli — the URL we tell users to curl.
+      # serve@14 hands back arbitrary file contents with text/plain when there's
+      # no extension, which is fine for `curl … | sh`.
+      mkdir -p "$DIST_DIR/download"
+      cp -f ../cli/install.sh "$DIST_DIR/download/cli"
+      echo "[prod] Published cli/install.sh -> /install.sh AND /download/cli"
     fi
-    if [[ -d ../cli/dist ]]; then
+    if [[ -f ../cli/dist/noteweave-cli-latest.tar.gz ]]; then
       mkdir -p "$DIST_DIR/downloads/cli"
-      # build.sh outputs dist/noteweave-{os}-{arch}/noteweave — fan out into
-      # downloads/cli/{os}/{arch}/noteweave so install.sh's URL pattern works.
-      for d in ../cli/dist/noteweave-*; do
-        [[ -d "$d" && -f "$d/noteweave" ]] || continue
-        name="$(basename "$d")"           # e.g. noteweave-linux-x86_64
-        slug="${name#noteweave-}"          # → linux-x86_64
-        os="${slug%-*}"; arch="${slug##*-}"
-        mkdir -p "$DIST_DIR/downloads/cli/$os/$arch"
-        cp -f "$d/noteweave" "$DIST_DIR/downloads/cli/$os/$arch/noteweave"
-        chmod +x "$DIST_DIR/downloads/cli/$os/$arch/noteweave"
-        echo "[prod] Published cli binary -> /downloads/cli/$os/$arch/noteweave"
+      cp -f ../cli/dist/noteweave-cli-latest.tar.gz "$DIST_DIR/downloads/cli/noteweave-cli-latest.tar.gz"
+      for f in ../cli/dist/noteweave_cli-*.tar.gz; do
+        [[ -f "$f" ]] || continue
+        cp -f "$f" "$DIST_DIR/downloads/cli/$(basename "$f")"
       done
+      echo "[prod] Published cli sdist -> /downloads/cli/noteweave-cli-latest.tar.gz"
     else
-      echo "[prod] no ../cli/dist/ — CLI binaries skipped (run frontend/cli/build.sh first)"
+      echo "[prod] WARN: ../cli/dist/noteweave-cli-latest.tar.gz missing — run frontend/cli/build.sh first"
     fi
 
     # Ship aeo-tokens.map to EC2 so nginx can emit X-Markdown-Tokens per .md request.

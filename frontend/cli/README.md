@@ -5,12 +5,14 @@ AI research agent — same backend as the VS Code extension, full-screen TUI in 
 ## install
 
 ```bash
-curl -sSL https://noteweave.io/install.sh | sh
+curl -sSL https://noteweave.io/download/cli | sh
 ```
 
-This drops a single binary at `~/.local/bin/noteweave`. Make sure that directory is on your `PATH`.
+Requires Python 3.10+. The installer detects your Python, installs `pipx` if missing, and installs `noteweave-cli` into an isolated venv. The `noteweave` command lands at `~/.local/bin/noteweave`.
 
-To uninstall: `rm ~/.local/bin/noteweave && rm -rf ~/.config/noteweave`.
+To uninstall: `pipx uninstall noteweave-cli && rm -rf ~/.config/noteweave`.
+
+Re-run the curl one-liner any time to upgrade.
 
 ## first run
 
@@ -58,13 +60,13 @@ Inline `@path/to/file.py` in any message to attach it.
 ./start.sh --prod    # talks to api.noteweave.io
 ```
 
-## building binaries
+## building the release tarball
 
 ```bash
-./build.sh           # builds for current host into dist/noteweave-{os}-{arch}/
+./build.sh           # builds dist/noteweave-cli-latest.tar.gz (sdist)
 ```
 
-PyInstaller can't cross-compile — run `build.sh` on each target OS (or in CI matrix). Upload to `noteweave.io/downloads/cli/{os}/{arch}/noteweave` and `install.sh` will pick the right one.
+The marketing site's `start.sh --prod` copies this into `dist-prod/downloads/cli/`, which is what `install.sh` downloads.
 
 ## what's not in the CLI (vs the VS Code extension)
 

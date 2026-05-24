@@ -4,13 +4,12 @@ core/rate_limit.py — Redis-backed per-user sliding-window rate limiter.
 Used by routes/research.py to prevent the research API from being hammered.
 All limits are keyed by user_id so one user can't starve others.
 
-Limits (per user):
-    search_papers       20 / minute,  200 / hour
-    fetch_paper_pdf     10 / minute,  100 / hour
-    deep_analyze_paper   5 / minute,   50 / hour
-    deep_analyze_batch   2 / minute,   20 / hour
-    search_datasets     20 / minute,  200 / hour
-    write_instructions   5 / minute,   30 / hour
+Research-API limits (per user):
+    search            20 / minute,  200 / hour
+    e3_review          5 / minute,   50 / hour
+    e3_review_batch    2 / minute,   20 / hour
+
+Auth endpoints are IP-keyed (see check_rate_limit_by_ip).
 
 Uses a simple Redis INCR + EXPIRE pattern (fixed window per minute/hour).
 Good enough for our scale — no Lua script needed.
@@ -33,13 +32,10 @@ class RateWindow:
 
 # Per-endpoint limits: (minute_limit, hour_limit)
 _LIMITS: dict[str, tuple[RateWindow, RateWindow]] = {
-    "search_papers":       (RateWindow(20,   60), RateWindow(200,  3600)),
-    "fetch_paper_pdf":     (RateWindow(10,   60), RateWindow(100,  3600)),
-    "download_paper":      (RateWindow(10,   60), RateWindow(100,  3600)),
-    "deep_analyze_paper":  (RateWindow(5,    60), RateWindow(50,   3600)),
-    "deep_analyze_batch":  (RateWindow(2,    60), RateWindow(20,   3600)),
-    "search_datasets":     (RateWindow(20,   60), RateWindow(200,  3600)),
-    "write_instructions":  (RateWindow(5,    60), RateWindow(30,   3600)),
+    # Public research API (routes/research.py)
+    "search":              (RateWindow(20,   60), RateWindow(200,  3600)),
+    "e3_review":           (RateWindow(5,    60), RateWindow(50,   3600)),
+    "e3_review_batch":     (RateWindow(2,    60), RateWindow(20,   3600)),
     # Auth endpoints — keyed by IP since callers are unauthenticated.
     # Tighter than research endpoints because the cost of brute-force /
     # email-bombing is high.
