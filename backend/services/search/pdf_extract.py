@@ -21,10 +21,31 @@ Single public API:
 from __future__ import annotations
 
 import logging
+import re
 import time
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+_TABLE_SEP_RE = re.compile(r"\|[\s\-:]{3,}\|")
+_PIPE_ROW_RE = re.compile(r"^\s*\|.+\|\s*$", re.MULTILINE)
+_TABLE_CAPTION_RE = re.compile(r"\bTable\s+\d+\b", re.IGNORECASE)
+_FIG_CAPTION_RE = re.compile(r"\bFigure\s+\d+\b", re.IGNORECASE)
+_IMG_TAG_RE = re.compile(r"!\[.*?\]\(")
+_PICTURE_OMITTED_RE = re.compile(r"==> picture .*? intentionally omitted <==")
+
+
+def _summarize_structure(md: str) -> dict[str, int]:
+    """Count tables/figures preserved in the markdown — surfaced in logs so
+    we can monitor extraction quality per-paper without sampling logs by hand."""
+    return {
+        "table_grids": len(_TABLE_SEP_RE.findall(md)),
+        "table_rows": len(_PIPE_ROW_RE.findall(md)),
+        "table_captions": len(_TABLE_CAPTION_RE.findall(md)),
+        "figure_captions": len(_FIG_CAPTION_RE.findall(md)),
+        "images_embedded": len(_IMG_TAG_RE.findall(md)),
+        "images_omitted": len(_PICTURE_OMITTED_RE.findall(md)),
+    }
 
 
 def extract_paper_text(pdf_path: Path | str) -> str:
@@ -59,9 +80,13 @@ def extract_paper_text(pdf_path: Path | str) -> str:
             show_progress=False,
         )
         elapsed = time.monotonic() - t0
+        s = _summarize_structure(md)
         logger.info(
-            "pdf_extract pdf=%s chars=%d %.2fs",
+            "pdf_extract pdf=%s chars=%d %.2fs "
+            "tables=%d(rows=%d,captions=%d) figures=%d(embedded=%d,omitted=%d)",
             p.name, len(md), elapsed,
+            s["table_grids"], s["table_rows"], s["table_captions"],
+            s["figure_captions"], s["images_embedded"], s["images_omitted"],
         )
         if md.strip():
             return md

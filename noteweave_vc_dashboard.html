@@ -6,24 +6,27 @@
 <title>Noteweave — Metrics Snapshot · 24 May 2026</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
+  @import url("https://api.fontshare.com/v2/css?f[]=satoshi@400,500,600,700&display=swap");
   :root{
-    --bg:#faf9f5;
-    --panel:#ffffff;
-    --panel-2:#f5f3ee;
-    --line:#e8e4dc;
-    --ink:#1c1b19;
-    --ink-dim:#5a564f;
-    --ink-faint:#8a857c;
-    --orange:#c8643f;
-    --orange-soft:rgba(200,100,63,.10);
-    --orange-deep:#a44e2c;
-    --good:#6a8a52;
-    --warn:#b8843d;
-    --bad:#b04e3f;
+    /* Noteweave brand — exact tokens from frontend/webapp/src/app/globals.css */
+    --bg:#FFFCF6;            /* nw-rose-50, app background */
+    --panel:#FFFFFF;          /* card */
+    --panel-2:#FBFBFB;        /* nw-neutral-100 */
+    --line:#E7E5E4;           /* border */
+    --ink:#252526;            /* nw-neutral-900 */
+    --ink-dim:#515151;        /* nw-neutral-700 */
+    --ink-faint:#7C7C7D;      /* nw-neutral-600 */
+    --orange:#B75D57;         /* nw-rose-600 (brand primary) */
+    --orange-soft:#FBF0EF;    /* accent (rose-50 derivative) */
+    --orange-deep:#80413D;    /* nw-rose-700 */
+    --good:#818251;           /* nw-olive */
+    --warn:#B75D57;           /* reuse rose-600 to keep palette tight */
+    --bad:#492927;            /* nw-rose-800 */
+    --blue:#4D7EB1;           /* nw-blue accent */
   }
   *{box-sizing:border-box}
   html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);
-    font-family:-apple-system,BlinkMacSystemFont,'Inter','Segoe UI',sans-serif;
+    font-family:"Satoshi",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
     -webkit-font-smoothing:antialiased;font-feature-settings:"ss01","cv11"}
   a{color:var(--orange);text-decoration:none}
   .wrap{max-width:1280px;margin:0 auto;padding:48px 32px 80px}
@@ -31,6 +34,20 @@
     border-bottom:1px solid var(--line);padding-bottom:24px;margin-bottom:40px}
   header h1{font-size:34px;font-weight:600;margin:0 0 6px;letter-spacing:-.02em}
   header .sub{color:var(--ink-dim);font-size:14px}
+  .refresh-btn{background:var(--ink);color:var(--bg);border:0;border-radius:8px;
+    padding:9px 16px;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;
+    display:inline-flex;align-items:center;gap:8px;transition:background .15s}
+  .refresh-btn:hover{background:var(--orange-deep)}
+  .refresh-btn:disabled{opacity:.5;cursor:wait}
+  .status-pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;
+    color:var(--ink-faint);margin-left:14px;font-variant-numeric:tabular-nums}
+  .status-pill .dot{width:7px;height:7px;border-radius:50%;background:var(--good)}
+  .status-pill .dot.stale{background:var(--warn)}
+  .right-controls{display:flex;align-items:center;gap:8px}
+  body.loading::after{content:"";position:fixed;top:0;left:0;right:0;height:2px;
+    background:linear-gradient(90deg,transparent,var(--orange),transparent);
+    background-size:200% 100%;animation:slide 1.2s infinite linear;z-index:999}
+  @keyframes slide{0%{background-position:200% 0}100%{background-position:-200% 0}}
   .pill{display:inline-block;background:var(--orange-soft);color:var(--orange-deep);
     padding:4px 10px;border-radius:999px;font-size:11px;font-weight:600;
     letter-spacing:.04em;text-transform:uppercase;margin-right:6px;border:1px solid rgba(200,100,63,.18)}
@@ -87,9 +104,13 @@
 
   <header>
     <div>
-      <div><span class="pill">VC snapshot</span><span class="pill" style="background:#1f1d1a;color:var(--ink-dim)">External users only</span></div>
+      <div><span class="pill">VC snapshot</span><span class="pill" style="background:var(--panel-2);color:var(--ink-dim);border-color:var(--line)">External users only</span></div>
       <h1>Noteweave — Metrics Snapshot</h1>
       <div class="sub">Pulled live from <code style="color:var(--orange)">noteweave</code> + <code style="color:var(--orange)">umami_db</code> · 7-week-old product · pre-seed stage</div>
+    </div>
+    <div class="right-controls">
+      <span class="status-pill"><span class="dot" id="cacheDot"></span><span id="cacheStatus">loading…</span></span>
+      <button class="refresh-btn" id="refreshBtn" onclick="refreshMetrics()">↻ Refresh</button>
     </div>
   </header>
 
@@ -98,23 +119,23 @@
   <div class="grid g4">
     <div class="card kpi accent">
       <div class="label">External signups</div>
-      <div class="value">114<span class="unit">total</span></div>
-      <div class="sub"><span class="delta">+113</span> in last 30 days · <strong>~5.4/day</strong> avg</div>
+      <div class="value" id="kpiSignups">—</div>
+      <div class="sub" id="kpiSignupsSub">&nbsp;</div>
     </div>
     <div class="card kpi">
       <div class="label">Weekly active users</div>
-      <div class="value">12<span class="unit">WAU</span></div>
-      <div class="sub">MAU <strong>28</strong> · WAU/MAU stickiness <strong>43%</strong> · 7d trend <strong style="color:var(--orange-deep)">16 → 12</strong></div>
+      <div class="value" id="kpiWau">—</div>
+      <div class="sub" id="kpiWauSub">&nbsp;</div>
     </div>
     <div class="card kpi">
       <div class="label">Marketing visitors</div>
-      <div class="value">2,042<span class="unit">/30d</span></div>
-      <div class="sub">noteweave.io · <strong>3,484</strong> pageviews · 50 countries</div>
+      <div class="value" id="kpiVisitors">—</div>
+      <div class="sub" id="kpiVisitorsSub">&nbsp;</div>
     </div>
     <div class="card kpi">
       <div class="label">LLM tokens served</div>
-      <div class="value">10.1M<span class="unit">/30d</span></div>
-      <div class="sub">991 LLM calls across <strong>55 chat sessions</strong></div>
+      <div class="value" id="kpiTokens">—</div>
+      <div class="sub" id="kpiTokensSub">&nbsp;</div>
     </div>
   </div>
 
@@ -161,13 +182,10 @@
       </div>
     </div>
     <div class="chart-card">
-      <div class="title">Where the 115 external signups stand today</div>
-      <div class="desc">73% never fired a single LLM call after signing up — the activation hole</div>
+      <div class="title" id="bucketTitle">Where external signups stand today</div>
+      <div class="desc" id="bucketDesc">&nbsp;</div>
       <div class="chart-wrap"><canvas id="userBuckets"></canvas></div>
-      <div class="sub" style="margin-top:10px;font-size:12px;color:var(--ink-faint)">
-        Of 106 signups in last 30d: <strong>27</strong> ever used · <strong>11</strong> active in last 7d ·
-        signup-to-activation conversion <strong style="color:var(--orange-deep)">~25%</strong>.
-      </div>
+      <div class="sub" style="margin-top:10px;font-size:12px;color:var(--ink-faint)" id="activationSub">&nbsp;</div>
     </div>
   </div>
 
@@ -184,16 +202,9 @@
       <div class="desc">Counted by unique install ID — not per-event (activation fires on every window open)</div>
       <table style="margin-top:6px">
         <thead><tr><th>Metric</th><th class="num">Users</th><th>Share of installs</th></tr></thead>
-        <tbody>
-          <tr><td>Unique extension installs</td><td class="num">95</td><td><div class="bar"><i style="width:100%"></i></div></td></tr>
-          <tr><td>Users who completed login</td><td class="num">24</td><td><div class="bar"><i style="width:25%"></i></div></td></tr>
-          <tr><td>Users who ran a pipeline</td><td class="num">24</td><td><div class="bar"><i style="width:25%"></i></div></td></tr>
-          <tr><td>Users who invoked a command</td><td class="num">51</td><td><div class="bar"><i style="width:54%"></i></div></td></tr>
-        </tbody>
+        <tbody id="extFunnelRows"></tbody>
       </table>
-      <div class="sub" style="margin-top:10px;font-size:12px;color:var(--ink-faint)">
-        <strong style="color:var(--ink)">Install → login conversion: 25%</strong> · 54% try a command but only 25% log in &amp; run a real pipeline — the activation gap to close.
-      </div>
+      <div class="sub" style="margin-top:10px;font-size:12px;color:var(--ink-faint)" id="extFunnelSub">&nbsp;</div>
     </div>
   </div>
 
@@ -202,18 +213,9 @@
   <div class="grid g3">
     <div class="chart-card">
       <div class="title">Top referrers (30d)</div>
-      <div class="desc">2,042 marketing-site sessions</div>
+      <div class="desc" id="refDesc">&nbsp;</div>
       <table>
-        <tbody>
-          <tr><td>(direct)</td><td class="num">1,405</td></tr>
-          <tr><td>t.co (Twitter/X)</td><td class="num">360</td></tr>
-          <tr><td>google.com</td><td class="num">174</td></tr>
-          <tr><td>LinkedIn (app+web)</td><td class="num">186</td></tr>
-          <tr><td>youtube.com</td><td class="num">27</td></tr>
-          <tr><td>Gmail clicks</td><td class="num">21</td></tr>
-          <tr><td>superhuman.ai</td><td class="num">8</td></tr>
-          <tr><td>facebook (m.)</td><td class="num">8</td></tr>
-        </tbody>
+        <tbody id="refRows"></tbody>
       </table>
     </div>
     <div class="chart-card">
@@ -245,41 +247,27 @@
   <div class="card">
     <table>
       <thead><tr><th>Page</th><th class="num">Pageviews (30d)</th><th class="num">Unique visitors</th><th>Share</th></tr></thead>
-      <tbody>
-        <tr><td>/ (landing)</td><td class="num">2,656</td><td class="num">1,961</td><td><div class="bar"><i style="width:100%"></i></div></td></tr>
-        <tr><td>/about</td><td class="num">268</td><td class="num">210</td><td><div class="bar"><i style="width:10%"></i></div></td></tr>
-        <tr><td>/contact-us</td><td class="num">243</td><td class="num">171</td><td><div class="bar"><i style="width:9%"></i></div></td></tr>
-        <tr><td>/blog</td><td class="num">132</td><td class="num">113</td><td><div class="bar"><i style="width:5%"></i></div></td></tr>
-        <tr><td>/pricing</td><td class="num">121</td><td class="num">105</td><td><div class="bar"><i style="width:4.5%"></i></div></td></tr>
-        <tr><td>/privacy</td><td class="num">23</td><td class="num">21</td><td><div class="bar"><i style="width:1%"></i></div></td></tr>
-        <tr><td>/terms</td><td class="num">17</td><td class="num">16</td><td><div class="bar"><i style="width:1%"></i></div></td></tr>
-      </tbody>
+      <tbody id="pageRows"></tbody>
     </table>
-    <div class="sub" style="margin-top:14px;font-size:12px;color:var(--ink-faint)">
-      Landing → pricing conversion <strong>5.4%</strong> · landing → install (signup) <strong>~5.8%</strong>
-    </div>
+    <div class="sub" style="margin-top:14px;font-size:12px;color:var(--ink-faint)" id="pageSub">&nbsp;</div>
   </div>
 
   <!-- PLAN DIST + REVENUE (deprioritised) -->
   <h2>Monetization — early, pre-PMF</h2>
   <div class="callout">
-    <div class="big">₹1,924</div>
-    <div class="text">
-      <strong>1 external paying customer</strong> (a researcher at IIT Delhi, joined 20 May).
-      Pricing &amp; checkout shipped 18 May — so this is week-1 of monetization.
-      Top of funnel is healthy; <strong>focus is activation → paid conversion, not revenue lift yet</strong>.
-    </div>
+    <div class="big" id="calloutBig">—</div>
+    <div class="text" id="calloutText">&nbsp;</div>
   </div>
   <div class="grid g4">
     <div class="card kpi">
       <div class="label">Paying customers</div>
-      <div class="value">1<span class="unit">external</span></div>
-      <div class="sub">From <strong>114</strong> external users · <strong>0.88%</strong> conversion (week 1)</div>
+      <div class="value" id="kpiPaying">—</div>
+      <div class="sub" id="kpiPayingSub">&nbsp;</div>
     </div>
     <div class="card kpi">
       <div class="label">MRR</div>
-      <div class="value">₹1,924</div>
-      <div class="sub">ARR <strong>₹23k</strong> (~$280) · ARPPU <strong>₹1,924</strong></div>
+      <div class="value" id="kpiMrr">—</div>
+      <div class="sub" id="kpiMrrSub">&nbsp;</div>
     </div>
     <div class="card kpi">
       <div class="label">Plan price</div>
@@ -288,8 +276,8 @@
     </div>
     <div class="card kpi">
       <div class="label">D7 retention</div>
-      <div class="value">6.2<span class="unit">%</span></div>
-      <div class="sub">81-user cohort · 5 returned 7+ days after signup <span class="badge warn">improve</span></div>
+      <div class="value" id="kpiRetention">—</div>
+      <div class="sub" id="kpiRetentionSub">&nbsp;</div>
     </div>
   </div>
 
@@ -302,156 +290,290 @@
   </div>
 
   <footer>
-    Generated 24 May 2026 from local <code>postgres://noteweave</code> and <code>postgres://umami_db</code> ·
-    External-only filter excludes 11 internal accounts (founders + early testers + pilot account).
-    Revenue deduplicated by Razorpay <code>payment.entity.id</code>.
+    Generated <span id="footerGen">—</span> from local <code>postgres://noteweave</code> and <code>postgres://umami_db</code> ·
+    External-only filter excludes internal accounts (founders + early testers + pilot accounts).
+    Revenue deduplicated by Razorpay <code>payment.entity.id</code> · cache TTL 5 min · click Refresh to re-query.
   </footer>
 </div>
 
 <script>
-// Claude light theme palette for Chart.js
+// Noteweave brand palette for Chart.js (nw-rose + nw-neutral + nw-olive/blue)
 const CL = {
-  ink:'#1c1b19', dim:'#5a564f', faint:'#8a857c',
-  line:'#e8e4dc', panel:'#ffffff',
-  orange:'#c8643f', orangeSoft:'rgba(200,100,63,.10)',
-  orangeFill:'rgba(200,100,63,.16)', deep:'#a44e2c',
-  greys:['#b8ad9e','#928876','#d4ccbe','#736b5f','#e0d9cb','#a89e8c']
+  ink:'#252526', dim:'#515151', faint:'#7C7C7D',
+  line:'#E7E5E4', panel:'#FFFFFF',
+  orange:'#B75D57',                  // nw-rose-600 (primary)
+  orangeSoft:'rgba(183,93,87,.12)',
+  orangeFill:'rgba(183,93,87,.18)',
+  deep:'#80413D',                    // nw-rose-700
+  blue:'#4D7EB1',                    // nw-blue
+  olive:'#818251',                   // nw-olive
+  greys:['#A8A8A8','#7C7C7D','#D3D3D4','#515151','#E5E5E5','#C7C7C8']  // nw-neutral steps
 };
 Chart.defaults.color = CL.dim;
 Chart.defaults.borderColor = CL.line;
-Chart.defaults.font.family = '-apple-system,BlinkMacSystemFont,Inter,Segoe UI,sans-serif';
+Chart.defaults.font.family = 'Satoshi,-apple-system,BlinkMacSystemFont,system-ui,sans-serif';
 Chart.defaults.font.size = 11;
 
 const noGrid = { grid:{display:false}, ticks:{color:CL.faint} };
 const yGrid  = { grid:{color:CL.line, drawBorder:false}, ticks:{color:CL.faint}, beginAtZero:true };
 
-// ---- Daily external signups (30d) ----
-const sigDays = ['04-28','04-29','04-30','05-01','05-05','05-06','05-07','05-08','05-09','05-10','05-11','05-12','05-13','05-14','05-15','05-16','05-17','05-18','05-19','05-20','05-21','05-22','05-23'];
-const sigVals = [1,1,1,1,7,2,2,5,3,2,5,6,5,10,10,8,5,0,12,8,6,2,4];
-new Chart(document.getElementById('signupsDaily'),{
-  type:'bar',
-  data:{labels:sigDays, datasets:[{data:sigVals, backgroundColor:CL.orange, borderRadius:3, maxBarThickness:18}]},
-  options:{maintainAspectRatio:false, plugins:{legend:{display:false}},
-    scales:{x:noGrid, y:yGrid}}
-});
+// ----------------- helpers -----------------
+const fmt   = n => n == null ? '—' : (typeof n === 'number' ? n.toLocaleString('en-IN') : n);
+const fmtK  = n => n == null ? '—' : n >= 1e6 ? (n/1e6).toFixed(1)+'M' : n >= 1e3 ? (n/1e3).toFixed(1)+'k' : ''+n;
+const inr   = n => n == null ? '—' : '₹' + Number(n).toLocaleString('en-IN', {maximumFractionDigits:0});
+const md    = s => s.slice(5); // 2026-05-23 -> 05-23
+const set   = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+const setH  = (id, v) => { const el = document.getElementById(id); if (el) el.innerHTML = v; };
 
-// ---- Cumulative users weekly ----
-const weeks = ['04-06','04-13','04-20','04-27','05-04','05-11','05-18'];
-const cum   = [1,7,9,13,34,83,115];
-new Chart(document.getElementById('signupsCumulative'),{
-  type:'line',
-  data:{labels:weeks, datasets:[{
-    data:cum, borderColor:CL.orange, backgroundColor:CL.orangeFill,
-    fill:true, tension:.35, pointRadius:5, pointBackgroundColor:CL.orange,
-    pointBorderColor:CL.ink, pointBorderWidth:2, borderWidth:2.5
-  }]},
-  options:{maintainAspectRatio:false, plugins:{legend:{display:false}},
-    scales:{x:noGrid, y:yGrid}}
-});
+const charts = {};
+function chart(id, cfg) {
+  if (charts[id]) charts[id].destroy();
+  charts[id] = new Chart(document.getElementById(id), cfg);
+}
 
-// ---- Tokens daily (30d) ----
-const tkDays = ['04-29','05-05','05-06','05-07','05-08','05-10','05-11','05-12','05-13','05-14','05-15','05-16','05-17','05-18','05-19','05-20','05-21','05-23'];
-const tkVals = [7001,88253,122647,257993,471895,11503,112541,2326398,631477,414324,501993,558873,243577,97626,1164329,1550275,826880,689618];
-new Chart(document.getElementById('tokensDaily'),{
-  type:'bar',
-  data:{labels:tkDays, datasets:[{data:tkVals, backgroundColor:CL.orange, borderRadius:3, maxBarThickness:20}]},
-  options:{maintainAspectRatio:false, plugins:{legend:{display:false},
-    tooltip:{callbacks:{label:c=>(c.parsed.y/1000).toFixed(0)+'k tokens'}}},
-    scales:{x:noGrid, y:{...yGrid, ticks:{...yGrid.ticks, callback:v=>(v/1e6).toFixed(1)+'M'}}}}
-});
+// ----------------- render -----------------
+function render(d) {
+  const nw = d.noteweave, um = d.umami;
 
-// ---- Extension events daily ----
-const extDays = ['04-24','04-26','04-30','05-10','05-11','05-12','05-13','05-14','05-15','05-16','05-17','05-18','05-19','05-20','05-21','05-22','05-23','05-24'];
-const extSess = [1,2,2,9,7,16,16,25,36,31,22,22,25,29,36,31,22,11];
-const extEv   = [1,4,4,56,35,124,100,149,179,237,103,105,143,147,171,78,79,23];
-new Chart(document.getElementById('extDaily'),{
-  type:'line',
-  data:{labels:extDays, datasets:[
-    {label:'Events', data:extEv, borderColor:CL.orange, backgroundColor:CL.orangeFill, fill:true, tension:.3, pointRadius:0, borderWidth:2},
-    {label:'Sessions', data:extSess, borderColor:CL.greys[0], backgroundColor:'transparent', fill:false, tension:.3, pointRadius:0, borderWidth:2, borderDash:[4,4]}
-  ]},
-  options:{maintainAspectRatio:false, plugins:{legend:{display:true, position:'top', labels:{color:CL.dim, boxWidth:10, boxHeight:10}}},
-    scales:{x:noGrid, y:yGrid}}
-});
+  // ---- KPI row ----
+  set('kpiSignups', fmt(nw.users.total));
+  setH('kpiSignupsSub',
+    `<span class="delta">+${fmt(nw.signups_daily.reduce((a,r)=>a+r.c,0))}</span> in last 30d · <strong>${(nw.signups_daily.reduce((a,r)=>a+r.c,0)/30).toFixed(1)}/day</strong> avg`);
 
-// ---- DAU + rolling WAU ----
-const auDays = ['04-25','04-26','04-27','04-28','04-29','04-30','05-01','05-02','05-03','05-04','05-05','05-06','05-07','05-08','05-09','05-10','05-11','05-12','05-13','05-14','05-15','05-16','05-17','05-18','05-19','05-20','05-21','05-22','05-23','05-24'];
-const wauR  = [1,1,1,1,1,1,1,1,1,1,3,3,4,6,6,7,8,9,9,10,13,15,15,14,15,16,16,13,13,12];
-// DAU per day; days with no row in token_usage are 0
-const dauByDate = {'04-29':1,'05-05':2,'05-06':1,'05-07':1,'05-08':2,'05-10':1,'05-11':1,'05-12':3,'05-13':2,'05-14':2,'05-15':5,'05-16':3,'05-17':1,'05-18':1,'05-19':3,'05-20':5,'05-21':2,'05-23':2};
-const dauVals = auDays.map(d => dauByDate[d] || 0);
-new Chart(document.getElementById('dauWau'),{
-  type:'bar',
-  data:{labels:auDays, datasets:[
-    {type:'line', label:'Rolling WAU (7d)', data:wauR, borderColor:CL.orange, backgroundColor:CL.orangeFill,
-      fill:true, tension:.3, pointRadius:0, borderWidth:2.5, order:1},
-    {type:'bar', label:'DAU', data:dauVals, backgroundColor:CL.greys[1], borderRadius:2, maxBarThickness:14, order:2}
-  ]},
-  options:{maintainAspectRatio:false, plugins:{legend:{display:false}}, scales:{x:noGrid, y:yGrid}}
-});
+  set('kpiWau', nw.active.wau);
+  const stick = nw.active.mau ? Math.round(100*nw.active.wau/nw.active.mau) : 0;
+  const trend = nw.wau_rolling.slice(-7);
+  const trendArrow = trend.length>=2
+    ? `${trend[0].wau} → ${trend[trend.length-1].wau}` : '';
+  setH('kpiWauSub',
+    `MAU <strong>${nw.active.mau}</strong> · WAU/MAU stickiness <strong>${stick}%</strong> · 7d trend <strong style="color:var(--orange-deep)">${trendArrow}</strong>`);
 
-// ---- User bucket donut ----
-new Chart(document.getElementById('userBuckets'),{
-  type:'doughnut',
-  data:{labels:['Never used (84)','Active in 7d (12)','Active 8–30d (16)','Dormant >30d (3)'],
-    datasets:[{data:[84,12,16,3], backgroundColor:[CL.greys[2], CL.orange, CL.deep, CL.greys[0]], borderColor:CL.panel, borderWidth:3}]},
-  options:{maintainAspectRatio:false, cutout:'62%',
-    plugins:{legend:{position:'right', labels:{color:CL.dim, boxWidth:10, boxHeight:10, padding:10, font:{size:12}}}}}
-});
+  set('kpiVisitors', fmt(um.mkt_totals.v30));
+  setH('kpiVisitorsSub',
+    `noteweave.io · <strong>${fmt(um.mkt_totals.pv30)}</strong> pageviews · ${um.countries.length}+ countries`);
 
-// ---- Agent mix (horizontal bar) ----
-new Chart(document.getElementById('agentMix'),{
-  type:'bar',
-  data:{
-    labels:['exploration','orchestrator','scoping','deep_analysis','recommend.rank','search.router','compaction','search.enrich','chat_title'],
-    datasets:[{data:[8365873,860795,695119,319265,150890,96103,23263,14124,7774],
-      backgroundColor:[CL.orange,CL.deep,CL.greys[0],CL.greys[1],CL.greys[2],CL.greys[3],CL.greys[4],CL.greys[5],CL.faint],
-      borderRadius:3, maxBarThickness:22}]
-  },
-  options:{indexAxis:'y', maintainAspectRatio:false, plugins:{legend:{display:false},
-    tooltip:{callbacks:{label:c=>(c.parsed.x/1000).toFixed(0)+'k tokens'}}},
-    scales:{x:{...yGrid, ticks:{...yGrid.ticks, callback:v=>(v/1e6).toFixed(1)+'M'}}, y:noGrid}}
-});
+  set('kpiTokens', fmtK(nw.tokens.d30));
+  setH('kpiTokensSub',
+    `${fmt(nw.tokens.calls_30d)} LLM calls across <strong>${fmt(nw.tokens.sessions_30d)} chat sessions</strong>`);
 
-// ---- Geo ----
-new Chart(document.getElementById('geo'),{
-  type:'bar',
-  data:{labels:['IN','US','GB','DE','CA','ES','FR','NL','JP','NO'],
-    datasets:[{data:[1238,432,35,33,22,16,16,14,13,12], backgroundColor:CL.orange, borderRadius:3, maxBarThickness:18}]},
-  options:{maintainAspectRatio:false, plugins:{legend:{display:false}},
-    scales:{x:noGrid, y:yGrid}}
-});
+  // ---- Daily signups ----
+  chart('signupsDaily', {
+    type:'bar',
+    data:{labels:nw.signups_daily.map(r=>md(r.d)),
+      datasets:[{data:nw.signups_daily.map(r=>r.c), backgroundColor:CL.orange, borderRadius:3, maxBarThickness:18}]},
+    options:{maintainAspectRatio:false, plugins:{legend:{display:false}}, scales:{x:noGrid, y:yGrid}}
+  });
 
-// ---- Device pie ----
-new Chart(document.getElementById('device'),{
-  type:'doughnut',
-  data:{labels:['Mobile','Laptop','Desktop','Tablet'],
-    datasets:[{data:[805,776,444,17], backgroundColor:[CL.orange, CL.deep, CL.greys[0], CL.greys[3]], borderColor:CL.panel, borderWidth:2}]},
-  options:{maintainAspectRatio:false, cutout:'62%',
-    plugins:{legend:{position:'right', labels:{color:CL.dim, boxWidth:10, boxHeight:10, padding:10}}}}
-});
+  // ---- Cumulative ----
+  chart('signupsCumulative', {
+    type:'line',
+    data:{labels:nw.cumulative.map(r=>md(r.wk)),
+      datasets:[{data:nw.cumulative.map(r=>r.cum), borderColor:CL.orange, backgroundColor:CL.orangeFill,
+        fill:true, tension:.35, pointRadius:5, pointBackgroundColor:CL.orange,
+        pointBorderColor:CL.ink, pointBorderWidth:2, borderWidth:2.5}]},
+    options:{maintainAspectRatio:false, plugins:{legend:{display:false}}, scales:{x:noGrid, y:yGrid}}
+  });
 
-// ---- Marketing daily ----
-const mktDays = ['05-10','05-11','05-12','05-13','05-14','05-15','05-16','05-17','05-18','05-19','05-20','05-21','05-22','05-23','05-24'];
-const mktV    = [76,136,173,314,274,124,86,69,81,231,267,155,77,51,44];
-const mktP    = [171,220,289,498,396,182,142,109,142,369,425,288,126,75,52];
-new Chart(document.getElementById('mktDaily'),{
-  type:'line',
-  data:{labels:mktDays, datasets:[
-    {label:'Visitors', data:mktV, borderColor:CL.orange, backgroundColor:CL.orangeFill, fill:true, tension:.35, pointRadius:3, pointBackgroundColor:CL.orange, borderWidth:2.5},
-    {label:'Pageviews', data:mktP, borderColor:CL.greys[0], backgroundColor:'transparent', fill:false, tension:.35, pointRadius:0, borderWidth:2, borderDash:[5,5]}
-  ]},
-  options:{maintainAspectRatio:false, plugins:{legend:{display:false}}, scales:{x:noGrid, y:yGrid}}
-});
+  // ---- Tokens daily ----
+  chart('tokensDaily', {
+    type:'bar',
+    data:{labels:nw.tokens_daily.map(r=>md(r.d)),
+      datasets:[{data:nw.tokens_daily.map(r=>r.t), backgroundColor:CL.orange, borderRadius:3, maxBarThickness:20}]},
+    options:{maintainAspectRatio:false, plugins:{legend:{display:false},
+      tooltip:{callbacks:{label:c=>(c.parsed.y/1000).toFixed(0)+'k tokens'}}},
+      scales:{x:noGrid, y:{...yGrid, ticks:{...yGrid.ticks, callback:v=>(v/1e6).toFixed(1)+'M'}}}}
+  });
 
-// ---- Plans donut ----
-new Chart(document.getElementById('plans'),{
-  type:'doughnut',
-  data:{labels:['Free (104)','Premium (8)','Pro (3)'],
-    datasets:[{data:[104,8,3], backgroundColor:[CL.greys[2], CL.orange, CL.deep], borderColor:CL.panel, borderWidth:3}]},
-  options:{maintainAspectRatio:false, cutout:'68%',
-    plugins:{legend:{position:'right', labels:{color:CL.dim, boxWidth:10, boxHeight:10, padding:12, font:{size:12}}}}}
-});
+  // ---- Extension daily ----
+  chart('extDaily', {
+    type:'line',
+    data:{labels:um.ext_daily.map(r=>md(r.d)),
+      datasets:[
+        {label:'Events', data:um.ext_daily.map(r=>r.ev), borderColor:CL.orange, backgroundColor:CL.orangeFill, fill:true, tension:.3, pointRadius:0, borderWidth:2},
+        {label:'Sessions', data:um.ext_daily.map(r=>r.sess), borderColor:CL.greys[0], backgroundColor:'transparent', fill:false, tension:.3, pointRadius:0, borderWidth:2, borderDash:[4,4]}
+      ]},
+    options:{maintainAspectRatio:false, plugins:{legend:{display:true, position:'top', labels:{color:CL.dim, boxWidth:10, boxHeight:10}}},
+      scales:{x:noGrid, y:yGrid}}
+  });
+
+  // ---- DAU + rolling WAU ----
+  const dauMap = Object.fromEntries(nw.dau_daily.map(r=>[r.d, r.dau]));
+  const dauVals = nw.wau_rolling.map(r => dauMap[r.d] || 0);
+  chart('dauWau', {
+    type:'bar',
+    data:{labels:nw.wau_rolling.map(r=>md(r.d)),
+      datasets:[
+        {type:'line', label:'Rolling WAU (7d)', data:nw.wau_rolling.map(r=>r.wau),
+          borderColor:CL.orange, backgroundColor:CL.orangeFill,
+          fill:true, tension:.3, pointRadius:0, borderWidth:2.5, order:1},
+        {type:'bar', label:'DAU', data:dauVals,
+          backgroundColor:CL.greys[1], borderRadius:2, maxBarThickness:14, order:2}
+      ]},
+    options:{maintainAspectRatio:false, plugins:{legend:{display:false}}, scales:{x:noGrid, y:yGrid}}
+  });
+
+  // ---- User buckets ----
+  const b = nw.buckets;
+  set('bucketTitle', `Where the ${nw.users.total} external signups stand today`);
+  const neverPct = nw.users.total ? Math.round(100*b.never_used/nw.users.total) : 0;
+  set('bucketDesc', `${neverPct}% never fired a single LLM call after signing up — the activation hole`);
+  chart('userBuckets', {
+    type:'doughnut',
+    data:{labels:[
+      `Never used (${b.never_used})`,
+      `Active in 7d (${b.active_7d})`,
+      `Active 8–30d (${b.active_30d})`,
+      `Dormant >30d (${b.dormant})`],
+      datasets:[{data:[b.never_used, b.active_7d, b.active_30d, b.dormant],
+        backgroundColor:[CL.greys[2], CL.orange, CL.deep, CL.greys[0]], borderColor:CL.panel, borderWidth:3}]},
+    options:{maintainAspectRatio:false, cutout:'62%',
+      plugins:{legend:{position:'right', labels:{color:CL.dim, boxWidth:10, boxHeight:10, padding:10, font:{size:12}}}}}
+  });
+  const a = nw.activation;
+  const activationPct = a.signups_30d ? Math.round(100*a.ever_used/a.signups_30d) : 0;
+  setH('activationSub',
+    `Of ${a.signups_30d} signups in last 30d: <strong>${a.ever_used}</strong> ever used · <strong>${a.used_7d}</strong> active in last 7d · signup-to-activation conversion <strong style="color:var(--orange-deep)">~${activationPct}%</strong>.`);
+
+  // ---- Agent mix ----
+  const ag = nw.agents.slice(0, 9);
+  chart('agentMix', {
+    type:'bar',
+    data:{labels:ag.map(a=>a.name),
+      datasets:[{data:ag.map(a=>a.tokens),
+        backgroundColor:[CL.orange,CL.deep,CL.greys[0],CL.greys[1],CL.greys[2],CL.greys[3],CL.greys[4],CL.greys[5],CL.faint],
+        borderRadius:3, maxBarThickness:22}]},
+    options:{indexAxis:'y', maintainAspectRatio:false, plugins:{legend:{display:false},
+      tooltip:{callbacks:{label:c=>(c.parsed.x/1000).toFixed(0)+'k tokens'}}},
+      scales:{x:{...yGrid, ticks:{...yGrid.ticks, callback:v=>(v/1e6).toFixed(1)+'M'}}, y:noGrid}}
+  });
+
+  // ---- Extension funnel rows ----
+  const f = um.ext_funnel;
+  const base = f.unique_installs || 1;
+  const fnRows = [
+    ['Unique extension installs', f.unique_installs, 100],
+    ['Users who completed login',  f.logins,    Math.round(100*f.logins/base)],
+    ['Users who ran a pipeline',   f.pipelines, Math.round(100*f.pipelines/base)],
+    ['Users who invoked a command', f.commands, Math.round(100*f.commands/base)],
+  ];
+  document.getElementById('extFunnelRows').innerHTML = fnRows.map(([n,v,p]) =>
+    `<tr><td>${n}</td><td class="num">${fmt(v)}</td><td><div class="bar"><i style="width:${p}%"></i></div></td></tr>`
+  ).join('');
+  const loginPct = Math.round(100*f.logins/base);
+  const cmdPct = Math.round(100*f.commands/base);
+  setH('extFunnelSub',
+    `<strong style="color:var(--ink)">Install → login conversion: ${loginPct}%</strong> · ${cmdPct}% try a command but only ${loginPct}% log in &amp; run a real pipeline — the activation gap to close.`);
+
+  // ---- Referrers ----
+  set('refDesc', `${fmt(um.mkt_totals.v30)} marketing-site sessions`);
+  document.getElementById('refRows').innerHTML = um.referrers.map(r =>
+    `<tr><td>${r.ref}</td><td class="num">${fmt(r.v)}</td></tr>`).join('');
+
+  // ---- Geo ----
+  chart('geo', {
+    type:'bar',
+    data:{labels:um.countries.map(c=>c.c),
+      datasets:[{data:um.countries.map(c=>c.v), backgroundColor:CL.orange, borderRadius:3, maxBarThickness:18}]},
+    options:{maintainAspectRatio:false, plugins:{legend:{display:false}}, scales:{x:noGrid, y:yGrid}}
+  });
+
+  // ---- Device ----
+  chart('device', {
+    type:'doughnut',
+    data:{labels:um.devices.map(d=>d.dev),
+      datasets:[{data:um.devices.map(d=>d.c),
+        backgroundColor:[CL.orange, CL.deep, CL.greys[0], CL.greys[3], CL.greys[2]],
+        borderColor:CL.panel, borderWidth:2}]},
+    options:{maintainAspectRatio:false, cutout:'62%',
+      plugins:{legend:{position:'right', labels:{color:CL.dim, boxWidth:10, boxHeight:10, padding:10}}}}
+  });
+
+  // ---- Marketing daily ----
+  chart('mktDaily', {
+    type:'line',
+    data:{labels:um.mkt_daily.map(r=>md(r.d)),
+      datasets:[
+        {label:'Visitors', data:um.mkt_daily.map(r=>r.v), borderColor:CL.orange, backgroundColor:CL.orangeFill, fill:true, tension:.35, pointRadius:3, pointBackgroundColor:CL.orange, borderWidth:2.5},
+        {label:'Pageviews', data:um.mkt_daily.map(r=>r.pv), borderColor:CL.greys[0], backgroundColor:'transparent', fill:false, tension:.35, pointRadius:0, borderWidth:2, borderDash:[5,5]}
+      ]},
+    options:{maintainAspectRatio:false, plugins:{legend:{display:false}}, scales:{x:noGrid, y:yGrid}}
+  });
+
+  // ---- Pages table ----
+  const top = um.pages[0]?.views || 1;
+  document.getElementById('pageRows').innerHTML = um.pages.map(p =>
+    `<tr><td>${p.path}</td><td class="num">${fmt(p.views)}</td><td class="num">${fmt(p.visitors)}</td><td><div class="bar"><i style="width:${Math.round(100*p.views/top)}%"></i></div></td></tr>`
+  ).join('');
+  const pricingRow = um.pages.find(p=>p.path==='/pricing');
+  const landRow = um.pages.find(p=>p.path==='/');
+  if (pricingRow && landRow) {
+    const conv = (100*pricingRow.visitors/landRow.visitors).toFixed(1);
+    setH('pageSub', `Landing → pricing conversion <strong>${conv}%</strong>`);
+  }
+
+  // ---- Monetization ----
+  set('calloutBig', inr(nw.mrr.mrr_inr));
+  setH('calloutText',
+    `<strong>${nw.revenue.paying_users} external paying customer${nw.revenue.paying_users===1?'':'s'}</strong>. ` +
+    `Pricing &amp; checkout shipped recently — so this is week-1 of monetization. ` +
+    `Top of funnel is healthy; <strong>focus is activation → paid conversion, not revenue lift yet</strong>.`);
+
+  set('kpiPaying', nw.revenue.paying_users);
+  const convPct = nw.users.total ? (100*nw.revenue.paying_users/nw.users.total).toFixed(2) : 0;
+  setH('kpiPayingSub',
+    `From <strong>${nw.users.total}</strong> external users · <strong>${convPct}%</strong> conversion`);
+
+  set('kpiMrr', inr(nw.mrr.mrr_inr));
+  const arr = Math.round((nw.mrr.mrr_inr || 0) * 12);
+  const arppu = nw.revenue.paying_users ? Math.round(nw.revenue.inr_30d / nw.revenue.paying_users) : 0;
+  setH('kpiMrrSub', `ARR <strong>${inr(arr)}</strong> · ARPPU <strong>${inr(arppu)}</strong>`);
+
+  const r = nw.retention;
+  set('kpiRetention', (r.d7_pct||0) + '%');
+  setH('kpiRetentionSub',
+    `${r.cohort}-user cohort · ${r.retained} returned 7+ days after signup ` +
+    `<span class="badge warn">improve</span>`);
+
+  // ---- Plans donut ----
+  const u = nw.users;
+  const planLabels = [], planData = [];
+  if (u.free) { planLabels.push(`Free (${u.free})`); planData.push(u.free); }
+  if (u.premium) { planLabels.push(`Premium (${u.premium})`); planData.push(u.premium); }
+  if (u.pro) { planLabels.push(`Pro (${u.pro})`); planData.push(u.pro); }
+  if (u.ultra) { planLabels.push(`Ultra (${u.ultra})`); planData.push(u.ultra); }
+  chart('plans', {
+    type:'doughnut',
+    data:{labels:planLabels, datasets:[{data:planData,
+      backgroundColor:[CL.greys[2], CL.orange, CL.deep, CL.blue], borderColor:CL.panel, borderWidth:3}]},
+    options:{maintainAspectRatio:false, cutout:'68%',
+      plugins:{legend:{position:'right', labels:{color:CL.dim, boxWidth:10, boxHeight:10, padding:12, font:{size:12}}}}}
+  });
+
+  // ---- Footer + status ----
+  set('footerGen', new Date(d.generated_at).toLocaleString('en-IN'));
+  set('cacheStatus', `data from ${new Date(d.generated_at).toLocaleTimeString('en-IN')}`);
+  document.getElementById('cacheDot').classList.remove('stale');
+}
+
+async function loadMetrics(force=false) {
+  document.body.classList.add('loading');
+  document.getElementById('refreshBtn').disabled = true;
+  try {
+    const r = await fetch('/api/metrics' + (force ? '?refresh=1' : ''));
+    const data = await r.json();
+    render(data);
+  } catch (e) {
+    set('cacheStatus', 'error loading');
+    document.getElementById('cacheDot').classList.add('stale');
+    console.error(e);
+  } finally {
+    document.body.classList.remove('loading');
+    document.getElementById('refreshBtn').disabled = false;
+  }
+}
+
+function refreshMetrics() { loadMetrics(true); }
+loadMetrics(false);
 </script>
 </body>
 </html>
