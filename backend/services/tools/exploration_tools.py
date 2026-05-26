@@ -609,7 +609,12 @@ def download_and_read_tool(agent_name: str) -> Tool:
         except Exception:
             pass
 
-        num_pages = len(pages)
+        try:
+            import pymupdf  # type: ignore
+            with pymupdf.open(str(pdf_path)) as _doc:
+                num_pages = _doc.page_count
+        except Exception:
+            num_pages = 0
         char_count = len(full_text)
         await session.send_stream(
             agent_name,

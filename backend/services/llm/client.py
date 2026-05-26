@@ -111,7 +111,7 @@ class LLM:
         *,
         temperature: float = 0.7,
         max_tokens: int | None = None,
-        timeout: float = 180.0,
+        timeout: float = 1200.0,
         max_retries: int = 5,
     ):
         if not model:
