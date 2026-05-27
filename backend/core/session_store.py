@@ -7,6 +7,7 @@ SESSION_TTL = 86400
 CLIENT_SIDE_TOOLS = {
     "write_file", "read_file", "list_files", "grep_file",
     "bash", "run_code", "run_bfts", "bfts_stop", "bfts_query",
+    "fetch_pdf",
 }
 
 

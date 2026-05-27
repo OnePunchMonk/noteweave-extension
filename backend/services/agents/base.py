@@ -444,7 +444,39 @@ class ReACTAgent:
             pass
 
         runtime_block_parts = [f"\n\n## Runtime\n- Current mode: **{mode}**"]
-        if mode == "ask":
+        if mode == "auto":
+            # Auto mode = user wants the agent to run end-to-end without
+            # being interrupted. Scoping is exempt — its `ask_user_batch`
+            # is the structured questionnaire (venue / recency / depth) that
+            # IS scoping's deliverable, so suppressing it would break the
+            # whole pipeline. All other agents (exploration, draft, etc.)
+            # should infer defaults and execute instead of nudging.
+            #
+            # Concrete behaviour we want to suppress on non-scoping agents:
+            #   • `ask_user` clarifying questions when a sensible default
+            #     exists (depth, recency, paper count, format, etc.)
+            #   • "Want me to start with X, Y, or Z?" prose nudges
+            #   • Mid-plan check-ins like "Should I continue?"
+            # The agent should infer defaults from the scope brief, the
+            # user's literal task, and prior turn history — then execute.
+            if self.name == "scoping":
+                runtime_block_parts.append(
+                    "- In auto mode, scoping still runs its structured "
+                    "`ask_user_batch` questionnaire — that IS scoping's "
+                    "deliverable. Other agents skip clarifying questions."
+                )
+            else:
+                runtime_block_parts.append(
+                    "- **Auto mode — do not nudge or ask.** The user picked auto so the "
+                    "agent runs to completion without check-ins. Do NOT call `ask_user` "
+                    "to clarify scope, depth, format, or which sub-task to do first. "
+                    "Pick sensible defaults from the scope brief + recent turns and "
+                    "EXECUTE. Only call `ask_user` if a HARD blocker exists "
+                    "(missing credentials, a destructive irreversible action, or a "
+                    "factual ambiguity no default can resolve — not stylistic choices). "
+                    "Skip prose like \"Want me to start with X or Y?\" — just start."
+                )
+        elif mode == "ask":
             runtime_block_parts.append(
                 "- In ask mode, every non-trivial tool call is gated by a user permission prompt. "
                 "Batch fewer tool calls per turn and prefer ask_user to clarify before acting."
@@ -568,6 +600,37 @@ class ReACTAgent:
         tool = self._tools[tool_name]
         args_preview = json.dumps(tool_args, default=str)[:200]
         log.info("tool.call", agent=self.name, tool=tool_name, args_preview=args_preview)
+
+        # Auto-mode guardrail: pairs with the auto-mode rule in the system
+        # prompt. The user picked auto explicitly to skip clarifying
+        # interruptions; if the LLM still emits an `ask_user`, intercept it
+        # here and feed back an observation telling it to proceed with
+        # sensible defaults. Scoping is exempt — its batch questionnaire IS
+        # its deliverable. `ask_user_batch` is also exempt; only the
+        # single-shot `ask_user` (free-text nudges from exploration/draft/etc.)
+        # is suppressed.
+        if tool_name == "ask_user" and self.name != "scoping":
+            try:
+                mode = self.session.get_mode()
+            except Exception:
+                mode = "auto"
+            if mode == "auto":
+                question_preview = str(tool_args.get("question", ""))[:160]
+                log.info(
+                    "tool.auto_mode_suppressed",
+                    agent=self.name,
+                    tool=tool_name,
+                    question_preview=question_preview,
+                )
+                return (
+                    "Skipped: ask_user is suppressed in auto mode. The user picked "
+                    "auto so they don't want clarifying prompts. Pick the most "
+                    "reasonable default from the scope brief + recent turns and "
+                    "proceed with the next concrete tool call. If you truly cannot "
+                    "infer a default (e.g. missing credentials, ambiguous identifier "
+                    "that has no safe guess), call `finish` with a brief message "
+                    "explaining the blocker rather than asking again."
+                )
 
         # ── Permission gate (ask mode only) ──
         # Ungated: ask_user / finish / plan / chat are always allowed.
@@ -897,6 +960,21 @@ class ReACTAgent:
                         msgs_shrunk=shrunk,
                     )
 
+            # Stub older replays of heavy tool results (e.g. search_papers_v2
+            # paper shortlists). Runs every iteration so the model sees the
+            # full result on iter+1 (the one that reasons on it) and a tiny
+            # pointer on every iter after that. Full data still lives on
+            # disk at .noteweave/papers_found.md.
+            if i > 0:
+                stubbed = self._stub_old_tool_replays(messages, keep_recent=1)
+                if stubbed:
+                    log.info(
+                        "agent.stubbed_old_tool_results",
+                        agent=self.name,
+                        iteration=i,
+                        msgs_stubbed=stubbed,
+                    )
+
             # Plan-mode: force the first turn to call `plan` until a plan exists.
             # Gate on `enable_plan` — agents without the `plan` tool registered
             # (e.g. orchestrator) would otherwise 400 with "no function named
@@ -1122,6 +1200,15 @@ class ReACTAgent:
             # `terminal_tools`.
             terminal_fired: list[tuple[str, str]] = []  # [(tool_name, observation)]
 
+            # Single-call-per-turn guardrail. Each tool name listed here
+            # may execute at most once per assistant message; subsequent
+            # parallel calls with the same name are rejected with a
+            # tool_result telling the LLM to re-call next iteration.
+            # Pairs with the prompt rule for search_papers_v2 — 3 parallel
+            # fan-outs were inflating context by ~60k chars per turn.
+            _SINGLE_PER_TURN = {"search_papers_v2"}
+            single_fired: set[str] = set()
+
             for tc in message.tool_calls:
                 tool_name = tc.function.name
                 try:
@@ -1140,6 +1227,21 @@ class ReACTAgent:
                         ),
                     })
                     continue
+
+                if tool_name in _SINGLE_PER_TURN:
+                    if tool_name in single_fired:
+                        messages.append({
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "content": (
+                                f"Skipped: {tool_name} may only be called once per "
+                                "turn. The first call this turn already ran — review "
+                                "its result, then call again in a later iteration "
+                                "with a different query if you need broader coverage."
+                            ),
+                        })
+                        continue
+                    single_fired.add(tool_name)
 
                 if tool_name == "finish":
                     rejection = self._validate_finish()
@@ -1276,6 +1378,106 @@ class ReACTAgent:
                 n_truncated += 1
         return n_truncated
 
+    # Tool-results whose full body is heavy but uninteresting after the
+    # iteration immediately following their emission. After 1 round of
+    # ReACT reasoning on them, the LLM has already extracted what it
+    # needs — replaying the full body forever just inflates context.
+    # The stub points the model at the on-disk artifact so nothing is
+    # actually lost.
+    _STUBBABLE_TOOLS: dict[str, str] = {
+        "search_papers_v2": (
+            "[search_papers_v2 result aged out of context — full shortlist "
+            "preserved in `.noteweave/papers_found.md`; read it if you need "
+            "the paper rows again.]"
+        ),
+    }
+
+    def _stub_old_tool_replays(self, messages: list[dict], keep_recent: int = 1) -> int:
+        """Replace the body of older heavy tool-results with a one-line
+        pointer to the on-disk artifact.
+
+        Only tool-call ids whose tool name is in `_STUBBABLE_TOOLS` are
+        eligible. The most recent `keep_recent` matches are left untouched
+        so the LLM still sees the full result for the iteration that
+        immediately follows the tool call. Returns the number of
+        tool-result blocks rewritten.
+
+        Handles both message shapes:
+          - OpenAI:    role="tool" with content=str, tool_call_id=...
+          - Anthropic: role="user" with content=[{"type":"tool_result",
+                       "tool_use_id":..., "content":str}, ...]
+        Same agent class can be routed to either provider at runtime via
+        session model_overrides, so this must work for both.
+        """
+        # Pass 1 — map tool-call id → tool name, scanning both shapes.
+        id_to_name: dict[str, str] = {}
+        for m in messages:
+            # OpenAI assistant: tool_calls list with .function.name
+            if m.get("role") == "assistant":
+                for tc in m.get("tool_calls") or []:
+                    tcid = tc.get("id")
+                    fn = (tc.get("function") or {}).get("name")
+                    if tcid and fn:
+                        id_to_name[tcid] = fn
+                # Anthropic assistant: content blocks with type=tool_use
+                content = m.get("content")
+                if isinstance(content, list):
+                    for block in content:
+                        if isinstance(block, dict) and block.get("type") == "tool_use":
+                            bid = block.get("id")
+                            bname = block.get("name")
+                            if bid and bname:
+                                id_to_name[bid] = bname
+
+        # Pass 2 — collect every stubbable tool-result occurrence, in order.
+        # For OpenAI we identify by message index; for Anthropic by
+        # (message index, block index) since one user message can hold
+        # several tool_result blocks (parallel tool calls).
+        eligible: list[tuple[int, int | None, str]] = []  # (msg_i, block_i, tool_name)
+        for i, m in enumerate(messages):
+            # OpenAI shape
+            if m.get("role") == "tool":
+                name = id_to_name.get(m.get("tool_call_id") or "")
+                if name in self._STUBBABLE_TOOLS:
+                    eligible.append((i, None, name))
+                continue
+            # Anthropic shape: user message with list content carrying tool_result blocks
+            if m.get("role") == "user":
+                content = m.get("content")
+                if isinstance(content, list):
+                    for j, block in enumerate(content):
+                        if isinstance(block, dict) and block.get("type") == "tool_result":
+                            name = id_to_name.get(block.get("tool_use_id") or "")
+                            if name in self._STUBBABLE_TOOLS:
+                                eligible.append((i, j, name))
+
+        # Keep the last `keep_recent`; stub everything before.
+        to_stub = eligible[:-keep_recent] if keep_recent > 0 else eligible
+        n = 0
+        for i, j, name in to_stub:
+            stub = self._STUBBABLE_TOOLS[name]
+            m = messages[i]
+            if j is None:
+                # OpenAI tool message
+                if m.get("content") == stub:
+                    continue
+                messages[i] = {**m, "content": stub}
+                n += 1
+            else:
+                # Anthropic tool_result block inside a user message — rebuild
+                # the content list with the target block's content swapped.
+                content = m.get("content") or []
+                if not isinstance(content, list) or j >= len(content):
+                    continue
+                block = content[j]
+                if not isinstance(block, dict) or block.get("content") == stub:
+                    continue
+                new_content = list(content)
+                new_content[j] = {**block, "content": stub}
+                messages[i] = {**m, "content": new_content}
+                n += 1
+        return n
+
     async def _run_anthropic(self, task: str) -> AgentResult:
         import asyncio
         # Per-agent override wins, otherwise default Sonnet 4.6.
@@ -1362,6 +1564,21 @@ class ReACTAgent:
                         iteration=i,
                         before=before,
                         after=len(messages),
+                    )
+
+            # Stub older replays of heavy tool results (e.g. search_papers_v2).
+            # Mirrors the OpenAI path — full result visible on iter+1, then
+            # collapses to a one-line pointer to the on-disk artifact.
+            # Required here too: session model_overrides can flip exploration
+            # (and any agent) from OpenAI to Claude at runtime.
+            if i > 0:
+                stubbed = self._stub_old_tool_replays(messages, keep_recent=1)
+                if stubbed:
+                    log.info(
+                        "agent.stubbed_old_tool_results",
+                        agent=self.name,
+                        iteration=i,
+                        msgs_stubbed=stubbed,
                     )
 
             # Plan-mode: force the first turn to call `plan` until a plan exists.
@@ -1530,6 +1747,9 @@ class ReACTAgent:
             # Process tool calls
             tool_results = []
             terminal_fired: list[tuple[str, str]] = []  # mirrors the OpenAI branch
+            # Single-call-per-turn guardrail — mirrors _run_openai.
+            _SINGLE_PER_TURN_A = {"search_papers_v2"}
+            single_fired_a: set[str] = set()
             for block in tool_uses:
                 tool_name = block.name
                 tool_args = block.input or {}
@@ -1545,6 +1765,21 @@ class ReACTAgent:
                         ),
                     })
                     continue
+
+                if tool_name in _SINGLE_PER_TURN_A:
+                    if tool_name in single_fired_a:
+                        tool_results.append({
+                            "type": "tool_result",
+                            "tool_use_id": block.id,
+                            "content": (
+                                f"Skipped: {tool_name} may only be called once per "
+                                "turn. The first call this turn already ran — review "
+                                "its result, then call again in a later iteration "
+                                "with a different query if you need broader coverage."
+                            ),
+                        })
+                        continue
+                    single_fired_a.add(tool_name)
 
                 if tool_name == "finish":
                     rejection = self._validate_finish()

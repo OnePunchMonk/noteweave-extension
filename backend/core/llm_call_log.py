@@ -94,38 +94,69 @@ def _writer_loop() -> None:
             conn = psycopg2.connect(dsn)
             conn.autocommit = True
             cur = conn.cursor()
-            rows = [
-                (
-                    r.get("trace_id"),
-                    r.get("openai_request_id"),
-                    r.get("user_id"),
-                    r.get("session_id"),
-                    r.get("agent_name"),
-                    r.get("iteration"),
-                    r.get("model"),
-                    r.get("status"),
-                    r.get("finish_reason"),
-                    r.get("duration_ms"),
-                    r.get("prompt_tokens"),
-                    r.get("completion_tokens"),
-                    r.get("total_tokens"),
-                    r.get("error_message"),
-                    r.get("portkey_url"),
+            inserts = [r for r in batch if r.get("_op", "insert") == "insert"]
+            enrichments = [r for r in batch if r.get("_op") == "enrich_tokens"]
+            if inserts:
+                rows = [
+                    (
+                        r.get("trace_id"),
+                        r.get("openai_request_id"),
+                        r.get("user_id"),
+                        r.get("session_id"),
+                        r.get("agent_name"),
+                        r.get("iteration"),
+                        r.get("model"),
+                        r.get("status"),
+                        r.get("finish_reason"),
+                        r.get("duration_ms"),
+                        r.get("prompt_tokens"),
+                        r.get("completion_tokens"),
+                        r.get("total_tokens"),
+                        r.get("error_message"),
+                        r.get("portkey_url"),
+                    )
+                    for r in inserts
+                ]
+                execute_values(
+                    cur,
+                    """
+                    INSERT INTO noteweave_observability.llm_calls
+                      (trace_id, openai_request_id, user_id, session_id, agent_name,
+                       iteration, model, status, finish_reason, duration_ms,
+                       prompt_tokens, completion_tokens, total_tokens, error_message,
+                       portkey_url)
+                    VALUES %s
+                    """,
+                    rows,
                 )
-                for r in batch
-            ]
-            execute_values(
-                cur,
-                """
-                INSERT INTO noteweave_observability.llm_calls
-                  (trace_id, openai_request_id, user_id, session_id, agent_name,
-                   iteration, model, status, finish_reason, duration_ms,
-                   prompt_tokens, completion_tokens, total_tokens, error_message,
-                   portkey_url)
-                VALUES %s
-                """,
-                rows,
-            )
+            # Enrichments are serialized one-by-one — each one targets
+            # exactly one llm_calls row identified by the most-recent
+            # token-less row for that trace_id. Cheap (indexed by
+            # trace_id) and idempotent: a second enrich for the same
+            # call no-ops because prompt_tokens is no longer NULL.
+            for r in enrichments:
+                cur.execute(
+                    """
+                    UPDATE noteweave_observability.llm_calls
+                       SET prompt_tokens = COALESCE(prompt_tokens, %s),
+                           completion_tokens = COALESCE(completion_tokens, %s),
+                           total_tokens = COALESCE(total_tokens, %s),
+                           model = COALESCE(model, %s)
+                     WHERE id = (
+                       SELECT id FROM noteweave_observability.llm_calls
+                        WHERE trace_id = %s AND prompt_tokens IS NULL
+                        ORDER BY id DESC
+                        LIMIT 1
+                     )
+                    """,
+                    (
+                        r.get("prompt_tokens"),
+                        r.get("completion_tokens"),
+                        r.get("total_tokens"),
+                        r.get("model"),
+                        r.get("trace_id"),
+                    ),
+                )
             conn.close()
         except Exception:
             logger.exception("llm_call_log: failed to write batch of %d", len(batch))
@@ -167,6 +198,7 @@ def log_llm_call(
         _ensure_worker()
         _queue.put_nowait(
             {
+                "_op": "insert",
                 "trace_id": trace_id,
                 "openai_request_id": openai_request_id,
                 "user_id": user_id,
@@ -187,3 +219,46 @@ def log_llm_call(
     except Exception:
         # Last-resort: never let logging break the call.
         logger.exception("llm_call_log.enqueue failed (trace_id=%s)", trace_id)
+
+
+def enrich_llm_call_tokens(
+    *,
+    trace_id: str | None,
+    prompt_tokens: int | None,
+    completion_tokens: int | None,
+    total_tokens: int | None,
+    model: str | None = None,
+) -> None:
+    """Fill in token counts on the most-recent llm_calls row for this
+    trace_id that has NULL tokens.
+
+    Pair-call to log_llm_call: the httpx hook inserts the row at response
+    time (headers only — no usage data in headers for streaming calls);
+    this fills the tokens in once the stream finishes and the parsed
+    usage object is in hand. WHERE prompt_tokens IS NULL means a second
+    LLM call on the same trace_id won't accidentally overwrite tokens
+    from an earlier call. Serialized via the same write queue so it can't
+    race the original INSERT.
+
+    This is the ONLY token write to llm_calls. The billing path
+    (`token_usage` table, written by record_llm_usage) is independent —
+    enrichment here cannot double-count anything against quota.
+    """
+    if not trace_id:
+        return
+    if prompt_tokens is None and completion_tokens is None and total_tokens is None:
+        return
+    try:
+        _ensure_worker()
+        _queue.put_nowait(
+            {
+                "_op": "enrich_tokens",
+                "trace_id": trace_id,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": total_tokens,
+                "model": model,
+            }
+        )
+    except Exception:
+        logger.exception("llm_call_log.enrich_tokens enqueue failed (trace_id=%s)", trace_id)

@@ -578,13 +578,9 @@ class RedisSession(BaseSession):
             t = _title_for_slug(slug)
             return f"📑 Open paper: {_shorten(t)}" if t else "📑 Open the downloaded paper"
         if path.endswith("papers_found.md"):
-            try:
-                n = len(getattr(self, "state", {}).get("found_papers") or [])
-            except Exception:
-                n = 0
-            return f"🔎 View the {n} papers I found" if n else "🔎 View the papers I found"
+            return "🔎 View all papers"
         if path.endswith("context_exploration.md"):
-            return "📓 See what I did this turn"
+            return "📓 Open report"
         from pathlib import PurePath
         return f"📎 Open {PurePath(path).name}"
 

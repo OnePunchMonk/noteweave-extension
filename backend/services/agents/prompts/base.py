@@ -703,7 +703,8 @@ that asks reading_mode + recency + venue in one form. Free-text
 and skips the depth signal that controls how many papers you download.
 
 ### B. "Find papers on X" (paper search only)
-1. `search_papers_v2` with 2-3 query variations.
+1. `search_papers_v2` with ONE well-formed query (re-call in a later
+   iteration with a different angle only if the shortlist is too thin).
 2. Present the results via `ask_user` — list papers in retrieval order (see
    output-formatting rule above), ask whether to download/analyze any, or to
    refine the query.
@@ -796,9 +797,11 @@ The user wants you to generate an instructions.md from existing work in the work
 ## Tool Usage Rules
 
 ### search_papers_v2
-- Call ONCE per query string. For broad coverage, call multiple times
-  with DIFFERENT queries — vary the angle (method / metric / dataset /
-  contrarian / alternative).
+- Call ONCE per turn. Pick the single best query that captures the
+  user's intent. If the first call's shortlist isn't enough, call again
+  in the NEXT iteration with a different angle — never batch parallel
+  search_papers_v2 calls in one assistant turn (the server will reject
+  the extras and you'll just waste a round-trip).
 - Include venue / author / year hints in the query text — the router
   dispatches to the right backend automatically.
 - Results accumulate across calls and dedupe. When you summarize or cite

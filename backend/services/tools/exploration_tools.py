@@ -314,6 +314,108 @@ def search_papers_tool(agent_name: str) -> Tool:
 
 
 # ---------------------------------------------------------------------------
+# OA PDF discovery — Europe PMC + Unpaywall fallbacks
+# ---------------------------------------------------------------------------
+
+# Polite contact for Unpaywall (their TOS requires an email). Used for OA
+# PDF lookup only — never sent to any LLM provider.
+_UNPAYWALL_EMAIL = os.environ.get("UNPAYWALL_EMAIL", "team@noteweave.io")
+
+# Tight timeout per OA lookup. Both APIs are usually <1s; we cap at 3s so
+# the user doesn't pay for a slow-responding mirror when paperclip's
+# canonical URL would have worked.
+_OA_LOOKUP_TIMEOUT_S = 3.0
+
+
+async def _discover_oa_pdf_urls(doi: str) -> list[str]:
+    """Query Europe PMC + Unpaywall in parallel for OA PDF URLs.
+
+    Used as a fallback when paperclip's canonical pdf_url 403s (e.g. the
+    bioRxiv Cloudflare challenge or PMC's proof-of-work gate). Many DOIs
+    have copies on hosts that don't bot-wall — Europe PMC's open archive
+    when `inEPMC=Y, hasPDF=Y`, or alt mirrors that Unpaywall has indexed.
+
+    Returns a list of additional candidate PDF URLs (may be empty). Order
+    matters: caller appends to its existing candidate list, so OA URLs
+    are tried AFTER paperclip's primary URL. Never raises.
+    """
+    if not doi:
+        return []
+    doi = doi.strip()
+    if not doi:
+        return []
+
+    import httpx
+    found: list[str] = []
+    seen: set[str] = set()
+    def _add(u: str | None) -> None:
+        if u and u not in seen:
+            seen.add(u)
+            found.append(u)
+
+    async def _europepmc() -> None:
+        try:
+            url = (
+                "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
+                f"?query=DOI:{doi}&format=json&resultType=core"
+            )
+            async with httpx.AsyncClient(timeout=_OA_LOOKUP_TIMEOUT_S) as c:
+                resp = await c.get(url)
+            if resp.status_code != 200:
+                return
+            data = resp.json() or {}
+            results = (data.get("resultList") or {}).get("result") or []
+            if not results:
+                return
+            p = results[0]
+            pmcid = (p.get("pmcid") or "").strip()
+            in_epmc = (p.get("inEPMC") or "").upper() == "Y"
+            has_pdf = (p.get("hasPDF") or "").upper() == "Y"
+            # EPMC hosts PMC-mirror'd PDFs at this endpoint when both flags are Y.
+            # The `?pdf=render` URL serves the open-access PDF directly without
+            # NIH's proof-of-work gate.
+            if pmcid and in_epmc and has_pdf:
+                _add(f"https://europepmc.org/articles/{pmcid}?pdf=render")
+            # fullTextUrlList sometimes carries a direct PDF
+            for fu in (p.get("fullTextUrlList") or {}).get("fullTextUrl", []):
+                if (fu.get("documentStyle") or "").lower() == "pdf":
+                    _add(fu.get("url"))
+            logger.info(
+                "[oa_discovery] europepmc doi=%s pmcid=%s inEPMC=%s hasPDF=%s urls_added=%d",
+                doi, pmcid or "-", in_epmc, has_pdf, len(found),
+            )
+        except Exception as e:
+            logger.warning("[oa_discovery] europepmc lookup failed for %s: %s", doi, e)
+
+    async def _unpaywall() -> None:
+        try:
+            url = f"https://api.unpaywall.org/v2/{doi}?email={_UNPAYWALL_EMAIL}"
+            async with httpx.AsyncClient(timeout=_OA_LOOKUP_TIMEOUT_S) as c:
+                resp = await c.get(url)
+            if resp.status_code != 200:
+                return
+            data = resp.json() or {}
+            if not data.get("is_oa"):
+                return
+            n_before = len(found)
+            for loc in (data.get("oa_locations") or []):
+                _add((loc.get("url_for_pdf") or "").strip() or None)
+            # `best_oa_location` is usually already in oa_locations, but
+            # add it last as belt-and-suspenders.
+            best = data.get("best_oa_location") or {}
+            _add((best.get("url_for_pdf") or "").strip() or None)
+            logger.info(
+                "[oa_discovery] unpaywall doi=%s is_oa=Y locations=%d urls_added=%d",
+                doi, len(data.get("oa_locations") or []), len(found) - n_before,
+            )
+        except Exception as e:
+            logger.warning("[oa_discovery] unpaywall lookup failed for %s: %s", doi, e)
+
+    await asyncio.gather(_europepmc(), _unpaywall(), return_exceptions=True)
+    return found
+
+
+# ---------------------------------------------------------------------------
 # download_and_read — download PDF + PyMuPDF extraction
 # ---------------------------------------------------------------------------
 
@@ -387,8 +489,19 @@ def download_and_read_tool(agent_name: str) -> Tool:
             return " ".join((s or "").lower().split())
 
         def _as_paper(fp: dict, default_title: str = "") -> Paper:
+            # For ctg/pmc/fda/openreview rows, document_id is the source-of-
+            # truth identifier (NCT id / PMCxxx / openreview note id) and
+            # the downstream URL builders need it — thread it through
+            # paper_id when no arxiv_id/doi exists.
+            ident = (
+                fp.get("arxiv_id")
+                or fp.get("doi")
+                or fp.get("document_id")
+                or fp.get("title", "")
+                or default_title
+            )
             return Paper(
-                paper_id=fp.get("arxiv_id") or fp.get("doi") or fp.get("title", "") or default_title,
+                paper_id=ident,
                 title=fp.get("title", default_title),
                 abstract=fp.get("abstract", ""),
                 arxiv_id=fp.get("arxiv_id"),
@@ -484,37 +597,207 @@ def download_and_read_tool(agent_name: str) -> Tool:
                 url=url or None,
             )
 
-        # Only arXiv is supported for download. bioRxiv/medRxiv/PMC/MDPI etc.
-        # sit behind Cloudflare bot challenges and consistently return 403 to
-        # scripted clients — better to reject upfront with a clear message
-        # than spam the logs and waste the user's wait time. paperclip search
-        # is filtered to arxiv-only at the router, so this path is mostly
-        # triggered by a user manually pasting a non-arxiv DOI.
+        # Routing — three paths:
+        #   1. arXiv          → DownloadManager (existing server-side path)
+        #   2. OR/Anthology/CVF/FDA → direct_fetch (server-side httpx)
+        #   3. bioRxiv/medRxiv/PMC → client-side fetch_pdf (needs residential IP
+        #      because Cloudflare 403s our EC2)
+        from services.search.direct_fetch import is_server_fetchable
         _is_arxiv_paper = bool(paper.arxiv_id) or (
             (paper.pdf_url or "").startswith("https://arxiv.org/")
             or (paper.url or "").startswith("https://arxiv.org/")
         )
-        if not _is_arxiv_paper:
-            return (
-                f"Error: only arXiv papers are supported for download right now. "
-                f"`{display_title}` is from a non-arXiv source "
-                "(bioRxiv/medRxiv/PMC/MDPI publishers block scripted PDF fetches). "
-                "Search again with search_papers_v2 — results are now arXiv-only — "
-                "or pick a different paper."
-            )
+        _server_fetchable = (not _is_arxiv_paper) and is_server_fetchable(
+            paper.source, paper.url or paper.pdf_url
+        )
 
         cfg = SearchConfig()
         dm = DownloadManager(cfg)
         loop = asyncio.get_event_loop()
 
-        try:
-            record = await loop.run_in_executor(
-                None,
-                functools.partial(dm.ensure_paper, paper, ""),
+        if _is_arxiv_paper:
+            try:
+                record = await loop.run_in_executor(
+                    None,
+                    functools.partial(dm.ensure_paper, paper, ""),
+                )
+            except Exception as e:
+                logger.exception("Download failed for %s", title)
+                return f"Error downloading paper: {e}"
+        elif _server_fetchable:
+            # Server-side direct fetch for clean sources.
+            from services.search.models import PaperRecord
+            from services.search.direct_fetch import fetch_pdf_bytes
+            slug_source = paper.title or paper.doi or paper.paper_id or "paper"
+            slug = PaperRecord.slug_from_title(slug_source) or "paper"
+
+            candidates: list[str] = []
+            def _add_srv(u: str | None) -> None:
+                if u and u not in candidates:
+                    candidates.append(u)
+
+            _add_srv(paper.pdf_url)
+            url_str = (paper.url or "").strip()
+            src_str = (paper.source or "").lower()
+            if src_str == "openreview" or "openreview.net" in url_str:
+                if "openreview.net" in url_str:
+                    _add_srv(url_str.replace("/forum?id=", "/pdf?id="))
+            if "aclanthology.org" in url_str and not url_str.endswith(".pdf"):
+                _add_srv(url_str.rstrip("/") + ".pdf")
+            _add_srv(url_str if url_str.endswith(".pdf") else None)
+
+            if not candidates:
+                return (
+                    f"Error: could not derive a PDF URL for `{display_title}` "
+                    f"(source={paper.source!r}). Try a different paper."
+                )
+
+            pdf_bytes, url_used, attempts = await fetch_pdf_bytes(candidates)
+            if pdf_bytes is None:
+                attempts_str = "\n".join(
+                    f"  - {a.get('url', '?')} → {a.get('status', '?')} "
+                    f"{a.get('error', '')}".rstrip()
+                    for a in attempts[:6]
+                )
+                return (
+                    f"Error: could not download `{display_title}` from any "
+                    f"candidate URL.\nAttempted:\n{attempts_str or '  (none)'}"
+                )
+
+            server_dir = Path(dm.base_dir) / slug
+            server_dir.mkdir(parents=True, exist_ok=True)
+            (server_dir / "paper.pdf").write_bytes(pdf_bytes)
+
+            record = PaperRecord(
+                title=paper.title or display_title,
+                slug=slug,
+                arxiv_id=paper.arxiv_id,
+                doi=paper.doi,
+                url=paper.url,
+                pdf_url=url_used or paper.pdf_url,
+                authors=paper.authors or [],
+                year=paper.year,
+                venue=getattr(paper, "venue", "") or "",
+                citation_count=paper.citation_count or 0,
+                abstract=paper.abstract or "",
+                pdf_downloaded=True,
             )
-        except Exception as e:
-            logger.exception("Download failed for %s", title)
-            return f"Error downloading paper: {e}"
+        else:
+            # Build a PaperRecord-shape stub so the rest of the pipeline
+            # (extract → paper_texts → client copy) works uniformly.
+            from services.search.models import PaperRecord
+            slug_source = paper.title or paper.doi or paper.paper_id or "paper"
+            slug = PaperRecord.slug_from_title(slug_source) or "paper"
+
+            # Compose candidate URLs the client should try in order. paperclip
+            # already gives us the canonical pdf_url; we add source-specific
+            # fallbacks (DOI versioning, OpenReview/ACL conversions) here.
+            candidates: list[str] = []
+            def _add(u: str | None) -> None:
+                if u and u not in candidates:
+                    candidates.append(u)
+
+            _add(paper.pdf_url)
+
+            doi_str = (paper.doi or "").strip()
+            src_str = (paper.source or "").lower()
+            url_str = (paper.url or "").strip()
+
+            if src_str in ("biorxiv", "medrxiv") and doi_str:
+                host = "www.biorxiv.org" if src_str == "biorxiv" else "www.medrxiv.org"
+                # bioRxiv/medRxiv only host papers with 10.1101/ DOIs.
+                # paperclip occasionally tags Wiley/Elsevier/Nature articles
+                # as "biorxiv" — gate the URL synthesis on the canonical
+                # prefix so we don't generate URLs that 404 by construction.
+                if doi_str.startswith("10.1101/"):
+                    _add(f"https://{host}/content/{doi_str}.full.pdf")
+                    _add(f"https://{host}/content/{doi_str}v1.full.pdf")
+                    _add(f"https://{host}/content/{doi_str}v2.full.pdf")
+
+            _add(url_str if url_str.endswith(".pdf") else None)
+
+            # OA-mirror fallback (Europe PMC + Unpaywall). Runs for every
+            # paper with a DOI, not just bioRxiv — many publishers' canonical
+            # PDF URLs sit behind anti-bot walls (Cloudflare challenges,
+            # NIH proof-of-work) that the extension's PdfFetcher can't
+            # bypass. EPMC and Unpaywall surface alt mirrors (CDN-hosted,
+            # institutional repos, preprint mirrors) that usually aren't
+            # gated. ~3s timeout per API, parallel — never blocks the user
+            # noticeably even when both miss.
+            if doi_str:
+                try:
+                    oa_urls = await _discover_oa_pdf_urls(doi_str)
+                    for u in oa_urls:
+                        _add(u)
+                except Exception as e:
+                    logger.warning("[oa_discovery] gather failed for %s: %s", doi_str, e)
+
+            if not candidates:
+                return (
+                    f"Error: could not derive a PDF URL for `{display_title}` "
+                    f"(source={paper.source!r}, doi={paper.doi!r}). "
+                    "Search again with search_papers_v2 or pick a different paper."
+                )
+
+            try:
+                await session.send_action(agent_name, "fetch_pdf", {
+                    "urls": candidates,
+                    "slug": slug,
+                    "source": src_str,
+                    "doi": doi_str,
+                    "paper_title": paper.title or display_title,
+                })
+                obs_raw = await session.wait_observation("fetch_pdf", timeout=90)
+            except Exception as e:
+                logger.exception("fetch_pdf action failed for %s", display_title)
+                return f"Error fetching paper: {e}"
+
+            try:
+                obs = json.loads(obs_raw) if isinstance(obs_raw, str) else (obs_raw or {})
+            except Exception:
+                obs = {}
+
+            if not obs.get("ok"):
+                attempts = obs.get("attempts") or []
+                attempts_str = "\n".join(
+                    f"  - {a.get('url', '?')} → "
+                    f"{a.get('status', '?')} {a.get('error', '')}".rstrip()
+                    for a in attempts[:6]
+                )
+                return (
+                    f"Error: could not download `{display_title}` from any "
+                    f"candidate URL.\nAttempted:\n{attempts_str or '  (none)'}"
+                )
+
+            # Client wrote the PDF to the workspace already; we still need
+            # the bytes server-side for extraction. Decode base64 into our
+            # temp dir using the same layout DownloadManager would produce.
+            import base64
+            try:
+                pdf_bytes = base64.b64decode(obs.get("bytes_base64") or "")
+            except Exception as e:
+                return f"Error: invalid PDF bytes from client: {e}"
+            if not pdf_bytes or not pdf_bytes.startswith(b"%PDF"):
+                return f"Error: client returned non-PDF bytes for `{display_title}`."
+
+            server_dir = Path(dm.base_dir) / slug
+            server_dir.mkdir(parents=True, exist_ok=True)
+            (server_dir / "paper.pdf").write_bytes(pdf_bytes)
+
+            record = PaperRecord(
+                title=paper.title or display_title,
+                slug=slug,
+                arxiv_id=paper.arxiv_id,
+                doi=paper.doi,
+                url=paper.url,
+                pdf_url=obs.get("url_used") or paper.pdf_url,
+                authors=paper.authors or [],
+                year=paper.year,
+                venue=getattr(paper, "venue", "") or "",
+                citation_count=paper.citation_count or 0,
+                abstract=paper.abstract or "",
+                pdf_downloaded=True,
+            )
 
         # If we streamed an ID-shaped placeholder earlier ("arxiv:2406.07822"
         # or "2406.07822") but the download manager has now resolved the
@@ -588,15 +871,18 @@ def download_and_read_tool(agent_name: str) -> Tool:
         # Copy the PDF itself to the client workspace so the user can open
         # it locally (and so any agent can re-read it later via read_file
         # on .noteweave/papers/<slug>/paper.pdf). We send bytes as base64
-        # via the write_file_binary action.
+        # via the write_file_binary action. Skip when the client-side
+        # fetch_pdf path was taken — the extension already wrote the file
+        # during fetch. arXiv + server-direct both need this push.
         try:
-            import base64
-            pdf_bytes = pdf_path.read_bytes()
-            await session.send_action(agent_name, "write_file_binary", {
-                "path": f".noteweave/papers/{record.slug}/paper.pdf",
-                "content": base64.b64encode(pdf_bytes).decode("ascii"),
-            })
-            await session.wait_observation("write_file_binary", timeout=30)
+            if _is_arxiv_paper or _server_fetchable:
+                import base64
+                pdf_bytes = pdf_path.read_bytes()
+                await session.send_action(agent_name, "write_file_binary", {
+                    "path": f".noteweave/papers/{record.slug}/paper.pdf",
+                    "content": base64.b64encode(pdf_bytes).decode("ascii"),
+                })
+                await session.wait_observation("write_file_binary", timeout=30)
         except Exception as e:
             logger.warning("Failed to copy PDF to client for %s: %s", record.slug, e)
 
@@ -978,14 +1264,9 @@ def deep_analysis_batch_tool(agent_name: str) -> Tool:
     return Tool(
         name="deep_analysis_batch",
         description=(
-            "Run E3 deep analysis on MULTIPLE papers concurrently. Use this "
-            "instead of calling deep_analysis N times in a row when you have "
-            "2+ papers to analyze — it runs them in parallel (much faster) "
-            "and renders a per-paper loading tray in the UI. The user sees "
-            "progress bars they can click to open each paper's analysis.md "
-            "when done. Per-paper text must already be in session state via "
-            "prior download_and_read calls. Returns a one-line summary; the "
-            "actual reviews are written to .noteweave/papers/<slug>/analysis.md."
+            "Run E3 deep analysis on 2+ papers concurrently — prefer this over "
+            "looping deep_analysis. Papers must have been download_and_read "
+            "first. Reviews land in .noteweave/papers/<slug>/analysis.md."
         ),
         parameters={
             "type": "object",
@@ -993,22 +1274,15 @@ def deep_analysis_batch_tool(agent_name: str) -> Tool:
                 "titles": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": (
-                        "List of paper titles to analyze. Each must match a "
-                        "paper previously downloaded via download_and_read."
-                    ),
+                    "description": "Titles of previously-downloaded papers.",
                 },
                 "pill": {
                     "type": "string",
-                    "description": (
-                        "Research domain pill — sets the reviewer persona "
-                        "(same value for all papers in the batch). Defaults "
-                        "to session's current_pill."
-                    ),
+                    "description": "Reviewer persona pill; defaults to session current_pill.",
                 },
                 "domain": {
                     "type": "string",
-                    "description": "(Legacy) domain hint, stored in metadata only.",
+                    "description": "(Legacy) domain hint.",
                 },
             },
             "required": ["titles"],
@@ -1563,20 +1837,22 @@ def search_papers_v2_tool(agent_name: str) -> Tool:
             logger.exception("paperclip router failed")
             return f"Error: paperclip router failed ({e.__class__.__name__}: {e})"
 
-        paperclip_plans, web_plans = split_plans(sub_plans)
+        buckets = split_plans(sub_plans)
         logger.info(
-            "[search_papers_v2] q=%r single_query paperclip_plans=%d web_plans=%d",
-            query, len(paperclip_plans), len(web_plans),
+            "[search_papers_v2] q=%r pc=%d web=%d or=%d anthology=%d cvf=%d fda=%d",
+            query, len(buckets["paperclip"]), len(buckets["web"]),
+            len(buckets["openreview"]), len(buckets["anthology"]),
+            len(buckets["cvf"]), len(buckets["fda"]),
         )
 
         # Force the search plans to deep-pool (limit=100). The LLM rerank
         # then runs over the full 100 to surface the sharpest paper at top.
-        for pl in paperclip_plans:
+        for pl in buckets["paperclip"]:
             if pl.get("op") == "search":
                 pl["limit"] = max(int(pl.get("limit", _DEEP_LIMIT)), _DEEP_LIMIT)
 
-        # 2. Fan out paperclip + web in parallel
         async def _run_web_plans() -> list[dict]:
+            web_plans = buckets["web"]
             if not web_plans:
                 return []
             loop = asyncio.get_event_loop()
@@ -1605,27 +1881,94 @@ def search_papers_v2_tool(agent_name: str) -> Tool:
                     all_hits.append(r)
             return all_hits
 
+        async def _run_openreview_plans() -> list[dict]:
+            if not buckets["openreview"]:
+                return []
+            from services.search import openreview_client
+            return await openreview_client.fanout_openreview(buckets["openreview"])
+
+        async def _run_anthology_plans() -> list[dict]:
+            if not buckets["anthology"]:
+                return []
+            from services.search import anthology_client
+            return await anthology_client.fanout_anthology(buckets["anthology"])
+
+        async def _run_cvf_plans() -> list[dict]:
+            if not buckets["cvf"]:
+                return []
+            from services.search import cvf_client
+            return await cvf_client.fanout_cvf(buckets["cvf"])
+
+        async def _run_fda_plans() -> list[dict]:
+            if not buckets["fda"]:
+                return []
+            from services.search import fda_client
+            return await fda_client.fanout_fda(buckets["fda"])
+
         try:
-            paperclip_papers, web_hits = await asyncio.gather(
-                paperclip_client.fanout(paperclip_plans),
+            (
+                paperclip_papers, web_hits, openreview_papers,
+                anthology_papers, cvf_papers, fda_papers,
+            ) = await asyncio.gather(
+                paperclip_client.fanout(buckets["paperclip"]),
                 _run_web_plans(),
+                _run_openreview_plans(),
+                _run_anthology_plans(),
+                _run_cvf_plans(),
+                _run_fda_plans(),
             )
         except Exception as e:
             logger.exception("search_papers_v2 fan-out failed")
             return f"Error: search_papers_v2 failed ({e.__class__.__name__}: {e})"
 
         pc_dicts = [_paperclip_to_found_dict(p) for p in paperclip_papers]
+        or_dicts = [_paperclip_to_found_dict(p) for p in openreview_papers]
+        an_dicts = [_paperclip_to_found_dict(p) for p in anthology_papers]
+        cv_dicts = [_paperclip_to_found_dict(p) for p in cvf_papers]
+        fd_dicts = [_paperclip_to_found_dict(p) for p in fda_papers]
         web_dicts = [_web_result_to_found_dict(r) for r in web_hits if (r.get("title") or "").strip()]
 
-        # 3. Dedup across the two streams using dedup_key
+        # Merge order matters:
+        #   - If the router emitted a venue-specific plan (OR/Anthology/CVF
+        #     /FDA), the user named a venue and those hits are the
+        #     authoritative match. Put venue results FIRST so they fill the
+        #     top of the shortlist before paperclip's broad arxiv pool.
+        #   - Within "venue first": dedup against paperclip so the arxiv
+        #     mirror of an ICLR paper merges INTO the OpenReview row
+        #     (venue wins for the user-visible row, but we stash the arxiv
+        #     pdf_url + abstract as a fallback for download_and_read).
+        venue_emitted = bool(
+            buckets["openreview"] or buckets["anthology"]
+            or buckets["cvf"] or buckets["fda"]
+        )
+        venue_dicts = or_dicts + an_dicts + cv_dicts + fd_dicts
+        if venue_emitted:
+            primary, secondary = venue_dicts, pc_dicts
+        else:
+            primary, secondary = pc_dicts, venue_dicts
+
         merged: list[dict] = []
-        seen: set[str] = set()
-        # paperclip first (richer metadata), then web
-        for d in pc_dicts + web_dicts:
+        by_key: dict[str, dict] = {}
+        for d in primary + secondary + web_dicts:
             k = d.get("dedup_key") or ""
-            if not k or k in seen:
+            if not k:
                 continue
-            seen.add(k)
+            if k in by_key:
+                # Duplicate: keep the earlier (higher-priority) row but
+                # backfill missing fields from this one. Crucially: if the
+                # primary row has no pdf_url but the duplicate does (e.g.
+                # OpenReview row lacks PDF, arxiv mirror has one), bring it
+                # over as a fallback. Same for arxiv_id, doi, abstract.
+                prev = by_key[k]
+                for field in ("pdf_url", "arxiv_id", "doi", "url"):
+                    if not (prev.get(field) or "").strip() and (d.get(field) or "").strip():
+                        prev[field] = d[field]
+                # Prefer the longer abstract — paperclip's are truncated
+                # AI summaries, sometimes shorter than the venue snippet.
+                if len((d.get("abstract") or "")) > len((prev.get("abstract") or "")):
+                    prev["abstract"] = d["abstract"]
+                continue
+            by_key[k] = d
             merged.append(d)
 
         # 3a. Truncate to top 40 — paperclip's hybrid (BM25 + vector) RRF
@@ -1776,9 +2119,21 @@ def search_papers_v2_tool(agent_name: str) -> Tool:
         # sidebar both see the full shortlist (no LLM rerank truncation).
         # Each line links into papers_found.md so the user can click
         # through to the full abstract.
+        # Per-source counts — emit every bucket that contributed papers
+        # so the agent (and our logs) can see which backends actually
+        # returned results. Empty buckets are omitted to keep the line
+        # compact.
+        source_counts = [
+            ("paperclip", len(pc_dicts)),
+            ("openreview", len(or_dicts)),
+            ("anthology", len(an_dicts)),
+            ("cvf", len(cv_dicts)),
+            ("fda", len(fd_dicts)),
+            ("web", len(web_dicts)),
+        ]
+        source_blurb = ", ".join(f"{name}={n}" for name, n in source_counts if n > 0) or "none"
         lines = [
-            f"Found {len(merged)} papers (paperclip={len(pc_dicts)}, "
-            f"web={len(web_dicts)}, new={len(new_papers)}). "
+            f"Found {len(merged)} papers ({source_blurb}, new={len(new_papers)}). "
             f"Full list saved to `.noteweave/papers_found.md`. "
             f"Plan: {rationale[:120]}"
         ]
@@ -1817,69 +2172,54 @@ def search_papers_v2_tool(agent_name: str) -> Tool:
                 ext_url = f"https://doi.org/{d['doi']}"
             elif d.get("url"):
                 ext_url = d["url"]
-            # Longer abstract preview (was 150 chars) so the agent has
-            # enough signal to triage. The full abstract is in
-            # papers_found.md.
-            abstract_preview = (d.get("abstract") or "")[:400].replace("\n", " ")
+            # No abstract preview — was costing ~16K chars (~4k tokens) per
+            # search call. Title + venue + year + author is enough signal for
+            # the agent to pick which paper to download. Full abstracts live
+            # in `.noteweave/papers_found.md`; the agent can `read_file` that
+            # if it needs more before downloading.
             details_link = f" ([details](.noteweave/papers_found.md#paper-{slug}))"
             url_field = f" url:{ext_url}" if ext_url else ""
             lines.append(f"**{i}.** [{venue}] {d.get('title', '')} ({year}){authors_blurb}{details_link}{url_field}")
-            if abstract_preview:
-                lines.append(f"    {abstract_preview}…")
 
         total = len(session.state["found_papers"])
         lines.append(f"\nTotal papers accumulated: {total}")
+        lines.append(
+            "Need an abstract before deciding which paper to download? "
+            "`read_file` `.noteweave/papers_found.md` — full abstracts are there."
+        )
         return "\n".join(lines)
 
     return Tool(
         name="search_papers_v2",
         description=(
-            "Search academic papers via paperclip (gxl.ai) — a hybrid BM25+vector "
-            "engine over ~11M biomedical + arXiv full-text papers and ~150M OpenAlex "
-            "abstracts. An LLM router parses the user's query and fans out parallel "
-            "calls: paperclip search (with optional filters: source, author, journal, "
-            "year, since/recent, sort, ranking, metadata-only), paperclip metadata "
-            "lookup (DOI / PMID / arxiv / author / title / journal), and — when the "
-            "user names a CS/AI conference like NeurIPS / ACL / ICML / ICLR / CVPR / "
-            "EMNLP / AAAI / KDD — a Tavily web search (because paperclip does not "
-            "index those venues by name). Results are merged, deduped, and returned "
-            "with title / authors / year / venue guaranteed when the source supplied "
-            "them. Accumulates into session.state['found_papers']; downstream tools "
-            "(download_and_read, deep_analysis) work unchanged. Call multiple times "
-            "with different angles for broader coverage."
+            "Search academic papers (biomedical + arXiv + OpenAlex; CS/AI venue "
+            "names like NeurIPS/CVPR/ICML route via web). Include venue/author/"
+            "year hints in the query — router infers filters. Results accumulate "
+            "in session for download_and_read / deep_analysis. Call once per "
+            "turn; re-call in a later iteration with a different angle if needed."
         ),
         parameters={
             "type": "object",
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": (
-                        "Natural-language research query. The router infers intent "
-                        "and emits the right paperclip/web mix. Include the venue "
-                        "name (e.g. 'in NeurIPS 2024') when the user wants venue "
-                        "filtering — the router will route to Tavily for CS venues."
-                    ),
+                    "description": "Research query; include venue/year hints inline.",
                 },
                 "pill": {
                     "type": "string",
-                    "description": (
-                        "Research domain pill (informational only; tracked on the "
-                        "session). Defaults to session current_pill or 'general'."
-                    ),
+                    "description": "Domain pill; defaults to session current_pill.",
                 },
                 "limit": {
                     "type": "integer",
-                    "description": (
-                        "Max papers per paperclip plan (default 15). Total merged "
-                        "result can exceed this if multiple plans run."
-                    ),
+                    "description": "Max papers per plan (default 15).",
                 },
             },
             "required": ["query"],
         },
         execute=_search_papers_v2,
-        # 35 papers × ~500 chars/entry (with 400-char abstract preview) ≈ 17K.
-        # Bumped from 4000 → 20000 so the full shortlist reaches the agent;
-        # the long-form abstracts live in .noteweave/papers_found.md.
-        obs_chars=20000,
+        # 40 papers × ~140 chars/entry (title + venue + year + author + url,
+        # NO abstract preview) ≈ 6K. Was 20K with previews — abstracts now
+        # live exclusively in .noteweave/papers_found.md; agent `read_file`s
+        # if it needs them before download_and_read.
+        obs_chars=7000,
     )

@@ -117,16 +117,16 @@ async def _emit_suggested_actions(session: Session) -> None:
     #    off the cap. Always written by exploration's _save_stage_context.
     if state.get("papers") or state.get("found_papers") or state.get("analyses"):
         actions.append({
-            "label": "Open exploration summary",
+            "label": "📓 Open report",
             "path": ".noteweave/context_exploration.md",
-            "hint": "What the agent saw + did this turn",
+            "hint": "Exploration summary for this turn",
         })
 
     # 3. papers_found.md — full list with abstracts. Useful even when
     #    analyses ran (lets the user pick more papers to dig into).
     if state.get("papers") or state.get("found_papers"):
         actions.append({
-            "label": "Open papers_found.md",
+            "label": "🔎 View all papers",
             "path": ".noteweave/papers_found.md",
             "hint": "Full list of papers from this search (with abstracts)",
         })
