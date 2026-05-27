@@ -922,8 +922,11 @@ async def set_billing_country(
 async def expire_paypal_plans() -> dict:
     """Nightly sweep — two responsibilities, both idempotent:
 
-    1. Downgrade users whose PayPal one-off `plan_expires_at` has passed
-       (Pro/Premium → Free).
+    1. Downgrade users whose `plan_expires_at` has passed (Pro/Premium → Free).
+       Covers BOTH PayPal one-off (which stacks +30d per payment) AND
+       Razorpay subscriptions that have been cancelled mid-cycle (the
+       cancel handler sets plan_expires_at=current_end and keeps them on
+       pro until this sweep reaps them).
     2. Mark `sub_status` as `'trial_expired'` for users whose 14-day
        trial clock ran out (so /billing/status + the frontend banner
        can show "trial ended" instead of perpetually rendering "0 days
@@ -940,7 +943,8 @@ async def expire_paypal_plans() -> dict:
     pool = await get_pool()
     cols_free = _apply_plan_columns("free")
     async with pool.acquire() as conn:
-        # Sweep 1: PayPal one-off plans whose period ended.
+        # Sweep 1: any plan whose period ended (PayPal one-off + cancelled
+        # Razorpay subs that we kept on pro until current_end).
         downgraded = await conn.fetch(
             """UPDATE users SET
                  plan = 'free',
@@ -971,9 +975,9 @@ async def expire_paypal_plans() -> dict:
                RETURNING id, email""",
         )
     if downgraded:
-        logger.info("expiry_sweep: downgraded=%d users (paypal one-off)", len(downgraded))
+        logger.info("expiry_sweep: downgraded=%d users (plan_expires_at past)", len(downgraded))
         for r in downgraded:
-            logger.info("  paypal-expired → %s (%s)", r["email"], r["id"])
+            logger.info("  plan-expired → %s (%s)", r["email"], r["id"])
     if expired_trials:
         logger.info("expiry_sweep: trial_expired=%d users", len(expired_trials))
         for r in expired_trials:
@@ -1082,6 +1086,7 @@ async def razorpay_webhook(request: Request) -> dict:
     raw_body = await request.body()
     secret = _webhook_secret()
     signature = request.headers.get("x-razorpay-signature", "")
+    event_id = request.headers.get("x-razorpay-event-id", "") or None
 
     # 1. Verify signature. Razorpay's docs:
     #    HMAC-SHA256(raw_body, webhook_secret) == header value.
@@ -1090,21 +1095,43 @@ async def razorpay_webhook(request: Request) -> dict:
             secret.encode("utf-8"), raw_body, hashlib.sha256
         ).hexdigest()
         if not hmac.compare_digest(expected, signature):
-            # Forensic logging: shows secret prefix + body prefix +
-            # both signatures so we can brute-force which secret
-            # Razorpay actually used. Sigs are one-time / non-reusable,
-            # safe to log in prod.
+            # Before failing: was this event_id already ingested? If yes,
+            # this is Razorpay retrying a webhook that was signed with a
+            # since-rotated secret. The original delivery either succeeded
+            # (row exists) or was duplicated on a prior retry. Either way,
+            # there's no work to do — ack with 200 so Razorpay stops the
+            # retry storm (otherwise they back off up to 24x over ~72h).
+            #
+            # Genuine-bad-sig (unknown event_id) still 400s — protects
+            # against forged webhooks for fresh event_ids.
+            duplicate = False
+            if event_id:
+                try:
+                    pool = await get_pool()
+                    async with pool.acquire() as conn:
+                        row = await conn.fetchrow(
+                            "SELECT 1 FROM billing_events "
+                            "WHERE razorpay_event_id = $1 LIMIT 1",
+                            event_id,
+                        )
+                        duplicate = row is not None
+                except Exception as e:
+                    logger.warning("razorpay.webhook dedup lookup failed: %s", e)
+
             logger.warning(
                 "razorpay.webhook signature mismatch: "
                 "secret_prefix=%s secret_len=%d "
                 "body_len=%d body_prefix=%s "
                 "expected=%s... got=%s... "
-                "x-razorpay-event-id=%s",
+                "x-razorpay-event-id=%s duplicate=%s",
                 secret[:8], len(secret),
                 len(raw_body), raw_body[:120].decode('utf-8', errors='replace'),
                 expected[:16], signature[:16] if signature else '(none)',
-                request.headers.get("x-razorpay-event-id", "(none)"),
+                event_id or "(none)", duplicate,
             )
+            if duplicate:
+                # Idempotent ack — Razorpay marks delivered, stops retrying.
+                return {"status": "duplicate_ack"}
             raise HTTPException(status_code=400, detail="invalid signature")
     else:
         logger.warning("razorpay.webhook RUNNING WITHOUT SIGNATURE VERIFICATION")
@@ -1139,14 +1166,31 @@ async def razorpay_webhook(request: Request) -> dict:
 
     pool = await get_pool()
 
-    # 2. Record event (idempotency check via razorpay_id).
+    # 2. Record event. The (razorpay_event_id) unique partial index makes
+    # this a no-op when Razorpay retries an already-ingested event with
+    # the SAME (still-valid) signature — protects against double-dispatch
+    # (subscription.activated re-flipping the plan, charged double-resetting
+    # usage). The ON CONFLICT exit short-circuits the dispatch block below
+    # by leaving event_type unchanged but returning early via the rowcount.
     async with pool.acquire() as conn:
-        await conn.execute(
-            """INSERT INTO billing_events (user_id, event_type, razorpay_id, payload)
-               VALUES ($1, $2, $3, $4::jsonb)""",
+        inserted = await conn.fetchval(
+            """INSERT INTO billing_events
+                   (user_id, event_type, razorpay_id, razorpay_event_id, payload)
+               VALUES ($1, $2, $3, $4, $5::jsonb)
+               ON CONFLICT (razorpay_event_id)
+                   WHERE razorpay_event_id IS NOT NULL
+                   DO NOTHING
+               RETURNING id""",
             uuid.UUID(nw_user_id) if nw_user_id else None,
-            event_type, sub_id, json.dumps(body),
+            event_type, sub_id, event_id, json.dumps(body),
         )
+        if inserted is None and event_id:
+            # Already ingested — return without re-dispatching.
+            logger.info(
+                "razorpay.webhook duplicate event_id=%s event=%s — skipping dispatch",
+                event_id, event_type,
+            )
+            return {"status": "duplicate"}
 
         # 3. Dispatch.
         if event_type == "subscription.activated" and nw_user_id and plan:
@@ -1171,13 +1215,93 @@ async def razorpay_webhook(request: Request) -> dict:
                    WHERE id = $1""",
                 uuid.UUID(nw_user_id),
             )
-        elif event_type in ("subscription.cancelled", "subscription.completed") and nw_user_id:
+        elif event_type == "subscription.cancelled" and nw_user_id:
+            # Cancel semantics depend on whether the current paid cycle has
+            # already ended. Razorpay sends `subscription.cancelled` in two
+            # cases that look identical at the event-name level:
+            #
+            #   (a) cancel_at_cycle_end=1: user (or our /billing/cancel)
+            #       scheduled a cancellation. They keep the plan they paid
+            #       for until current_end; THEN Razorpay sends
+            #       subscription.completed.
+            #   (b) cancel_at_cycle_end=0 / mid-cycle API cancel: someone
+            #       (user portal, dashboard, our /billing/upgrade downgrade
+            #       path, OR most commonly: the user deleted the UPI autopay
+            #       mandate from their UPI app — Razorpay's eMandate system
+            #       detects the revocation and calls cancel server-side).
+            #       In all these cases the user has ALREADY paid for the
+            #       current period — fair billing keeps them on pro until
+            #       current_end.
+            #
+            # In BOTH cases, downgrading right now would steal the
+            # entitlement they paid for. Instead: keep plan='pro',
+            # set plan_expires_at=current_end, mark sub_status='cancelling',
+            # and let the nightly expiry sweep flip them to 'free' when
+            # current_end passes (existing /billing/admin/expire-paypal-plans
+            # cron also reaps razorpay subs whose plan_expires_at is past).
+            #
+            # Detect probable cancellation cause for forensic logging.
+            # Combination uniquely indicating "UPI mandate deleted by user":
+            # source=api + payment_method=upi + auth_attempts=0 + paid_count>0.
+            # See feedback-upi-mandate-cancel memory.
+            _src = sub_entity.get("source")
+            _pm = sub_entity.get("payment_method")
+            _attempts = sub_entity.get("auth_attempts", 0) or 0
+            _paid = sub_entity.get("paid_count", 0) or 0
+            if _src == "api" and _pm == "upi" and _attempts == 0 and _paid > 0:
+                detected_reason = "upi_mandate_revoked"
+            elif _attempts and _attempts > 0:
+                detected_reason = "payment_auth_failed"
+            elif _src in ("checkout", "link"):
+                detected_reason = "user_portal_cancel"
+            else:
+                detected_reason = f"api_cancel(src={_src},pm={_pm},attempts={_attempts})"
+
+            current_end_ts = sub_entity.get("current_end")
+            now_ts = int(datetime.now(timezone.utc).timestamp())
+            if current_end_ts and int(current_end_ts) > now_ts:
+                from datetime import datetime as _dt
+                expires_at = _dt.fromtimestamp(int(current_end_ts), tz=timezone.utc)
+                logger.info(
+                    "razorpay.webhook subscription.cancelled user=%s sub=%s "
+                    "reason=%s kept on pro until %s (paid through current cycle)",
+                    nw_user_id, sub_id, detected_reason, expires_at.isoformat(),
+                )
+                await conn.execute(
+                    """UPDATE users
+                       SET sub_status = 'cancelling',
+                           plan_expires_at = $2,
+                           razorpay_sub_id = NULL
+                       WHERE id = $1""",
+                    uuid.UUID(nw_user_id), expires_at,
+                )
+            else:
+                # No current_end or cycle already past: downgrade now.
+                logger.info(
+                    "razorpay.webhook subscription.cancelled user=%s sub=%s "
+                    "reason=%s downgrading (cycle already past)",
+                    nw_user_id, sub_id, detected_reason,
+                )
+                cols = _apply_plan_columns("free")
+                await conn.execute(
+                    """UPDATE users
+                       SET plan = 'free', sub_status = 'canceled',
+                           tokens_limit = $2, analyses_limit = $3, web_searches_limit = $4,
+                           razorpay_sub_id = NULL, plan_expires_at = NULL
+                       WHERE id = $1""",
+                    uuid.UUID(nw_user_id),
+                    cols["tokens_limit"], cols["analyses_limit"], cols["web_searches_limit"],
+                )
+        elif event_type == "subscription.completed" and nw_user_id:
+            # Final cycle ran out (total_count exhausted, or scheduled cancel
+            # reached its current_end). Downgrade now — they've consumed the
+            # last paid cycle.
             cols = _apply_plan_columns("free")
             await conn.execute(
                 """UPDATE users
                    SET plan = 'free', sub_status = 'canceled',
                        tokens_limit = $2, analyses_limit = $3, web_searches_limit = $4,
-                       razorpay_sub_id = NULL
+                       razorpay_sub_id = NULL, plan_expires_at = NULL
                    WHERE id = $1""",
                 uuid.UUID(nw_user_id),
                 cols["tokens_limit"], cols["analyses_limit"], cols["web_searches_limit"],
