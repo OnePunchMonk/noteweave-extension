@@ -42,30 +42,55 @@ _TIMEOUT_S = 12.0
 _MAX_PLANS = 3
 
 
-_SYSTEM_PROMPT = f"""You translate a researcher's natural-language query into one or more paperclip API calls (with a web-search fallback for venues paperclip can't filter).
+_SYSTEM_PROMPT = f"""You translate a researcher's natural-language query into one or more search plans that run in parallel against multiple paper backends.
 
-paperclip is a paper-search service indexing ~11M biomedical + arXiv papers and ~150M OpenAlex abstracts. It does NOT index ACL / NeurIPS / ICML / ICLR / CVPR / EMNLP / AAAI / KDD or other CS-conference proceedings as venues — those papers exist in the arXiv mirror but are not tagged by venue.
+Available backends:
+  - **paperclip** — biomedical (PMC, bioRxiv, medRxiv) + arXiv
+  - **openreview** — ICLR, NeurIPS (2021+), COLM, TMLR, ARR
+  - **anthology** — ACL Anthology: ACL, EMNLP, NAACL, COLING, EACL, AACL, CoNLL, LREC, WMT, SemEval, IWSLT, findings-of-*
+  - **cvf** — CVPR, ICCV, ECCV, WACV (Open Access)
+  - **fda** — openFDA drug-approval documents (labels, letters, reviews)
+  - **web** — Tavily fallback for venues with no clean API (AAAI, IJCAI, KDD, SIGGRAPH, USENIX, OSDI, SOSP, CHI, UIST, ICML main)
 
 You return a JSON object with "plans" that will run in parallel.
 
 ## MOST IMPORTANT RULES
 
 ### Rule A — Plan count for topical queries
-For pure topical/research queries (no DOI, no arxiv id, no author name,
-no biomed journal name, no CS/AI venue mentioned) emit **EXACTLY ONE**
-plan: a single `op="search"`. Do NOT split the topic into multiple
-paraphrased searches — they just return the same papers.
+For pure topical/research queries (no venue mentioned, no DOI, no arxiv
+id, no author name) emit **EXACTLY ONE** plan: a single `op="search"`.
+Do NOT split the topic into multiple paraphrased searches — they return
+the same papers.
 
-### Rule B — Venue-mentioned queries MUST include op="web"
-If the query mentions ANY CS/AI conference by name — NeurIPS, ICML,
-ICLR, ACL, EMNLP, NAACL, CVPR, ECCV, ICCV, AAAI, IJCAI, KDD, SIGGRAPH,
-USENIX, OSDI, SOSP, COLM, COLING, EACL — you **MUST** emit 2 plans:
-  1. `op="search"` with the topic keywords (no journal filter — paperclip
-     doesn't index these venues by name)
-  2. `op="web"` with a query like "NeurIPS 2024 <topic> paper" so Tavily
-     can find papers actually published at that venue.
-Skipping the web plan when a CS/AI venue is named is the most common
-failure mode of this router. Do not skip it.
+### Rule B — Pick the right paperclip `source` based on intent
+Set `source` on `op="search"` plans:
+  - CS / ML / AI / theory / math / physics → `source="arxiv"`
+  - biomedical / preprints → `source="biorxiv,medrxiv,pmc"`
+  - explicitly published biomed → `source="pmc"`
+  - mixed or unclear → OMIT source (paperclip picks the mix)
+When in doubt leave `source` off — wrong source returns zero results.
+
+### Rule C — Venue-specific backends (CRITICAL)
+When the query names a venue, route DIRECTLY to its backend. Do NOT use
+`op="web"` for venues with a dedicated backend — web search is the worst
+option and should be the last resort.
+
+  - ICLR / NeurIPS / COLM / TMLR / ARR  → `op="openreview"`
+  - ACL / EMNLP / NAACL / COLING / EACL / AACL / CoNLL / LREC / WMT /
+    SemEval / IWSLT / findings of any of these  → `op="anthology"`
+  - CVPR / ICCV / ECCV / WACV          → `op="cvf"`
+  - AAAI / IJCAI / KDD / SIGGRAPH / USENIX / OSDI / SOSP / CHI / UIST /
+    ICML main  → `op="web"`
+
+In addition to the venue-specific plan, ALSO emit a parallel
+`op="search"` with `source="arxiv"` and the topic — most CS papers are
+mirrored on arXiv. Two plans total: one venue-specific + one arxiv.
+
+### Rule D — FDA queries
+For queries about drug approvals, FDA labels, drug reviews, NDA/BLA
+applications, side effects of a named drug, dosing labels — emit
+`op="fda"` with the drug name as query. (Optional: also a parallel
+paperclip search if there's a research angle.)
 
 ### Rule C — Other multi-plan cases
 You may emit 2+ plans when each plan returns a structurally different
@@ -101,19 +126,34 @@ Optional filters (omit if not implied by the user):
 Required: field ∈ {paperclip_client.LOOKUP_FIELDS}, value (string).
 Optional: limit (int, default 25).
 
-### op="web"  — Tavily web search, used when paperclip can't filter by venue
-Required: query (string — phrase the query so Tavily can find the paper).
-Emit this ONLY when the user names a CS/AI conference paperclip can't index by
-venue (ACL / NeurIPS / ICML / ICLR / CVPR / EMNLP / NAACL / AAAI / IJCAI / KDD /
-SIGGRAPH / COLM / USENIX / OSDI / SOSP). The web result complements paperclip
-and we merge them.
+### op="openreview"  — direct query against the OpenReview API
+Required: query (topic keywords).
+Optional: venue ("iclr"/"neurips"/"colm"/"tmlr"/"arr" — the router maps to canonical id), year (int), limit (int, default 20).
+Use for ICLR, NeurIPS (2021+), COLM, ARR, TMLR.
 
-DO NOT emit op="web" for biomedical journals (Nature / Nature Medicine /
-The Lancet / Cell / Science / PLoS ONE / Frontiers in * / etc.) — paperclip's
-`journal=` filter handles those directly and a web plan just adds noise.
+### op="anthology"  — ACL Anthology XML index (cached locally)
+Required: query (topic keywords).
+Optional: venue ("acl"/"emnlp"/"naacl"/"coling"/"eacl"/"aacl"/"conll"/"lrec"/"wmt"/"semeval"/"iwslt"), year (int), limit (int, default 20).
+Use for any *CL conference. The anthology client also auto-includes
+findings, short papers, and demos for the given venue+year.
 
-DO NOT emit op="web" for pure topical queries with no venue. Paperclip's
-search is the right tool for general-topic queries.
+### op="cvf"  — CVF Open Access scrape (cached locally)
+Required: query, venue ("cvpr"/"iccv"/"eccv"/"wacv"), year (int).
+Optional: limit (int, default 20).
+Use for the four CVF computer-vision conferences.
+
+### op="fda"  — openFDA drug-approval document discovery
+Required: query (drug name, generic name, or application number).
+Optional: limit (int, default 10).
+Returns multiple PDFs per drug (label, approval letter, etc.).
+
+### op="web"  — Tavily web search, LAST RESORT for venues with no API
+Required: query.
+Optional: limit (int, default 8).
+Emit for AAAI / IJCAI / KDD / SIGGRAPH / USENIX / OSDI / SOSP / CHI /
+UIST / ICML main only. DO NOT use for venues covered by the dedicated
+backends above — that loses metadata and PDF URLs we'd otherwise get for
+free.
 
 ## Routing rules
 
@@ -122,8 +162,12 @@ search is the right tool for general-topic queries.
   - "by <Author>" / "author:X"          → lookup(author, "X") AND a topical search
   - "PMC12345" / "pmid 12345"           → lookup(pmc, ...) / lookup(pmid, ...)
   - paper title-only query              → search(metadata=true) OR lookup(title, ...)
-  - biomedical journal mentioned        → search with journal=<journal>
-  - CS/AI venue mentioned (NeurIPS/etc.)→ search WITHOUT journal + op="web"
+  - biomedical journal mentioned        → search with journal=<journal>, source="pmc"
+  - ICLR/NeurIPS/COLM/TMLR/ARR          → openreview(...) + search(source="arxiv")
+  - ACL/EMNLP/NAACL/COLING/EACL/etc.    → anthology(...) + search(source="arxiv")
+  - CVPR/ICCV/ECCV/WACV                 → cvf(...) + search(source="arxiv")
+  - AAAI/IJCAI/KDD/SIGGRAPH/USENIX      → search(source="arxiv") + op="web"
+  - drug name / FDA / NDA application   → fda(query=<drug>) [+ optional pmc search]
   - free text / topic                   → search(...) — EXACTLY ONE search plan
 
 
@@ -187,26 +231,97 @@ _FEW_SHOTS = [
         "rationale": "Canonical paper name — metadata search for the title, plus a broader topical search.",
     },
     {
+        "q": "diffusion model papers from ICLR 2024",
+        "plans": [
+            {"op": "openreview", "query": "diffusion model", "venue": "iclr", "year": 2024, "limit": 20},
+            {"op": "search", "query": "diffusion model", "year": 2024, "source": "arxiv", "limit": 15},
+        ],
+        "rationale": "ICLR is on OpenReview — direct OR query gets canonical PDFs, parallel arxiv search catches mirrors.",
+    },
+    {
         "q": "self-attention papers from NeurIPS 2017",
         "plans": [
-            {"op": "search", "query": "self-attention transformer", "limit": 15, "year": 2017},
-            {"op": "web", "query": "NeurIPS 2017 self-attention transformer paper"},
+            {"op": "search", "query": "self-attention transformer", "year": 2017, "source": "arxiv", "limit": 15},
+            {"op": "openreview", "query": "self-attention transformer", "venue": "neurips", "year": 2017, "limit": 20},
         ],
-        "rationale": "NeurIPS isn't a journal in paperclip's index — web-search as fallback alongside arXiv search.",
+        "rationale": "NeurIPS — OpenReview may not have 2017 but arxiv definitely will.",
+    },
+    {
+        "q": "low-rank adaptation papers from COLM 2024",
+        "plans": [
+            {"op": "openreview", "query": "low-rank adaptation LoRA", "venue": "colm", "year": 2024, "limit": 20},
+            {"op": "search", "query": "low-rank adaptation LoRA", "year": 2024, "source": "arxiv", "limit": 15},
+        ],
+        "rationale": "COLM lives on OpenReview.",
+    },
+    {
+        "q": "machine translation papers from ACL 2024",
+        "plans": [
+            {"op": "anthology", "query": "machine translation", "venue": "acl", "year": 2024, "limit": 20},
+            {"op": "search", "query": "machine translation", "year": 2024, "source": "arxiv", "limit": 15},
+        ],
+        "rationale": "ACL is on ACL Anthology — direct query for canonical PDFs + arxiv mirror.",
+    },
+    {
+        "q": "EMNLP 2023 retrieval augmented generation",
+        "plans": [
+            {"op": "anthology", "query": "retrieval augmented generation", "venue": "emnlp", "year": 2023, "limit": 20},
+            {"op": "search", "query": "retrieval augmented generation", "year": 2023, "source": "arxiv", "limit": 15},
+        ],
+        "rationale": "EMNLP is on ACL Anthology.",
+    },
+    {
+        "q": "object detection papers from CVPR 2024",
+        "plans": [
+            {"op": "cvf", "query": "object detection", "venue": "cvpr", "year": 2024, "limit": 20},
+            {"op": "search", "query": "object detection", "year": 2024, "source": "arxiv", "limit": 15},
+        ],
+        "rationale": "CVPR is on CVF Open Access — direct scrape for canonical PDFs + arxiv mirror.",
+    },
+    {
+        "q": "best ICCV 2023 video understanding paper",
+        "plans": [
+            {"op": "cvf", "query": "video understanding", "venue": "iccv", "year": 2023, "limit": 20},
+            {"op": "search", "query": "video understanding", "year": 2023, "source": "arxiv", "limit": 15},
+        ],
+        "rationale": "ICCV is on CVF Open Access.",
+    },
+    {
+        "q": "AAAI 2024 papers on knowledge graphs",
+        "plans": [
+            {"op": "search", "query": "knowledge graph", "year": 2024, "source": "arxiv", "limit": 15},
+            {"op": "web", "query": "AAAI 2024 knowledge graph paper"},
+        ],
+        "rationale": "AAAI has no open API — arxiv search plus web fallback.",
     },
     {
         "q": "papers from Nature Medicine on GLP-1 receptor agonists",
         "plans": [
-            {"op": "search", "query": "GLP-1 receptor agonist", "journal": "Nature Medicine", "limit": 15},
+            {"op": "search", "query": "GLP-1 receptor agonist", "journal": "Nature Medicine", "source": "pmc", "limit": 15},
         ],
-        "rationale": "Nature Medicine is PMC-indexed — paperclip handles it; no web plan needed.",
+        "rationale": "Nature Medicine is PMC-indexed — restrict to PMC for full text.",
     },
     {
         "q": "PLoS ONE microbiome papers",
         "plans": [
-            {"op": "search", "query": "microbiome", "journal": "PLoS ONE", "limit": 15},
+            {"op": "search", "query": "microbiome", "journal": "PLoS ONE", "source": "pmc", "limit": 15},
         ],
-        "rationale": "PLoS ONE is PMC-indexed; paperclip can filter directly.",
+        "rationale": "PLoS ONE is PMC-indexed.",
+    },
+    {
+        "q": "Ozempic FDA approval and labeling",
+        "plans": [
+            {"op": "fda", "query": "Ozempic", "limit": 10},
+        ],
+        "rationale": "Drug-label / approval query — openFDA returns the official documents.",
+    },
+    {
+        "q": "semaglutide cardiovascular outcomes",
+        "plans": [
+            {"op": "search", "query": "semaglutide cardiovascular outcomes", "source": "pmc", "limit": 15},
+            {"op": "fda", "query": "semaglutide", "limit": 5},
+        ],
+        "rationale": "Research question on a drug — PMC for trials/reviews, FDA for the official label.",
     },
 ]
 
@@ -250,7 +365,6 @@ def _validate_plans(plans: Any) -> list[dict]:
     if not isinstance(plans, list):
         return []
     out: list[dict] = []
-    needs_web_fallback: str | None = None  # query string to fan out to web
 
     for p in plans[:_MAX_PLANS]:
         if not isinstance(p, dict):
@@ -271,19 +385,20 @@ def _validate_plans(plans: Any) -> list[dict]:
             for flag in ("exact", "metadata", "regex", "recent"):
                 if p.get(flag):
                     cleaned[flag] = True
-            # Only arXiv papers have reliably downloadable PDFs. Other
-            # paperclip sources (bioRxiv/medRxiv/PMC) sit behind Cloudflare
-            # bot challenges and OpenAlex (`abstracts_only`) has no full text
-            # at all — surfacing them produces 403s in download_and_read and
-            # a poor UX. Force arxiv-only at the API layer.
-            cleaned["source"] = "arxiv"
+            # Source picking is the LLM's job — it knows whether the query
+            # is CS/ML (arxiv) or biomed (biorxiv/medrxiv/pmc). We don't
+            # override here. Only filter out OpenAlex/abstracts since they
+            # have no fetchable full text; the normalizer in paperclip_client
+            # drops those rows anyway, but killing the filter here saves
+            # wasted paperclip calls.
+            if cleaned.get("source") in ("abstracts_only", "abstracts"):
+                cleaned.pop("source", None)
             # Strip CS-venue journals — paperclip can't filter on those.
+            # The dedicated CVF/anthology/openreview backends handle them
+            # via separate op codes; if the LLM mis-routed a CS venue into
+            # journal=, just drop the filter (the search keywords remain).
             if _is_cs_venue(cleaned.get("journal")):
-                bad = cleaned.pop("journal", None)
-                # Queue a web-search fallback for the same intent.
-                needs_web_fallback = f"{q} {bad or ''}".strip()
-            # Strip CS-venue mentions in category too (model occasionally
-            # confuses these).
+                cleaned.pop("journal", None)
             if _is_cs_venue(cleaned.get("category")):
                 cleaned.pop("category", None)
             out.append(cleaned)
@@ -307,18 +422,35 @@ def _validate_plans(plans: Any) -> list[dict]:
                 cleaned["limit"] = max(1, min(20, p["limit"]))
             out.append(cleaned)
 
-    # If we had to strip a CS-venue journal but the model didn't already
-    # ship a web fallback, synthesize one so the user still gets venue hits.
-    if needs_web_fallback and not any(pl.get("op") == "web" for pl in out):
-        if len(out) < _MAX_PLANS:
-            out.append({"op": "web", "query": needs_web_fallback})
+        elif op in ("openreview", "anthology", "cvf"):
+            q = (p.get("query") or "").strip()
+            if not q:
+                continue
+            cleaned = {"op": op, "query": q}
+            if isinstance(p.get("venue"), str) and p["venue"].strip():
+                cleaned["venue"] = p["venue"].strip().lower()
+            if isinstance(p.get("year"), int):
+                cleaned["year"] = p["year"]
+            if isinstance(p.get("limit"), int):
+                cleaned["limit"] = max(1, min(50, p["limit"]))
+            out.append(cleaned)
+
+        elif op == "fda":
+            q = (p.get("query") or "").strip()
+            if not q:
+                continue
+            cleaned = {"op": "fda", "query": q}
+            if isinstance(p.get("limit"), int):
+                cleaned["limit"] = max(1, min(30, p["limit"]))
+            out.append(cleaned)
 
     return out
 
 
 def _fallback_plan(query: str) -> list[dict]:
-    """If the LLM fails, ship a single plain search — never block the user."""
-    return [{"op": "search", "query": query.strip(), "limit": 15, "source": "arxiv"}]
+    """If the LLM fails, ship a single plain search — never block the user.
+    Omit `source` so paperclip uses its natural mix (arxiv + biomed)."""
+    return [{"op": "search", "query": query.strip(), "limit": 15}]
 
 
 # Pre-LLM fast-path: bare-identifier queries are cheap to detect with regex
@@ -369,7 +501,7 @@ def _ensure_topical_search(plans: list[dict], query: str) -> list[dict]:
         return plans
     if len(plans) >= _MAX_PLANS:
         return plans
-    plans.append({"op": "search", "query": stripped, "limit": 15, "source": "arxiv"})
+    plans.append({"op": "search", "query": stripped, "limit": 15})
     return plans
 
 
@@ -433,17 +565,31 @@ async def plan_query(
     return plans, rationale
 
 
-def split_plans(plans: list[dict]) -> tuple[list[dict], list[dict]]:
-    """Separate paperclip-native plans from web-search fallbacks.
+def split_plans(plans: list[dict]) -> dict[str, list[dict]]:
+    """Bucket plans by backend op so each backend's fan-out gets the right
+    subset. Unknown ops fall into 'paperclip' (the catch-all for search/
+    lookup ops).
 
-    Callers that don't have a web-search backend can use only the first
-    list (and lose CS-venue coverage); callers that do (the v2 tool) run
-    both in parallel and merge.
+    Returns:
+        {"paperclip": [...], "web": [...], "openreview": [...],
+         "anthology": [...], "cvf": [...], "fda": [...]}
     """
-    paperclip_plans, web_plans = [], []
+    buckets: dict[str, list[dict]] = {
+        "paperclip": [],
+        "web": [],
+        "openreview": [],
+        "anthology": [],
+        "cvf": [],
+        "fda": [],
+    }
     for p in plans:
-        (web_plans if p.get("op") == "web" else paperclip_plans).append(p)
-    return paperclip_plans, web_plans
+        op = p.get("op") or ""
+        if op in buckets and op != "paperclip":
+            buckets[op].append(p)
+        else:
+            # search / lookup / unknown → paperclip path
+            buckets["paperclip"].append(p)
+    return buckets
 
 
 async def search_via_paperclip(
@@ -464,17 +610,31 @@ async def search_via_paperclip(
           "rationale": "...",
         }
     """
+    from services.search import openreview_client, anthology_client, cvf_client, fda_client
+
     plans, rationale = await plan_query(query, client=client)
-    paperclip_plans, web_plans = split_plans(plans)
+    buckets = split_plans(plans)
     log.info(
-        "paperclip route: %d paperclip plan(s), %d web fallback(s) (%s)",
-        len(paperclip_plans), len(web_plans), rationale,
+        "router: pc=%d web=%d or=%d anthology=%d cvf=%d fda=%d (%s)",
+        len(buckets["paperclip"]), len(buckets["web"]),
+        len(buckets["openreview"]), len(buckets["anthology"]),
+        len(buckets["cvf"]), len(buckets["fda"]), rationale,
     )
-    papers = await paperclip_client.fanout(paperclip_plans)
+    pc_papers, or_papers, an_papers, cv_papers, fd_papers = await asyncio.gather(
+        paperclip_client.fanout(buckets["paperclip"]),
+        openreview_client.fanout_openreview(buckets["openreview"]),
+        anthology_client.fanout_anthology(buckets["anthology"]),
+        cvf_client.fanout_cvf(buckets["cvf"]),
+        fda_client.fanout_fda(buckets["fda"]),
+    )
     return {
-        "papers": papers,
-        "plans": paperclip_plans,
-        "web_plans": web_plans,
+        "papers": pc_papers + or_papers + an_papers + cv_papers + fd_papers,
+        "plans": buckets["paperclip"],
+        "web_plans": buckets["web"],
+        "openreview_plans": buckets["openreview"],
+        "anthology_plans": buckets["anthology"],
+        "cvf_plans": buckets["cvf"],
+        "fda_plans": buckets["fda"],
         "rationale": rationale,
     }
 

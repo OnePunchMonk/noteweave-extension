@@ -821,13 +821,35 @@ class LLM:
             mapping = {"auto": {"type": "auto"}, "any": {"type": "any"}, "none": {"type": "none"}}
             tc = mapping.get(tool_choice, {"type": "auto"})
 
+        # Prompt caching: mark the system prompt + the last tool definition
+        # with `cache_control: ephemeral` so Anthropic caches everything from
+        # the start of the request up to (and including) the tools block.
+        # The agent loop reuses the same system prompt + tools across all
+        # iterations within ~5min, so the cache read-rate is high. Reads cost
+        # 10% of normal input, writes cost 1.25x — net 30-50% input savings
+        # on multi-iteration loops. Portkey passes cache_control through
+        # transparently for the direct-Anthropic route.
+        sys_param: Any = system or ""
+        if sys_param and len(sys_param) > 4000:  # only worth caching past ~1k tokens
+            sys_param = [{
+                "type": "text",
+                "text": sys_param,
+                "cache_control": {"type": "ephemeral"},
+            }]
+        tools_param: Any = tools
+        if tools:
+            # Copy + tag the last tool with cache_control. Anthropic treats
+            # this as "cache everything up to and including this block".
+            tools_param = list(tools)
+            tools_param[-1] = {**tools_param[-1], "cache_control": {"type": "ephemeral"}}
+
         stream_kwargs: dict = dict(
             model=self.model,
             max_tokens=max_tokens,
             temperature=temperature if supports_custom_temperature(self.model) else 1.0,
-            system=system or "",
+            system=sys_param,
             messages=messages,
-            tools=tools,
+            tools=tools_param,
             tool_choice=tc,
         )
 
@@ -928,6 +950,7 @@ class LLM:
                 elapsed_s=round(time.monotonic() - t0, 3),
                 extra=merged_extra,
             )
+            self._enrich_llm_calls(pt, ct, tt)
         except Exception:
             pass
 
@@ -938,14 +961,16 @@ class LLM:
             return
         try:
             from services.llm import record_llm_usage
+            pt = getattr(usage, "prompt_tokens", None)
+            ct = getattr(usage, "completion_tokens", None)
+            tt = getattr(usage, "total_tokens", None)
             record_llm_usage(
                 provider=provider, model=self.model, label=label,
-                prompt_tokens=getattr(usage, "prompt_tokens", None),
-                completion_tokens=getattr(usage, "completion_tokens", None),
-                total_tokens=getattr(usage, "total_tokens", None),
+                prompt_tokens=pt, completion_tokens=ct, total_tokens=tt,
                 elapsed_s=round(time.monotonic() - t0, 3),
                 extra={"from_stream_internal": True},
             )
+            self._enrich_llm_calls(pt, ct, tt)
         except Exception:
             pass
 
@@ -957,12 +982,34 @@ class LLM:
             from services.llm import record_llm_usage
             pt = getattr(usage, "input_tokens", None)
             ct = getattr(usage, "output_tokens", None)
+            tt = ((pt or 0) + (ct or 0)) or None
             record_llm_usage(
                 provider="anthropic", model=self.model, label=label,
-                prompt_tokens=pt, completion_tokens=ct,
-                total_tokens=((pt or 0) + (ct or 0)) or None,
+                prompt_tokens=pt, completion_tokens=ct, total_tokens=tt,
                 elapsed_s=round(time.monotonic() - t0, 3),
                 extra={"from_stream_internal": True},
+            )
+            self._enrich_llm_calls(pt, ct, tt)
+        except Exception:
+            pass
+
+    def _enrich_llm_calls(self, pt, ct, tt) -> None:
+        """Fill in token columns on the most-recent llm_calls row for the
+        current Portkey trace_id. Writes to noteweave_observability.llm_calls
+        ONLY — never touches the billing path (token_usage). Always safe.
+        """
+        try:
+            from core.portkey_context import get_trace_id
+            from core.llm_call_log import enrich_llm_call_tokens
+            trace_id = get_trace_id()
+            if not trace_id:
+                return
+            enrich_llm_call_tokens(
+                trace_id=trace_id,
+                prompt_tokens=pt,
+                completion_tokens=ct,
+                total_tokens=tt,
+                model=self.model,
             )
         except Exception:
             pass

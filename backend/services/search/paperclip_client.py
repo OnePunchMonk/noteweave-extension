@@ -55,7 +55,18 @@ log = logging.getLogger(__name__)
 
 # Supported sources on paperclip. arXiv covers CS/ML/physics/math preprints;
 # the rest are biomedical. abstracts_only is OpenAlex (title + abstract).
-SOURCES = ("biorxiv", "medrxiv", "pmc", "arxiv", "abstracts_only")
+# Pinned from the installed SDK's source catalog so additions on the
+# paperclip side (e.g. when ctg/registries actually land) propagate without
+# editing this file. Falls back to a known-good set if the SDK constant is
+# renamed in a future release. We omit the FDA keys — paperclip's FDA rows
+# are nearly bare (opaque `fda_*` document_id, no DOI/URL/accession), so
+# we discover FDA docs via openFDA directly (services/search/fda_client.py)
+# rather than through paperclip.
+try:
+    from gxl_paperclip.sources import _VALID_KEYS as _SDK_SOURCES
+    SOURCES = tuple(sorted(k for k in _SDK_SOURCES if not k.startswith("fda")))
+except Exception:
+    SOURCES = ("biorxiv", "medrxiv", "pmc", "arxiv", "abstracts")
 SORT_MODES = ("relevance", "date")
 RANKING_MODES = ("hybrid", "bm25", "vector")
 MATCH_MODES = ("any", "all", "50%", "75%", "phrase")
@@ -179,6 +190,9 @@ _DOC_PREFIX_TO_VENUE = {
     "bio_": "bioRxiv preprint",
     "med_": "medRxiv preprint",
     "PMC":  "PMC",
+    "NCT":  "ClinicalTrials.gov",
+    "nct_": "ClinicalTrials.gov",
+    "fda_": "FDA",
 }
 
 
@@ -195,11 +209,11 @@ def _paper_from_search_row(row: dict) -> dict:
     venue are *always* populated when paperclip returned the row at all —
     those four fields are the contract the exploration agent relies on.
 
-    Non-arXiv rows return {} (caller filters those out). Search plans force
-    `source="arxiv"` at the router, but the lookup path (bare DOI/PMC/PMID)
-    bypasses that, and a direct `paperclip_client.search()` call could too —
-    this guard is the single source of truth. Only arXiv full-text downloads
-    work reliably; other sources hit Cloudflare 403s in DownloadManager."""
+    OpenAlex (`abstracts_only`) rows return {} — abstract-only papers can't
+    be downloaded for full-text analysis, so surfacing them is misleading.
+    arXiv / bioRxiv / medRxiv / PMC all flow through: arXiv downloads from
+    the server, the rest go through the client-side fetch_pdf action which
+    uses the user's IP to bypass Cloudflare's bot challenges."""
     if not isinstance(row, dict):
         return {}
 
@@ -207,11 +221,38 @@ def _paper_from_search_row(row: dict) -> dict:
     document_id = row.get("document_id") or None
     arxiv_id = _arxiv_id_from(document_id)
 
-    raw_source = row.get("source") or None
-    is_arxiv = raw_source == "arxiv" or (
-        isinstance(document_id, str) and document_id.startswith("arx_")
-    )
-    if not is_arxiv:
+    raw_source = (row.get("source") or "").strip().lower() or None
+    # paperclip occasionally tags PMC-mirror'd bioRxiv papers as "biomedrxiv";
+    # normalize to "biorxiv" so the rest of the pipeline has one label.
+    if raw_source == "biomedrxiv":
+        raw_source = "biorxiv"
+    # Infer source from document_id prefix when paperclip didn't tag it.
+    if not raw_source and isinstance(document_id, str):
+        if document_id.startswith("arx_"):
+            raw_source = "arxiv"
+        elif document_id.startswith("bio_"):
+            raw_source = "biorxiv"
+        elif document_id.startswith("med_"):
+            raw_source = "medrxiv"
+        elif document_id.startswith("pmc_") or document_id.startswith("PMC"):
+            raw_source = "pmc"
+        elif document_id.startswith("NCT") or document_id.startswith("nct_"):
+            raw_source = "ctg"
+        elif document_id.startswith("fda_"):
+            raw_source = "fda"
+
+    # OpenAlex is abstract-only — no PDF anywhere to fetch. Drop it so the
+    # agent never picks a paper it can't actually read. paperclip uses
+    # `abstracts` in the new SDK and `abstracts_only` in older builds.
+    if raw_source in ("openalex", "abstracts_only", "abstracts"):
+        return {}
+    # paperclip's FDA rows are opaque (only document_id + title, no accession
+    # number) — we can't build a PDF URL from them. Drop here; the dedicated
+    # FDA discovery path (services/search/fda_client.py) supplies real rows.
+    if raw_source in ("fda", "fda_docs", "fda_openfda"):
+        return {}
+    # Unknown source with no inferable provenance: drop, can't build a fetch URL.
+    if raw_source is None:
         return {}
 
     # Authors come as a comma-joined string from paperclip; split + trim.
@@ -227,7 +268,7 @@ def _paper_from_search_row(row: dict) -> dict:
     # Medicine"). Everything else gets a friendlier source label so the
     # downstream UI never shows raw "arxiv" / "biorxiv".
     journal = (row.get("journal") or "").strip()
-    source = row.get("source") or None
+    source = raw_source
     if journal:
         venue = journal
     elif source == "arxiv":
@@ -240,6 +281,10 @@ def _paper_from_search_row(row: dict) -> dict:
         venue = "medRxiv preprint"
     elif source == "pmc":
         venue = "PMC"
+    elif source == "ctg":
+        venue = "ClinicalTrials.gov"
+    elif source == "fda":
+        venue = "FDA"
     elif source == "openalex":
         venue = "OpenAlex"
     elif source:
@@ -265,15 +310,40 @@ def _paper_from_search_row(row: dict) -> dict:
     elif arxiv_id:
         url = f"https://arxiv.org/abs/{arxiv_id}"
 
+    # Best-effort canonical PDF URL per source. arXiv is fetched server-side
+    # by DownloadManager; bio/med/PMC URLs are passed to the client-side
+    # fetch_pdf action which retries with a browser UA from the user's IP.
+    # The exploration tool also builds source-specific candidate URLs at
+    # fetch time, so this is just the primary hint.
     if arxiv_id:
-        # arXiv is the only source whose PDF URL is reliably scrapable from
-        # an automated client. bioRxiv / medRxiv / PMC all sit behind
-        # Cloudflare bot challenges and reject HEAD/GET from non-browser UAs
-        # even when the URL is canonical. Leaving pdf_url=None for those
-        # lets DownloadManager fall back to its arXiv-title-search path,
-        # which often finds an arXiv mirror of the same paper. If no mirror
-        # exists the download fails honestly rather than silently 403.
         pdf_url = f"https://arxiv.org/pdf/{arxiv_id}.pdf"
+    elif source == "biorxiv" and doi:
+        pdf_url = f"https://www.biorxiv.org/content/{doi}.full.pdf"
+    elif source == "medrxiv" and doi:
+        pdf_url = f"https://www.medrxiv.org/content/{doi}.full.pdf"
+    elif source == "pmc":
+        pmcid = None
+        if isinstance(document_id, str):
+            if document_id.upper().startswith("PMC"):
+                pmcid = document_id.upper()
+            elif document_id.startswith("pmc_"):
+                pmcid = "PMC" + document_id[len("pmc_"):].lstrip("PMCpmc")
+        if pmcid:
+            pdf_url = f"https://www.ncbi.nlm.nih.gov/pmc/articles/{pmcid}/pdf/"
+    elif source == "ctg":
+        # ClinicalTrials.gov PDF requires a filename lookup against the v2
+        # API — we don't know it server-side, so leave pdf_url=None. The
+        # client-side PdfFetcher resolves the filename + builds the canonical
+        # CDN URL when it sees a ctg paper. We pass the NCT id via the `url`
+        # field so PdfFetcher can extract it.
+        nct_id = None
+        if isinstance(document_id, str):
+            if document_id.startswith("NCT"):
+                nct_id = document_id
+            elif document_id.startswith("nct_"):
+                nct_id = "NCT" + document_id[len("nct_"):]
+        if nct_id:
+            url = f"https://clinicaltrials.gov/study/{nct_id}"
 
     # `source` is the user-visible label; we deliberately do NOT mention
     # paperclip here so client filenames / UI surfaces stay clean. The
@@ -287,6 +357,10 @@ def _paper_from_search_row(row: dict) -> dict:
         public_source = "medrxiv"
     elif source == "pmc":
         public_source = "pmc"
+    elif source == "ctg":
+        public_source = "ctg"
+    elif source == "fda":
+        public_source = "fda"
     elif source == "openalex":
         public_source = "openalex"
     else:

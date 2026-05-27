@@ -147,13 +147,37 @@ def job_search_papers_v2(
                     rationales.append(f"[{q}] {sub_rationale}")
             rationale = " | ".join(rationales)
 
-            paperclip_plans, web_plans = split_plans(plans)
-            for pl in paperclip_plans:
+            buckets = split_plans(plans)
+            for pl in buckets["paperclip"]:
                 if pl.get("op") == "search":
                     pl.setdefault("limit", int(limit))
 
+            async def _run_openreview() -> list[dict]:
+                if not buckets["openreview"]:
+                    return []
+                from services.search import openreview_client
+                return await openreview_client.fanout_openreview(buckets["openreview"])
+
+            async def _run_anthology() -> list[dict]:
+                if not buckets["anthology"]:
+                    return []
+                from services.search import anthology_client
+                return await anthology_client.fanout_anthology(buckets["anthology"])
+
+            async def _run_cvf() -> list[dict]:
+                if not buckets["cvf"]:
+                    return []
+                from services.search import cvf_client
+                return await cvf_client.fanout_cvf(buckets["cvf"])
+
+            async def _run_fda() -> list[dict]:
+                if not buckets["fda"]:
+                    return []
+                from services.search import fda_client
+                return await fda_client.fanout_fda(buckets["fda"])
+
             async def _run_web() -> list[dict]:
-                if not web_plans:
+                if not buckets["web"]:
                     return []
                 loop = asyncio.get_event_loop()
                 sub_results = await asyncio.gather(*[
@@ -165,7 +189,7 @@ def job_search_papers_v2(
                             int(pl.get("limit", 8)),
                         ),
                     )
-                    for pl in web_plans
+                    for pl in buckets["web"]
                 ], return_exceptions=True)
                 hits: list[dict] = []
                 seen: set[str] = set()
@@ -180,19 +204,31 @@ def job_search_papers_v2(
                         hits.append(x)
                 return hits
 
-            paperclip_papers, web_hits = await asyncio.gather(
-                paperclip_client.fanout(paperclip_plans),
+            (
+                paperclip_papers, web_hits, openreview_papers,
+                anthology_papers, cvf_papers, fda_papers,
+            ) = await asyncio.gather(
+                paperclip_client.fanout(buckets["paperclip"]),
                 _run_web(),
+                _run_openreview(),
+                _run_anthology(),
+                _run_cvf(),
+                _run_fda(),
             )
 
             pc_dicts = [_paperclip_to_found_dict(p) for p in paperclip_papers]
+            or_dicts = [_paperclip_to_found_dict(p) for p in openreview_papers]
+            an_dicts = [_paperclip_to_found_dict(p) for p in anthology_papers]
+            cv_dicts = [_paperclip_to_found_dict(p) for p in cvf_papers]
+            fd_dicts = [_paperclip_to_found_dict(p) for p in fda_papers]
             web_dicts = [_web_result_to_found_dict(x) for x in web_hits
                          if (x.get("title") or "").strip()]
 
-            # Dedup across streams
+            # Dedup across streams. Paperclip first (richest metadata),
+            # venue-specific backends next, web last.
             merged: list[dict] = []
             seen_keys: set[str] = set()
-            for d in pc_dicts + web_dicts:
+            for d in pc_dicts + or_dicts + an_dicts + cv_dicts + fd_dicts + web_dicts:
                 k = d.get("dedup_key") or ""
                 if not k or k in seen_keys:
                     continue
@@ -210,6 +246,10 @@ def job_search_papers_v2(
                 "total": len(merged),
                 "providers": {
                     "paperclip": len(pc_dicts),
+                    "openreview": len(or_dicts),
+                    "anthology": len(an_dicts),
+                    "cvf": len(cv_dicts),
+                    "fda": len(fd_dicts),
                     "web": len(web_dicts),
                 },
                 "rationale": rationale,
