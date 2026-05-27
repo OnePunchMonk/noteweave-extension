@@ -206,7 +206,7 @@
     function welcomeScreenMarkup() {
         const src = _welcomeLogoSrc || '';
         const greeting = _userName
-            ? `<div class="welcome-greeting">Welcome ${escapeHtml(_firstName(_userName))}</div>`
+            ? `<div class="welcome-greeting">Welcome ${escapeHtml(_firstName(_userName))}!</div>`
             : '';
         return `<div id="welcome-screen">
         <img class="welcome-logo" src="${src}" alt="Noteweave" />
@@ -1036,6 +1036,7 @@
         viewingHistory = !continuable;
         messagesEl.innerHTML = '';
         _resetToolStreamBundleRef();
+        _clearCtaDock();
 
         // Banner
         const banner = document.createElement('div');
@@ -1133,11 +1134,13 @@
         setStatus('ready', 'connected');
         setAgent('system');
         resetPipelineBar();
-        // Wipe per-session UI state — context meter, paper tray. Without
-        // these resets the new chat would inherit stale percentages and
-        // any in-flight loading bars from the previous session.
+        // Wipe per-session UI state — context meter, paper tray, docked
+        // CTAs. Without these resets the new chat would inherit stale
+        // percentages, in-flight loading bars, and yesterday's "View 40
+        // papers" buttons that point at a long-since-deleted session.
         clearCtxMeter();
         clearPaperTray();
+        _clearCtaDock();
         _currentGroup = _currentGroupContent = _currentSwitchRow = null;
         vscode.postMessage({ type: 'new_session' });
     }
@@ -1837,6 +1840,10 @@
         _currentPlanBlock = null;
         _currentPlanItems = [];
 
+        // Wipe the docked CTAs — they belong to the PREVIOUS turn. Inline
+        // CTAs higher up in chat stay; only the docked mirror clears.
+        _clearCtaDock();
+
         // If agent asked ask_user, route as answer
         if (_waitingForAnswer) {
             appendUserMessage(text);
@@ -1991,6 +1998,7 @@
                     currentSessionMsgs = [];
                     clearPaperTray();
                     clearCtxMeter();
+                    _clearCtaDock();
                     inputEl.focus();
                     return;
                 }
@@ -2098,6 +2106,7 @@
                 _lastAskUserQuestion = '';
                 clearPaperTray();
                 clearCtxMeter();
+                _clearCtaDock();
                 break;
 
             case 'restore_end':
@@ -2418,27 +2427,28 @@
                 break;
 
             case 'health_state': {
-                // Render the always-visible #status-badge in the header.
-                // green dot + "Live" when backend /health returned ok=true,
-                // red dot + "Down" otherwise. ChatHost polls /health every 30s.
-                const badge = document.getElementById('status-badge');
-                if (badge) {
-                    const dot = badge.querySelector('.status-badge-dot');
-                    const label = badge.querySelector('.status-badge-label');
-                    const ok = !!msg.ok;
-                    badge.classList.toggle('status-badge--ok', ok);
-                    badge.classList.toggle('status-badge--down', !ok);
-                    if (dot) {
-                        dot.style.background = ok ? '#10b981' : '#ef4444';
+                // Backend health is now communicated through a main-window
+                // banner that only appears when /health fails. The old
+                // header pill ("Checking…/Live/Down") created visual noise
+                // on every load; the banner-on-failure pattern is silent
+                // when everything is fine. ChatHost still polls /health
+                // every 30s — first poll fires immediately on connect.
+                const ok = !!msg.ok;
+                let banner = document.getElementById('systems-down-banner');
+                if (!ok) {
+                    if (!banner) {
+                        banner = document.createElement('div');
+                        banner.id = 'systems-down-banner';
+                        banner.setAttribute('role', 'alert');
+                        banner.innerHTML = '<span class="systems-down-dot"></span><span>Currently all systems are down. We\'ll reconnect automatically — try again in a moment.</span>';
+                        // Insert at the top of #messages so it's the first
+                        // thing the user sees, above the welcome screen.
+                        if (messagesEl) {
+                            messagesEl.insertBefore(banner, messagesEl.firstChild);
+                        }
                     }
-                    if (label) {
-                        label.textContent = ok ? 'Live' : 'Down';
-                    }
-                    const tip = ok
-                        ? (msg.queued != null ? `Backend live · ${msg.queued} queued jobs` : 'Backend live')
-                        : 'Backend unreachable — check your connection';
-                    badge.setAttribute('data-nw-tip', tip);
-                    badge.setAttribute('aria-label', tip);
+                } else if (banner) {
+                    banner.remove();
                 }
                 break;
             }
@@ -3076,8 +3086,9 @@
         wrap.className = 'nw-suggested-actions';
         wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;margin:10px 0 14px 0;padding:10px 0;border-top:1px solid var(--vscode-panel-border,#3c3c3c);';
 
-        // Folder-icon SVG (open / external link feel) for file shortcuts.
-        const fileIconSvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;"><path d="M15 3h6v6"/><path d="M10 14L21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
+        // Lucide `corner-up-left` icon — single icon used on every CTA
+        // button. Replaces the prior external-link arrow.
+        const fileIconSvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>';
 
         actions.forEach((a) => {
             if (!a || !a.label) return;
@@ -3089,12 +3100,15 @@
             btn.type = 'button';
             btn.innerHTML = `${fileIconSvg}<span>${escapeHtml(a.label)}</span>`;
             if (a.hint) btn.title = a.hint;
-            btn.style.cssText = 'display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:10px;border:none;background:#c97171;color:#fff;cursor:pointer;font-size:13px;font-weight:500;font-family:inherit;transition:background 0.12s, transform 0.08s;';
+            // Darker primary colour (#9b4848) replaces the prior wash pink
+            // (#c97171). Border radius dropped 10px → 6px to match other
+            // button shapes used elsewhere in the UI.
+            btn.style.cssText = 'display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:6px;border:none;background:#9b4848;color:#fff;cursor:pointer;font-size:13px;font-weight:500;font-family:inherit;transition:background 0.12s, transform 0.08s;';
             btn.addEventListener('mouseenter', () => {
-                btn.style.background = '#d68585';
+                btn.style.background = '#b35555';
             });
             btn.addEventListener('mouseleave', () => {
-                btn.style.background = '#c97171';
+                btn.style.background = '#9b4848';
             });
             btn.addEventListener('mousedown', () => {
                 btn.style.transform = 'scale(0.98)';
@@ -3125,10 +3139,81 @@
                 sendMessage();
             });
             wrap.appendChild(btn);
+            // Mirror this button into the docked CTA strip above the
+            // composer, so the user can still trigger the action after
+            // the chat scrolls past it.
+            _appendCtaToDock(a);
         });
 
         _groupAppend(wrap);
         scrollBottom();
+    }
+
+    // ── Docked CTA strip (mirrors appendSuggestedActions) ───────────────
+    // Renders the SAME action buttons above the input composer so users
+    // who scroll past the inline pills still see them. Lives in #cta-dock
+    // (declared in ChatHost.ts above #input-area). Cleared on each new
+    // user message; can accumulate across multiple suggested_actions
+    // events within a single turn (e.g. papers_found.md CTA + analysis
+    // CTAs from a multi-paper deep_analysis_batch).
+
+    function _ensureCtaDock() {
+        return document.getElementById('cta-dock');
+    }
+
+    function _clearCtaDock() {
+        const dock = _ensureCtaDock();
+        if (!dock) return;
+        dock.innerHTML = '';
+        dock.classList.add('hidden');
+    }
+
+    // Cap so a long research session doesn't accumulate 20+ pills.
+    // Keep the most recent N — older ones are still discoverable inline
+    // up in the chat history.
+    const _CTA_DOCK_MAX = 6;
+
+    function _appendCtaToDock(a) {
+        const dock = _ensureCtaDock();
+        if (!dock || !a || !a.label) return;
+        const isFileShortcut = typeof a.path === 'string' && a.path.length > 0;
+        if (!isFileShortcut && !a.command) return;
+        // De-dup: identical (label, path|command) shouldn't appear twice
+        // in the dock. (Inline pills are allowed to repeat — they're
+        // chronological — but the dock is "what's available right now".)
+        const dedupKey = `${a.label}::${a.path || a.command || ''}`;
+        if (dock.querySelector(`[data-cta-key="${CSS.escape(dedupKey)}"]`)) return;
+
+        // Same Lucide corner-up-left icon as the inline buttons.
+        const fileIconSvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>';
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'nw-cta-dock-btn';
+        btn.dataset.ctaKey = dedupKey;
+        btn.innerHTML = `${fileIconSvg}<span>${escapeHtml(a.label)}</span>`;
+        if (a.hint) btn.title = a.hint;
+        // Inline style mirrors the primary CTA visual exactly so the docked
+        // copy is visually identical to the inline pill it mirrors.
+        btn.style.cssText = 'display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:6px;border:none;background:#9b4848;color:#fff;cursor:pointer;font-size:13px;font-weight:500;font-family:inherit;transition:background 0.12s, transform 0.08s;';
+        btn.addEventListener('mouseenter', () => { btn.style.background = '#b35555'; });
+        btn.addEventListener('mouseleave', () => { btn.style.background = '#9b4848'; });
+        btn.addEventListener('click', () => {
+            if (isFileShortcut) {
+                vscode.postMessage({ type: 'open_file', path: a.path, lineStart: 1, lineEnd: 1 });
+                return;
+            }
+            // Legacy: command pill — submit as a message.
+            inputEl.value = a.command;
+            sendMessage();
+        });
+        dock.appendChild(btn);
+        dock.classList.remove('hidden');
+        // Enforce cap: drop the oldest buttons until we're within limit.
+        // Oldest = first child; newest = last child.
+        while (dock.children.length > _CTA_DOCK_MAX) {
+            dock.removeChild(dock.firstChild);
+        }
     }
 
     function appendClaudeCodeOffer(filePath) {
@@ -3487,6 +3572,7 @@
             return;
         }
         _sealToolStreamBundle();
+        _sweepOrphanToolBlocks();
         resetNoteweaveEventDedup();
         const extracted = _consumeLeadingPaperReadStats(text);
         if (extracted.stats) {
@@ -3512,16 +3598,14 @@
 
     function _isWorkspaceFileStreamTool(tool, argsJson) {
         // Tools that get grouped under the collapsible "Workspace files"
-        // bundle. .md writes are the agent's primary deliverable per turn
-        // (scoping context, instructions, papers_found, per-paper analysis)
-        // so we surface them INLINE as standalone pills — never inside the
-        // bundle. Everything else (reads, lists, greps, non-md writes) is
-        // chatter that the user usually only cares about in aggregate.
+        // bundle. All write_file / write_file_binary calls now go into the
+        // bundle — previously .md writes were promoted to inline pills,
+        // but per-turn write counts (5-10 .md files across scoping +
+        // exploration + paper analyses) cluttered the chat. The CTA
+        // buttons emitted by inline_file_cta at end-of-turn still expose
+        // the important deliverables (papers_found.md, analysis.md,
+        // instructions.md), so users don't lose discoverability.
         if (tool === 'write_file' || tool === 'write_file_binary') {
-            try {
-                const p = (JSON.parse(argsJson || '{}').path || '').toLowerCase();
-                if (p.endsWith('.md')) return false;  // inline pill
-            } catch (_) { /* fall through */ }
             return true;
         }
         return ['read_file', 'list_files', 'grep_file'].includes(tool);
@@ -3540,8 +3624,70 @@
                     rows.setAttribute('aria-hidden', 'true');
                 }
             }
+            // Sweep orphan rows inside this bundle. A row that's still
+            // `nw-tool` without `.done` means we issued a tool_call but
+            // never got a tool_result back (the action errored mid-flight,
+            // or the agent gave up and emitted its final reply instead).
+            // For paper-download rows specifically, drop them entirely —
+            // there's no file on disk to point at. For other tools, mark
+            // them as failed so the spinner stops and the user sees the
+            // terminal state.
+            const orphans = _openToolStreamBundle.querySelectorAll(
+                '.nw-tool-stream-bundle-rows > .tool-block.nw-tool:not(.done)'
+            );
+            orphans.forEach((block) => {
+                const tool = block.getAttribute('data-tool') || '';
+                _stopVerbRotation(block);
+                if (tool === 'write_file_binary') {
+                    block.remove();
+                    return;
+                }
+                const argsJson = block.dataset.argsJson || '';
+                const row = block.querySelector('.nw-tool-row');
+                if (row) {
+                    row.innerHTML = _renderToolActionRow(tool, argsJson, 'done', 'Error: no result');
+                }
+                block.classList.add('done', 'failed');
+            });
+            _updateToolStreamBundleCount(_openToolStreamBundle);
+            // Bundle emptied out by removals? Drop the whole shell.
+            const rows = _openToolStreamBundle.querySelector('.nw-tool-stream-bundle-rows');
+            if (rows && !rows.children.length) {
+                _openToolStreamBundle.remove();
+            }
         }
         _openToolStreamBundle = null;
+    }
+
+    /** Sweep standalone tool blocks (outside the workspace-files bundle)
+     *  that are still in their active state. Called when the assistant's
+     *  final reply lands — at that point any orphan row represents a
+     *  tool_call whose tool_result never arrived (parallel batch where
+     *  only the last got a result, or a server-side crash mid-tool). */
+    function _sweepOrphanToolBlocks() {
+        const orphans = document.querySelectorAll(
+            '#messages .tool-block.nw-tool:not(.done):not(.nw-tool-stream-bundle .tool-block)'
+        );
+        orphans.forEach((block) => {
+            const tool = block.getAttribute('data-tool') || '';
+            _stopVerbRotation(block);
+            // Paper-download rows that never completed shouldn't remain —
+            // no PDF landed, "Downloaded paper" would be a lie. Drop them.
+            if (tool === 'write_file_binary' || tool === 'download_and_read') {
+                block.remove();
+                return;
+            }
+            const argsJson = block.dataset.argsJson || '';
+            const row = block.querySelector('.nw-tool-row');
+            if (row) {
+                row.innerHTML = _renderToolActionRow(tool, argsJson, 'done', 'Error: no result');
+            }
+            block.classList.add('done', 'failed');
+        });
+        // Clear _lastToolBlock pointer if it referred to a removed block.
+        if (_lastToolBlock && !_lastToolBlock.isConnected) {
+            _lastToolBlock = null;
+        }
     }
 
     function _updateToolStreamBundleCount(bundle) {
@@ -4418,10 +4564,37 @@
         if (!_lastToolBlock) { return; }
         const tool = _lastToolBlock.getAttribute('data-tool') || '';
         const argsJson = _lastToolBlock.dataset.argsJson || '';
+        const isError = _toolResultIsError(result);
+
+        // Paper-download rows that errored (write_file_binary) shouldn't
+        // leave a "Downloaded paper" pill in the Workspace files bundle —
+        // there's no file on disk for the user to click, and the agent's
+        // text already explains it failed. Drop the row entirely so the
+        // bundle reflects what actually landed.
+        if (isError && tool === 'write_file_binary') {
+            const bundleForMeta = _lastToolBlock.closest('.nw-tool-stream-bundle');
+            _stopVerbRotation(_lastToolBlock);
+            _lastToolBlock.remove();
+            _lastToolBlock = null;
+            if (bundleForMeta) {
+                _updateToolStreamBundleCount(bundleForMeta);
+                // Bundle is now empty? Remove the whole shell.
+                const rows = bundleForMeta.querySelector('.nw-tool-stream-bundle-rows');
+                if (rows && !rows.children.length) {
+                    bundleForMeta.remove();
+                    if (_openToolStreamBundle === bundleForMeta) {
+                        _openToolStreamBundle = null;
+                    }
+                }
+            }
+            scrollBottom();
+            return;
+        }
+
         const row = _lastToolBlock.querySelector('.nw-tool-row');
         if (row) {
             row.innerHTML = _renderToolActionRow(tool, argsJson, 'done', result);
-            _lastToolBlock.classList.add('done', _toolResultIsError(result) ? 'failed' : 'ok');
+            _lastToolBlock.classList.add('done', isError ? 'failed' : 'ok');
             // Stop the active-verb rotator now that the row is `.done`.
             _stopVerbRotation(_lastToolBlock);
         }
@@ -4553,19 +4726,30 @@
     function appendNoWorkspaceMessage(text) {
         resetNoteweaveEventDedup();
         document.getElementById('no-workspace-banner')?.remove();
+        document.getElementById('no-workspace-footer')?.remove();
+        // Gate the rest of the UI: hides the chat composer via CSS
+        // (input-area is empty without a workspace anyway — no point
+        // teasing the user with a disabled input).
+        document.body.classList.add('nw-no-workspace');
+
         const banner = document.createElement('div');
         banner.id = 'no-workspace-banner';
         banner.className = 'restart-banner';
         banner.innerHTML = `
             <div class="restart-title">Open Workspace</div>
-            <div class="restart-sub">Select a folder to begin coding.</div>
-            <div class="session-choice-actions">
-                <button type="button" class="restart-action-primary" id="btn-workspace-open">Open folder</button>
-            </div>`;
+            <div class="restart-sub">Select a folder to begin coding.</div>`;
         messagesEl.appendChild(banner);
+
+        // Docked bottom CTA — replaces the composer slot. Same button
+        // payload as before (posts 'open_folder' to the extension host).
+        const footer = document.createElement('div');
+        footer.id = 'no-workspace-footer';
+        footer.innerHTML = `<button type="button" class="restart-action-primary" id="btn-workspace-open">Open folder</button>`;
+        document.body.appendChild(footer);
         document.getElementById('btn-workspace-open')?.addEventListener('click', () => {
             try { vscode.postMessage({ type: 'open_folder' }); } catch (e) { console.warn('[NW] open_folder post failed', e); }
         });
+
         _pushSessionMsg({ type: 'system', text: text || 'No workspace open.' });
         scrollBottom();
     }

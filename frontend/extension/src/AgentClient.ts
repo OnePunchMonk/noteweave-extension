@@ -4,6 +4,7 @@ import WebSocket from 'ws';
 import { FileSystemBridge } from './FileSystemBridge';
 import { BftsRunner } from './BftsRunner';
 import { isClaudeCodeInstalled } from './ClaudeCodeBridge';
+import { fetchPdf } from './PdfFetcher';
 
 /**
  * Noteweave AgentClient — ReconnectingWSClient.
@@ -723,6 +724,36 @@ export class AgentClient {
                 // is the only common case; opens in VS Code's PDF
                 // preview pane via vscode.open command).
                 void this._maybeAutoOpen(args.path);
+            } catch (e) { this._reportToolFailure(tool, e); }
+            return;
+        }
+
+        if (tool === 'fetch_pdf') {
+            // Client-side PDF download for non-arXiv papers. Uses the user's
+            // residential IP + a browser User-Agent to bypass Cloudflare's
+            // bot wall on bioRxiv/medRxiv/PMC that 403s our EC2.
+            const candidates: string[] = Array.isArray(args.urls) ? args.urls : [];
+            const slug: string = String(args.slug || 'paper');
+            const previewArgs = {
+                slug,
+                source: args.source,
+                doi: args.doi,
+                paper_title: args.paper_title,
+                url_count: candidates.length,
+            };
+            this.onMessage({ type: 'tool_call', agent: msg.agent, tool, args: JSON.stringify(previewArgs) });
+            try {
+                const result = await fetchPdf(candidates, slug, this.workspacePath);
+                // Send a compact observation; the base64 payload is big but
+                // the backend needs it for extraction. Don't echo into UI.
+                this.sendWs({ type: 'observation', tool: 'fetch_pdf', result: JSON.stringify(result) });
+                const summary = result.ok
+                    ? `✓ Fetched ${result.size} bytes from ${result.url_used}`
+                    : `✗ Could not fetch (${result.attempts.length} URLs tried)`;
+                this.onMessage({ type: 'tool_result', tool, result: summary });
+                if (result.ok) {
+                    void this._maybeAutoOpen(`.noteweave/papers/${slug}/paper.pdf`);
+                }
             } catch (e) { this._reportToolFailure(tool, e); }
             return;
         }

@@ -532,18 +532,11 @@ body {
 }
 
 #status-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-family: var(--font);
-    font-size: 12px;
-    font-weight: 600;
-    padding: 2px 8px;
-    border-radius: 6px;
-    background: var(--btn-selected-bg);
-    color: var(--muted);
-    border: 1px solid var(--border);
-    letter-spacing: 0.3px;
+    /* Pill is permanently hidden — backend health is communicated through
+       the main-window banner (`#systems-down-banner`) only when /health
+       fails. Removing the "Checking…" pill silenced an unnecessary noisy
+       UI element that appeared on every load. */
+    display: none !important;
 }
 
 .status-badge-dot {
@@ -5404,7 +5397,10 @@ html[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
     min-width: 0;
 }
 .nw-q-label {
-    font-size: var(--nw-caps-size);
+    /* Question prompt text — bumped +4px above the default caps size
+       (var --nw-caps-size = 14px) for readability. Other caps-sized
+       elements (chip caps, section headers) keep the smaller size. */
+    font-size: calc(var(--nw-caps-size) + 4px);
     font-weight: var(--nw-caps-weight);
     letter-spacing: var(--nw-caps-spacing);
     color: var(--overlay-fg);
@@ -5738,4 +5734,67 @@ html[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
     letter-spacing: 0.06em;
     color: var(--overlay-faint);
     padding: 8px 8px 2px;
+}
+
+/* ── No-workspace state ─────────────────────────────────────────────── */
+/* Hide composer entirely — there's nothing the user can type until a
+   workspace is open. Footer button replaces it. */
+body.nw-no-workspace #input-area,
+body.nw-no-workspace #ctx-meter-wrap,
+body.nw-no-workspace #file-chips {
+    display: none !important;
+}
+#no-workspace-footer {
+    position: sticky;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
+    background: var(--vscode-sideBar-background, #1e1e1e);
+    border-top: 1px solid var(--overlay-faint, rgba(255,255,255,0.08));
+    display: flex;
+    justify-content: center;
+    z-index: 5;
+}
+#no-workspace-footer .restart-action-primary {
+    min-width: 200px;
+}
+
+/* ── Systems-down banner (replaces "Checking…" status pill) ─────────── */
+#systems-down-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 12px 16px;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: rgba(239, 68, 68, 0.10);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    color: var(--text, #eaeaea);
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.4;
+}
+#systems-down-banner .systems-down-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #ef4444;
+    flex-shrink: 0;
+}
+
+/* ── Docked CTAs (above #input-area) ──────────────────────────────── */
+#cta-dock {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+    border-top: 1px solid var(--vscode-panel-border, rgba(255,255,255,0.08));
+    background: var(--vscode-sideBar-background, transparent);
+}
+#cta-dock.hidden {
+    display: none;
+}
+.nw-cta-dock-btn:active {
+    transform: scale(0.98);
 }
