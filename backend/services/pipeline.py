@@ -97,17 +97,20 @@ async def _emit_suggested_actions(session: Session) -> None:
             if aid and title and aid not in slug_to_title:
                 slug_to_title[aid] = title
 
-    def _label_for_slug(slug: str, prefix: str, max_chars: int = 50) -> str:
+    def _label_for_slug(slug: str, prefix: str, fallback: str, max_chars: int = 50) -> str:
+        # Prefer a resolved human title. NEVER fall back to the raw slug —
+        # slug names like `alignui_a_method_2401_12345` read as gibberish.
+        # When no title resolves, use the generic `fallback` label.
         title = slug_to_title.get(slug, "").strip()
         if title:
             short = title if len(title) <= max_chars else title[: max_chars - 1] + "…"
             return f"{prefix} {short}"
-        return f"{prefix} {slug[:40]}"
+        return fallback
 
     # 1. instructions.md — the master plan, always top
     if state.get("instructions_md"):
         actions.append({
-            "label": "Open instructions.md",
+            "label": "View the experimental plan",
             "path": ".noteweave/instructions.md",
             "hint": "Master experimental plan",
         })
@@ -117,7 +120,7 @@ async def _emit_suggested_actions(session: Session) -> None:
     #    off the cap. Always written by exploration's _save_stage_context.
     if state.get("papers") or state.get("found_papers") or state.get("analyses"):
         actions.append({
-            "label": "📓 Open report",
+            "label": "Open report",
             "path": ".noteweave/context_exploration.md",
             "hint": "Exploration summary for this turn",
         })
@@ -126,7 +129,7 @@ async def _emit_suggested_actions(session: Session) -> None:
     #    analyses ran (lets the user pick more papers to dig into).
     if state.get("papers") or state.get("found_papers"):
         actions.append({
-            "label": "🔎 View all papers",
+            "label": "View all papers",
             "path": ".noteweave/papers_found.md",
             "hint": "Full list of papers from this search (with abstracts)",
         })
@@ -139,7 +142,7 @@ async def _emit_suggested_actions(session: Session) -> None:
         for slug in analyses.keys():
             analysed_slugs.add(slug)
             actions.append({
-                "label": _label_for_slug(slug, "📄 Analysis:"),
+                "label": _label_for_slug(slug, "Read analysis:", "Read the paper analysis"),
                 "path": f".noteweave/papers/{slug}/analysis.md",
                 "hint": "Deep E3 critique for this paper",
             })
@@ -154,7 +157,7 @@ async def _emit_suggested_actions(session: Session) -> None:
             if slug in analysed_slugs:
                 continue
             actions.append({
-                "label": _label_for_slug(slug, "📑 PDF:"),
+                "label": _label_for_slug(slug, "Open paper:", "Open the downloaded paper"),
                 "path": f".noteweave/papers/{slug}/paper.pdf",
                 "hint": "Downloaded paper PDF",
             })

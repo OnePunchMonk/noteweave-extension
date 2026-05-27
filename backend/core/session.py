@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from abc import ABC, abstractmethod
 
@@ -241,7 +242,45 @@ class RedisSession(BaseSession):
 
     async def send_stream(self, agent: str, text: str) -> None:
         self.store.update_runtime(status="running", current_agent=agent)
-        self._publish({"type": "stream", "agent": agent, "text": text})
+        self._publish({"type": "stream", "agent": agent, "text": self._scope_paths_in_text(text)})
+
+    # Match unscoped `.noteweave/<rest>` paths the LLM writes in prose, e.g.
+    # `.noteweave/papers/<slug>/analysis.md` or `.noteweave/instructions.md`.
+    # Captures an optional leading `./`. Stops at whitespace, backtick, or
+    # closing paren/bracket so we don't swallow trailing markdown.
+    _NOTEWEAVE_PATH_RE = re.compile(r"(?<![\w/])(\./)?\.noteweave/[^\s`)\]}>,]+")
+
+    def _scope_paths_in_text(self, text: str) -> str:
+        """Rewrite any unscoped `.noteweave/...` path the agent mentions in
+        its prose to the session-scoped physical location, so click-to-open
+        in the FE resolves to the real file.
+
+        The agent's prompt uses logical paths (`.noteweave/papers/<slug>/
+        analysis.md`) but the actual write landed at
+        `.noteweave/sessions/<sid>/papers/<slug>/analysis.md` (see
+        send_action's scoping). Without this rewrite the prose path 404s on
+        click and the FE existence-check renders it as plain code, not a
+        clickable pill. Idempotent: session_scoped_path no-ops on already-
+        scoped paths and on never-scope paths (memory.md, chats/).
+        """
+        if not text or ".noteweave/" not in text:
+            return text
+        from utils.session_paths import session_scoped_path
+
+        def _repl(m: "re.Match[str]") -> str:
+            raw = m.group(0)
+            # Strip leading ./ for the scoper, re-attach after.
+            lead = ""
+            logical = raw
+            if logical.startswith("./"):
+                lead, logical = "./", logical[2:]
+            scoped = session_scoped_path(logical, self.session_id)
+            return lead + scoped
+
+        try:
+            return self._NOTEWEAVE_PATH_RE.sub(_repl, text)
+        except Exception:
+            return text
 
     async def send_suggested_actions(self, agent: str, actions: list[dict]) -> None:
         """Emit a row of CTA buttons.
@@ -566,23 +605,30 @@ class RedisSession(BaseSession):
             return s if len(s) <= n else s[: n - 1] + "…"
 
         if path.endswith("instructions.md"):
-            return "📋 View the experimental plan"
+            return "View the experimental plan"
         if path.endswith("deep-analysis.md") and "/papers/" not in path:
-            return "🧪 Open the combined analysis of all papers"
+            return "Open the combined analysis of all papers"
         if "/papers/" in path and path.endswith("/analysis.md"):
             slug = path.rsplit("/papers/", 1)[-1].split("/", 1)[0]
             t = _title_for_slug(slug)
-            return f"📄 Read analysis: {_shorten(t)}" if t else "📄 Read the paper analysis"
+            return f"Read analysis: {_shorten(t)}" if t else "Read the paper analysis"
         if "/papers/" in path and path.endswith("/paper.pdf"):
             slug = path.rsplit("/papers/", 1)[-1].split("/", 1)[0]
             t = _title_for_slug(slug)
-            return f"📑 Open paper: {_shorten(t)}" if t else "📑 Open the downloaded paper"
+            return f"Open paper: {_shorten(t)}" if t else "Open the downloaded paper"
         if path.endswith("papers_found.md"):
-            return "🔎 View all papers"
+            return "View all papers"
         if path.endswith("context_exploration.md"):
-            return "📓 Open report"
-        from pathlib import PurePath
-        return f"📎 Open {PurePath(path).name}"
+            return "Open report"
+        # Fallback for any other workspace file. NEVER show the raw
+        # filename — slug-based names like
+        # `alignui_a_method_2401_12345.md` read as gibberish to users.
+        # Use a clean human label derived from the file type instead.
+        if path.endswith(".md"):
+            return "Open document"
+        if path.endswith(".pdf"):
+            return "Open PDF"
+        return "Open file"
 
     async def wait_user_answer(self, timeout: float = 0) -> str:
         logger.debug("[worker:%s] Waiting for user answer (timeout=%s)",

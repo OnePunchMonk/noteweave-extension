@@ -994,6 +994,7 @@ async def _run_deep_analysis_for_paper(
     session, agent_name: str, title: str,
     text: str = "", domain: str = "auto", pill: str = "",
     suppress_token_stream: bool = False,
+    defer_write: bool = False,
 ) -> str:
     """Run E3 on a single paper. Emits paper_progress events and writes
     .noteweave/papers/<slug>/analysis.md. Returns the review text.
@@ -1095,6 +1096,14 @@ async def _run_deep_analysis_for_paper(
     session.state["analyses"] = analyses
 
     md_path = f".noteweave/papers/{slug}/analysis.md"
+
+    # Batch mode defers the write so the caller can emit write_file + CTA
+    # sequentially per paper (write → CTA → write → CTA). Doing the writes
+    # inside the concurrent gather would interleave N of them into a single
+    # workspace-files dropdown, which the user can't tell apart.
+    if defer_write:
+        return review_text
+
     try:
         await session.send_action(agent_name, "write_file", {
             "path": md_path,
@@ -1228,6 +1237,7 @@ def deep_analysis_batch_tool(agent_name: str) -> Tool:
                     session, agent_name, title=t,
                     pill=pill, domain=domain,
                     suppress_token_stream=True,
+                    defer_write=True,
                 ),
                 name=f"e3:{t[:40]}",
             )
@@ -1236,6 +1246,8 @@ def deep_analysis_batch_tool(agent_name: str) -> Tool:
 
         # return_exceptions=True so one failed paper doesn't kill the others.
         results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        from services.search.models import PaperRecord
 
         ok_titles: list[str] = []
         failed: list[tuple[str, str]] = []
@@ -1246,6 +1258,43 @@ def deep_analysis_batch_tool(agent_name: str) -> Tool:
                 failed.append((title, result))
             else:
                 ok_titles.append(title)
+                # Sequential write → CTA per paper so the FE renders the
+                # pair together: [Workspace files dropdown] then
+                # [Read paper analysis CTA], repeated per paper. We emit the
+                # CTA EXPLICITLY here (not via the 3s debounced inline-CTA
+                # path) — the debounce batched all 3 CTAs to fire at once
+                # ~3s after the writes, which detached them from their
+                # dropdowns. Marking the path as already-emitted suppresses
+                # the debounced duplicate.
+                slug = PaperRecord.slug_from_title(title)
+                md_path = f".noteweave/papers/{slug}/analysis.md"
+                review_text = result if isinstance(result, str) else ""
+                try:
+                    await session.send_action(agent_name, "write_file", {
+                        "path": md_path,
+                        "content": f"# Analysis: {title}\n\n{review_text}",
+                    })
+                    await session.wait_observation("write_file", timeout=10)
+                except Exception:
+                    pass
+                await session.send_paper_progress(
+                    slug=slug, title=title, phase="done", percent=100, md_path=md_path,
+                )
+                # Immediate, paired CTA (no debounce). Suppress the debounced
+                # emitter for this path so it doesn't double-fire later.
+                try:
+                    scoped = session._fe_scoped_path(md_path)
+                    if not hasattr(session, "_inline_cta_emitted"):
+                        session._inline_cta_emitted = set()
+                    session._inline_cta_emitted.add(scoped)
+                    label = f"Read analysis: {title}" if title else "Read the paper analysis"
+                    await session.send_suggested_actions("inline", [{
+                        "label": label,
+                        "path": md_path,
+                        "hint": md_path,
+                    }])
+                except Exception:
+                    logger.warning("per-paper CTA emit failed for %s", title, exc_info=True)
 
         # Compose a terse summary observation. Per-paper details are in the
         # written .md files — agent shouldn't echo them; user sees the tray.
