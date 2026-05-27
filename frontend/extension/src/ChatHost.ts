@@ -2149,12 +2149,6 @@ export class ChatHost {
       <div id="paper-tray-list" class="paper-tray-list"></div>
     </div>
 
-    <!-- CTA dock: mirrors the suggested-action buttons emitted during
-         this turn so the user can still find them after the chat
-         scrolls. Lives directly above the composer; cleared whenever a
-         new user message is sent. -->
-    <div id="cta-dock" class="hidden" aria-label="Quick actions"></div>
-
     <!-- Input area (composer) -->
     <div id="input-area">
       <div id="file-chips" class="hidden"></div>

@@ -5738,27 +5738,52 @@ html[data-vscode-theme-kind="vscode-light"] button.nw-file-pill:not(.nw-cmd-pill
 
 /* ── No-workspace state ─────────────────────────────────────────────── */
 /* Hide composer entirely — there's nothing the user can type until a
-   workspace is open. Footer button replaces it. */
+   workspace is open. The centered open-folder card is the only CTA. */
 body.nw-no-workspace #input-area,
 body.nw-no-workspace #ctx-meter-wrap,
 body.nw-no-workspace #file-chips {
     display: none !important;
 }
-#no-workspace-footer {
-    position: sticky;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
-    background: var(--vscode-sideBar-background, #1e1e1e);
-    border-top: 1px solid var(--overlay-faint, rgba(255,255,255,0.08));
+
+/* Centered open-folder card (no-workspace empty state). */
+.nw-open-folder-card {
     display: flex;
-    justify-content: center;
-    z-index: 5;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    margin-top: 26px;
+    padding: 22px 26px;
+    border-radius: 12px;
+    background: var(--btn-selected-bg, rgba(255,255,255,0.04));
+    border: 1px solid var(--border, rgba(255,255,255,0.08));
+    max-width: 300px;
 }
-#no-workspace-footer .restart-action-primary {
-    min-width: 200px;
+.nw-open-folder-icon {
+    color: var(--muted, #aaa);
+    display: flex;
 }
+.nw-open-folder-text {
+    text-align: center;
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--muted, #aaa);
+}
+.nw-open-folder-btn {
+    margin-top: 4px;
+    padding: 8px 22px;
+    border: none;
+    border-radius: 6px;
+    background: #9b4848;
+    color: #fff;
+    font-family: var(--font);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.12s;
+}
+.nw-open-folder-btn:hover { background: #b35555; }
+.nw-open-folder-btn:active { transform: scale(0.98); }
 
 /* ── Systems-down banner (replaces "Checking…" status pill) ─────────── */
 #systems-down-banner {
@@ -5783,18 +5808,3 @@ body.nw-no-workspace #file-chips {
     flex-shrink: 0;
 }
 
-/* ── Docked CTAs (above #input-area) ──────────────────────────────── */
-#cta-dock {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 10px 12px;
-    border-top: 1px solid var(--vscode-panel-border, rgba(255,255,255,0.08));
-    background: var(--vscode-sideBar-background, transparent);
-}
-#cta-dock.hidden {
-    display: none;
-}
-.nw-cta-dock-btn:active {
-    transform: scale(0.98);
-}

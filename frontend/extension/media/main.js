@@ -1036,7 +1036,6 @@
         viewingHistory = !continuable;
         messagesEl.innerHTML = '';
         _resetToolStreamBundleRef();
-        _clearCtaDock();
 
         // Banner
         const banner = document.createElement('div');
@@ -1140,7 +1139,6 @@
         // papers" buttons that point at a long-since-deleted session.
         clearCtxMeter();
         clearPaperTray();
-        _clearCtaDock();
         _currentGroup = _currentGroupContent = _currentSwitchRow = null;
         vscode.postMessage({ type: 'new_session' });
     }
@@ -1840,9 +1838,6 @@
         _currentPlanBlock = null;
         _currentPlanItems = [];
 
-        // Wipe the docked CTAs — they belong to the PREVIOUS turn. Inline
-        // CTAs higher up in chat stay; only the docked mirror clears.
-        _clearCtaDock();
 
         // If agent asked ask_user, route as answer
         if (_waitingForAnswer) {
@@ -1998,7 +1993,6 @@
                     currentSessionMsgs = [];
                     clearPaperTray();
                     clearCtxMeter();
-                    _clearCtaDock();
                     inputEl.focus();
                     return;
                 }
@@ -2106,7 +2100,6 @@
                 _lastAskUserQuestion = '';
                 clearPaperTray();
                 clearCtxMeter();
-                _clearCtaDock();
                 break;
 
             case 'restore_end':
@@ -2523,6 +2516,13 @@
                 _allFiles = msg.files || [];
                 _rebuildFileIndex();
                 renderFilePickerList(fileSearchInput.value);
+                // The index may have just learned about files written
+                // server-side mid-turn (analysis.md, instructions.md, etc.).
+                // Any path the agent mentioned in prose BEFORE this refresh
+                // rendered as plain <code> because the existence check
+                // failed. Now that we know they exist, upgrade them to
+                // clickable file pills.
+                _upgradeKnownPathCodeSpans();
                 break;
 
             case 'file_context': {
@@ -2674,6 +2674,12 @@
                 if (_currentGroup) { _currentGroup.classList.add('done'); }
                 _currentSwitchRow && _currentSwitchRow.classList.remove('streaming');
                 _currentGroup = _currentGroupContent = _currentSwitchRow = null;
+                // Turn finished — pull a fresh workspace index. The host
+                // replies with files_list, which runs
+                // _upgradeKnownPathCodeSpans to linkify any paths the agent
+                // named in its final reply that landed server-side just
+                // before the prose rendered (analysis.md, instructions.md…).
+                vscode.postMessage({ type: 'list_files_request' });
                 // Save session to history
                 const firstUser = currentSessionMsgs.find(m => m.type === 'user');
                 recordSession(firstUser ? firstUser.text.slice(0, 80) : 'Session');
@@ -3082,9 +3088,34 @@
         finalizeStream();
         _sealToolStreamBundle();
 
+        // Intro line above the CTA buttons. Phrasing adapts to what the
+        // buttons actually point at so it reads naturally:
+        //   - analysis present  → "I've prepared an analysis for you."
+        //   - papers list        → "Here's what I found for you."
+        //   - report/plan/other  → "Here's what I put together for you."
+        const _labels = actions.map((a) => (a && a.label ? String(a.label).toLowerCase() : '')).join(' ');
+        let _introText;
+        if (_labels.includes('analysis')) {
+            _introText = "I've prepared an analysis for you.";
+        } else if (_labels.includes('papers') || _labels.includes('paper')) {
+            _introText = "Here's what I found for you.";
+        } else {
+            _introText = "Here's what I put together for you.";
+        }
+        const intro = document.createElement('div');
+        intro.className = 'nw-suggested-actions-intro';
+        intro.textContent = _introText;
+        // 16px left margin matches .tool-block / .nw-tool-stream-bundle so
+        // the intro line, the CTA buttons, and the workspace-files dropdown
+        // all share the same left edge.
+        intro.style.cssText = 'margin:14px 16px 6px 16px;font-size:13px;color:var(--muted,#aaa);font-family:inherit;';
+        _groupAppend(intro);
+
         const wrap = document.createElement('div');
         wrap.className = 'nw-suggested-actions';
-        wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;margin:10px 0 14px 0;padding:10px 0;border-top:1px solid var(--vscode-panel-border,#3c3c3c);';
+        // Left margin matches the intro + tool bundle (16px) so buttons
+        // line up flush with the workspace-files dropdown above/below them.
+        wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;margin:0 16px 14px 16px;padding:0;';
 
         // Lucide `corner-up-left` icon — single icon used on every CTA
         // button. Replaces the prior external-link arrow.
@@ -3139,81 +3170,10 @@
                 sendMessage();
             });
             wrap.appendChild(btn);
-            // Mirror this button into the docked CTA strip above the
-            // composer, so the user can still trigger the action after
-            // the chat scrolls past it.
-            _appendCtaToDock(a);
         });
 
         _groupAppend(wrap);
         scrollBottom();
-    }
-
-    // ── Docked CTA strip (mirrors appendSuggestedActions) ───────────────
-    // Renders the SAME action buttons above the input composer so users
-    // who scroll past the inline pills still see them. Lives in #cta-dock
-    // (declared in ChatHost.ts above #input-area). Cleared on each new
-    // user message; can accumulate across multiple suggested_actions
-    // events within a single turn (e.g. papers_found.md CTA + analysis
-    // CTAs from a multi-paper deep_analysis_batch).
-
-    function _ensureCtaDock() {
-        return document.getElementById('cta-dock');
-    }
-
-    function _clearCtaDock() {
-        const dock = _ensureCtaDock();
-        if (!dock) return;
-        dock.innerHTML = '';
-        dock.classList.add('hidden');
-    }
-
-    // Cap so a long research session doesn't accumulate 20+ pills.
-    // Keep the most recent N — older ones are still discoverable inline
-    // up in the chat history.
-    const _CTA_DOCK_MAX = 6;
-
-    function _appendCtaToDock(a) {
-        const dock = _ensureCtaDock();
-        if (!dock || !a || !a.label) return;
-        const isFileShortcut = typeof a.path === 'string' && a.path.length > 0;
-        if (!isFileShortcut && !a.command) return;
-        // De-dup: identical (label, path|command) shouldn't appear twice
-        // in the dock. (Inline pills are allowed to repeat — they're
-        // chronological — but the dock is "what's available right now".)
-        const dedupKey = `${a.label}::${a.path || a.command || ''}`;
-        if (dock.querySelector(`[data-cta-key="${CSS.escape(dedupKey)}"]`)) return;
-
-        // Same Lucide corner-up-left icon as the inline buttons.
-        const fileIconSvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>';
-
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'nw-cta-dock-btn';
-        btn.dataset.ctaKey = dedupKey;
-        btn.innerHTML = `${fileIconSvg}<span>${escapeHtml(a.label)}</span>`;
-        if (a.hint) btn.title = a.hint;
-        // Inline style mirrors the primary CTA visual exactly so the docked
-        // copy is visually identical to the inline pill it mirrors.
-        btn.style.cssText = 'display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:6px;border:none;background:#9b4848;color:#fff;cursor:pointer;font-size:13px;font-weight:500;font-family:inherit;transition:background 0.12s, transform 0.08s;';
-        btn.addEventListener('mouseenter', () => { btn.style.background = '#b35555'; });
-        btn.addEventListener('mouseleave', () => { btn.style.background = '#9b4848'; });
-        btn.addEventListener('click', () => {
-            if (isFileShortcut) {
-                vscode.postMessage({ type: 'open_file', path: a.path, lineStart: 1, lineEnd: 1 });
-                return;
-            }
-            // Legacy: command pill — submit as a message.
-            inputEl.value = a.command;
-            sendMessage();
-        });
-        dock.appendChild(btn);
-        dock.classList.remove('hidden');
-        // Enforce cap: drop the oldest buttons until we're within limit.
-        // Oldest = first child; newest = last child.
-        while (dock.children.length > _CTA_DOCK_MAX) {
-            dock.removeChild(dock.firstChild);
-        }
     }
 
     function appendClaudeCodeOffer(filePath) {
@@ -3611,6 +3571,20 @@
         return ['read_file', 'list_files', 'grep_file'].includes(tool);
     }
 
+    // A per-paper artifact write (analysis.md or the paper PDF) — each one
+    // gets its OWN workspace-files dropdown so a multi-paper deep_analysis
+    // shows "[dropdown: paper 1 analysis] → [CTA] → [dropdown: paper 2
+    // analysis] → [CTA]" rather than collapsing all writes into one group.
+    function _isPerPaperArtifactWrite(tool, argsJson) {
+        if (tool !== 'write_file' && tool !== 'write_file_binary') { return false; }
+        try {
+            const p = (JSON.parse(argsJson || '{}').path || '').toLowerCase();
+            return p.includes('/papers/') && (p.endsWith('/analysis.md') || p.endsWith('/paper.pdf'));
+        } catch (_) {
+            return false;
+        }
+    }
+
     function _sealToolStreamBundle() {
         if (_openToolStreamBundle && _openToolStreamBundle.isConnected) {
             _openToolStreamBundle.classList.remove('nw-tool-stream-bundle--open');
@@ -3973,6 +3947,32 @@
         const safe = String(cmd || '').trim() || 'command';
         const display = safe.length > 60 ? safe.slice(0, 57) + '…' : safe;
         return `<span class="nw-file-pill nw-cmd-pill">${_TERMINAL_ICON_SVG}<span class="nw-file-pill-path">${escapeHtml(display)}</span></span>`;
+    }
+
+    // Re-scan already-rendered prose for plain <code> spans that hold a
+    // file path which is NOW a known workspace file, and upgrade them to
+    // clickable file pills. Runs whenever a fresh files_list arrives —
+    // closes the race where the agent's final reply renders before the
+    // index learns about files written server-side earlier in the turn.
+    // Only upgrades; never downgrades a real pill, never touches code
+    // that isn't a known file (so non-path inline code stays as <code>).
+    function _upgradeKnownPathCodeSpans() {
+        if (!messagesEl || _filesByPath.size === 0) { return; }
+        const codes = messagesEl.querySelectorAll('code');
+        codes.forEach((code) => {
+            // Skip code already inside a pill/anchor, and multi-token code.
+            if (code.closest('.nw-file-pill') || code.closest('a')) { return; }
+            const raw = (code.textContent || '').trim();
+            if (!raw || /\s/.test(raw)) { return; }
+            if (!looksLikeClickableFilePath(raw)) { return; }  // includes the existence check
+            const pathForOpen = normalizeLooseFilePath(raw);
+            if (!_isKnownWorkspaceFile(pathForOpen)) { return; }
+            // Replace the <code> node with a clickable file pill.
+            const tmp = document.createElement('span');
+            tmp.innerHTML = _filePillHtml(pathForOpen, true, true);
+            const pill = tmp.firstChild;
+            if (pill) { code.replaceWith(pill); }
+        });
     }
 
     function _toolPathFromArgs(tool, argsJson) {
@@ -4529,16 +4529,37 @@
         block.innerHTML = `<div class="nw-tool-row">${_renderToolActionRow(tool, argsJson, 'active')}</div>`;
 
         if (_isWorkspaceFileStreamTool(tool, argsJson)) {
+            // Per-paper artifact writes (analysis.md, paper.pdf) get their
+            // OWN dropdown — never batched with the previous paper's. The
+            // backend emits them write→CTA→write→CTA, and the user expects
+            // each "Workspace files" group to map to exactly one paper.
+            // Other workspace tools (reads, lists, papers_found.md) still
+            // accumulate into a shared bundle as before.
+            const isStandalonePaperWrite = _isPerPaperArtifactWrite(tool, argsJson);
             let rowsHost = null;
-            if (_openToolStreamBundle && _openToolStreamBundle.isConnected) {
+            if (!isStandalonePaperWrite && _openToolStreamBundle && _openToolStreamBundle.isConnected) {
                 rowsHost = _openToolStreamBundle.querySelector('.nw-tool-stream-bundle-rows');
             }
             if (!rowsHost) {
                 _sealToolStreamBundle();
                 const bundle = _createToolStreamBundleShell();
                 _groupAppend(bundle);
-                _openToolStreamBundle = bundle;
                 rowsHost = bundle.querySelector('.nw-tool-stream-bundle-rows');
+                // A standalone paper-write bundle isn't kept "open" for the
+                // next tool to join — seal it conceptually by NOT tracking
+                // it as the active bundle. The next paper write makes its
+                // own fresh bundle.
+                _openToolStreamBundle = isStandalonePaperWrite ? null : bundle;
+                if (isStandalonePaperWrite) {
+                    // Still need a host ref for this single row.
+                    rowsHost = bundle.querySelector('.nw-tool-stream-bundle-rows');
+                    rowsHost.appendChild(block);
+                    _updateToolStreamBundleCount(bundle);
+                    _lastToolBlock = block;
+                    _startVerbRotation(block, tool);
+                    scrollBottom();
+                    return;
+                }
             }
             rowsHost.appendChild(block);
             _updateToolStreamBundleCount(_openToolStreamBundle);
@@ -4725,33 +4746,35 @@
     // posts to the host for the native folder picker.
     function appendNoWorkspaceMessage(text) {
         resetNoteweaveEventDedup();
-        document.getElementById('no-workspace-banner')?.remove();
         document.getElementById('no-workspace-footer')?.remove();
-        // Gate the rest of the UI: hides the chat composer via CSS
-        // (input-area is empty without a workspace anyway — no point
-        // teasing the user with a disabled input).
+        // Gate the rest of the UI: hides the chat composer via CSS — there's
+        // nothing to type until a folder is open.
         document.body.classList.add('nw-no-workspace');
 
-        const banner = document.createElement('div');
-        banner.id = 'no-workspace-banner';
-        banner.className = 'restart-banner';
-        banner.innerHTML = `
-            <div class="restart-title">Open Workspace</div>
-            <div class="restart-sub">Select a folder to begin coding.</div>`;
-        messagesEl.appendChild(banner);
-
-        // Docked bottom CTA — replaces the composer slot. Same button
-        // payload as before (posts 'open_folder' to the extension host).
-        const footer = document.createElement('div');
-        footer.id = 'no-workspace-footer';
-        footer.innerHTML = `<button type="button" class="restart-action-primary" id="btn-workspace-open">Open folder</button>`;
-        document.body.appendChild(footer);
+        // Render the full centered welcome state: logo + greeting (if signed
+        // in) + a centered card prompting the user to open a folder. Matches
+        // the design mock. The folder-open card replaces the old bottom-
+        // docked bar so the empty state reads as a clear single CTA.
+        const src = _welcomeLogoSrc || '';
+        const greeting = _userName
+            ? `<div class="welcome-greeting">Welcome, ${escapeHtml(_firstName(_userName))}!</div>`
+            : '';
+        const folderIcon = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
+        messagesEl.innerHTML = `
+          <div id="welcome-screen" class="nw-no-workspace-welcome">
+            <img class="welcome-logo" src="${src}" alt="Noteweave" />
+            ${greeting}
+            <div class="nw-open-folder-card">
+              <div class="nw-open-folder-icon">${folderIcon}</div>
+              <div class="nw-open-folder-text">Select or open a folder to<br>begin your research</div>
+              <button type="button" class="nw-open-folder-btn" id="btn-workspace-open">Open Folder</button>
+            </div>
+          </div>`;
         document.getElementById('btn-workspace-open')?.addEventListener('click', () => {
             try { vscode.postMessage({ type: 'open_folder' }); } catch (e) { console.warn('[NW] open_folder post failed', e); }
         });
 
         _pushSessionMsg({ type: 'system', text: text || 'No workspace open.' });
-        scrollBottom();
     }
 
     // Canonical user-facing message for any backend/api failure. Mirrors
