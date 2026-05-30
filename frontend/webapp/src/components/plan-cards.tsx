@@ -356,6 +356,12 @@ export function PlanCards({ currentPlan, onUpgraded, effectiveCountry }: Props) 
           </div>
         </div>
 
+        {slug !== "enterprise" && (
+          <div className="mt-1 text-xs font-medium text-emerald-600">
+            {slug === "free" ? "14-day free trial included" : "Includes 14-day free trial"}
+          </div>
+        )}
+
         <ul className="mt-4 flex-1 space-y-1.5 text-sm text-neutral-600">
           {p.features.map((f) => (
             <li key={f} className="flex items-start gap-2">

@@ -163,8 +163,10 @@ async def signup(req: SignupRequest, request: Request):
         await conn.execute(
             """INSERT INTO users (id, email, password_hash, name, auth_provider,
                                   email_code, email_code_expires, plan, tokens_used,
-                                  tokens_limit, country)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)""",
+                                  tokens_limit, country,
+                                  sub_status, trial_started_at, trial_ends_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+                       'trialing', now(), now() + INTERVAL '14 days')""",
             uuid.UUID(str(uuid.uuid4())), req.email, pw_hash, req.name, "email",
             code, code_expires, "free", 0, 220_000, country,
         )
@@ -376,8 +378,10 @@ async def google_auth(req: GoogleAuthRequest, request: Request):
                 """INSERT INTO users (id, email, google_id, name, avatar_url,
                                       auth_provider, email_verified, plan,
                                       tokens_used, tokens_limit,
-                                      claimed_org, organization, org_verified, country)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                                      claimed_org, organization, org_verified, country,
+                                      sub_status, trial_started_at, trial_ends_at)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                           'trialing', now(), now() + INTERVAL '14 days')
                    RETURNING *""",
                 uuid.UUID(user_id), info["email"], info["google_id"], info["name"],
                 info["avatar_url"], "google", True, "free", 0, 220_000,

@@ -139,7 +139,7 @@
     var isPopular = slug === 'pro';
     var ctaLabel =
       slug === 'enterprise' ? 'Contact sales' :
-      slug === 'free' ? 'Start free' :
+      slug === 'free' ? 'Start 14-day free trial' :
       'Get started';
 
     // CTA variant per tier — maps to the site-wide button language:
@@ -157,11 +157,17 @@
       return '<li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg><span>' + escapeHtml(f) + '</span></li>';
     }).join('');
 
+    var trialSubtitle =
+      (slug === 'pro' || slug === 'premium')
+        ? '<p class="plan-trial">Includes 14-day free trial</p>'
+        : '';
+
     return (
       '<div class="plan-card' + (isPopular ? ' is-popular' : '') + '" data-slug="' + slug + '">' +
         (isPopular ? '<span class="plan-badge is-popular">Most popular</span>' : '') +
         '<h3 class="plan-name">' + escapeHtml(plan.name) + '</h3>' +
         '<p class="plan-price"><strong>' + fmtPrice(plan) + '</strong></p>' +
+        trialSubtitle +
         '<ul class="plan-features">' + featuresHtml + '</ul>' +
         '<button type="button" class="plan-cta ' + ctaVariant + '" data-action-slug="' + slug + '">' +
           escapeHtml(ctaLabel) +
