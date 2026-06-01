@@ -43,6 +43,8 @@ from routes.extension_meta import router as extension_meta_router
 from routes.cli_meta import router as cli_meta_router
 from routes.teams import router as teams_router
 from routes.billing import router as billing_router
+from routes.workspaces import router as workspaces_router
+from routes.assets import router as assets_router
 
 
 @asynccontextmanager
@@ -140,6 +142,8 @@ app.include_router(extension_meta_router)
 app.include_router(cli_meta_router)
 app.include_router(teams_router)
 app.include_router(billing_router)
+app.include_router(workspaces_router)
+app.include_router(assets_router)
 
 
 # ── Worker management ────────────────────────────────────────────────────────

@@ -69,6 +69,11 @@ def user_last_seen_key(user_id: str) -> str:
     return f"user:{user_id}:last_seen"
 
 
+def user_sessions_key(user_id: str) -> str:
+    """Sorted set of session IDs for a user. Score = creation unix timestamp."""
+    return f"user:{user_id}:sessions"
+
+
 def user_active_hosts_key(user_id: str) -> str:
     """Per-user sorted set of currently-active IDE hosts.
 
@@ -236,6 +241,10 @@ class SyncSessionStore:
                 _flush_assistant()
                 turns.append({"role": "user", "content": msg.get("text", "")})
             elif t == "stream" and msg.get("text"):
+                # Skip informational streams (paper lists, work-done dumps)
+                # flagged history_exclude — they flood the next turn's context.
+                if msg.get("_history_exclude"):
+                    continue
                 pending_stream += msg["text"]
             elif t == "thought" and msg.get("text"):
                 pending_thought += msg["text"]
@@ -377,14 +386,23 @@ class AsyncSessionStore:
         self.session_id = session_id
 
     async def initialize_session(self, user: dict, workspace_path: str, workspace_summary: str) -> None:
+        from datetime import datetime, timezone
+        now_unix = datetime.now(timezone.utc).timestamp()
         await self.redis.hset(state_key(self.session_id), mapping={
             "user_id": user.get("user_id", ""),
             "email": user.get("email", ""),
             "plan": user.get("plan", "free"),
             "workspace_path": workspace_path,
             "workspace_summary": workspace_summary,
+            "created_at": str(int(now_unix)),
         })
         await self.redis.expire(state_key(self.session_id), SESSION_TTL)
+        # Register in the per-user sessions sorted set so the webapp can list chats.
+        user_id = user.get("user_id", "")
+        if user_id:
+            skey = user_sessions_key(user_id)
+            await self.redis.zadd(skey, {self.session_id: now_unix})
+            await self.redis.expire(skey, SESSION_TTL * 30)  # keep 30 days
         await self.mark_client_connected()
         if not await self.redis.exists(runtime_key(self.session_id)):
             await self.redis.hset(runtime_key(self.session_id), mapping=default_runtime())
@@ -440,6 +458,43 @@ class AsyncSessionStore:
         await redis_client.zremrangebyscore(hkey, "-inf", f"({cutoff}")
         members = await redis_client.zrange(hkey, 0, -1)
         return [m if isinstance(m, str) else m.decode() for m in members]
+
+    @staticmethod
+    async def list_user_sessions(redis_client, user_id: str, *, limit: int = 50) -> list[dict]:
+        """Return the most-recent `limit` sessions for a user, newest first.
+
+        Each entry has: session_id, title, created_at (unix int), status,
+        current_agent, pipeline_active (bool).
+        """
+        if not user_id:
+            return []
+        skey = user_sessions_key(user_id)
+        # Newest first: zrevrange returns highest scores first.
+        session_ids = await redis_client.zrevrange(skey, 0, limit - 1)
+        result = []
+        for sid_raw in session_ids:
+            sid = sid_raw if isinstance(sid_raw, str) else sid_raw.decode()
+            runtime_raw = await redis_client.hgetall(runtime_key(sid))
+            if not runtime_raw:
+                continue
+            runtime = {
+                (k if isinstance(k, str) else k.decode()): (v if isinstance(v, str) else v.decode())
+                for k, v in runtime_raw.items()
+            }
+            state_raw = await redis_client.hgetall(state_key(sid))
+            state = {
+                (k if isinstance(k, str) else k.decode()): (v if isinstance(v, str) else v.decode())
+                for k, v in (state_raw or {}).items()
+            }
+            result.append({
+                "session_id": sid,
+                "title": runtime.get("title", ""),
+                "status": runtime.get("status", ""),
+                "current_agent": runtime.get("current_agent", ""),
+                "pipeline_active": runtime.get("status") in ("running", "connected"),
+                "created_at": int(state.get("created_at", 0)),
+            })
+        return result
 
     async def set_workspace_meta(self, workspace_path: str | None = None, workspace_summary: str | None = None) -> None:
         mapping: dict[str, str] = {}

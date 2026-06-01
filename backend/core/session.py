@@ -240,9 +240,15 @@ class RedisSession(BaseSession):
         self._publish({"type": "action", "agent": agent, "tool": tool, "args": args})
 
 
-    async def send_stream(self, agent: str, text: str) -> None:
+    async def send_stream(self, agent: str, text: str, history_exclude: bool = False) -> None:
         self.store.update_runtime(status="running", current_agent=agent)
-        self._publish({"type": "stream", "agent": agent, "text": self._scope_paths_in_text(text)})
+        msg = {"type": "stream", "agent": agent, "text": self._scope_paths_in_text(text)}
+        # history_exclude: informational streams (paper lists, work-done dumps)
+        # that should display live but NOT be replayed as assistant context on
+        # the next turn — otherwise the model regurgitates them verbatim.
+        if history_exclude:
+            msg["_history_exclude"] = True
+        self._publish(msg)
 
     # Match unscoped `.noteweave/<rest>` paths the LLM writes in prose, e.g.
     # `.noteweave/papers/<slug>/analysis.md` or `.noteweave/instructions.md`.
@@ -265,6 +271,29 @@ class RedisSession(BaseSession):
         """
         if not text or ".noteweave/" not in text:
             return text
+
+        # Webapp clients have no filesystem — `.noteweave/...` paths are
+        # meaningless internal session paths there. Replace them with friendly
+        # names so the agent's prose reads cleanly (and never leaks
+        # `.noteweave/sessions/<sid>/...` garbage into the chat or into the
+        # next turn's history context).
+        if getattr(self, "_host_app", None) == "NoteweaveWebApp":
+            def _friendly(m: "re.Match[str]") -> str:
+                raw = m.group(0).lower()
+                if "papers_found" in raw:        return "the paper list"
+                if "instructions.md" in raw:     return "the experimental plan"
+                if "deep-analysis" in raw or "deep_analysis" in raw: return "the analysis"
+                if "/analysis.md" in raw or "_analysis" in raw:      return "its analysis"
+                if "paper.pdf" in raw:           return "the paper PDF"
+                if "metadata.json" in raw:       return "the metadata"
+                return "the file"
+            try:
+                return self._NOTEWEAVE_PATH_RE.sub(_friendly, text)
+            except Exception:
+                return text
+
+        # Extension clients: rewrite logical paths to session-scoped physical
+        # paths so click-to-open resolves to the real file.
         from utils.session_paths import session_scoped_path
 
         def _repl(m: "re.Match[str]") -> str:
@@ -320,11 +349,15 @@ class RedisSession(BaseSession):
             cleaned.append(entry)
         if not cleaned:
             return
-        self._publish({
-            "type": "suggested_actions",
-            "agent": agent,
-            "actions": cleaned,
-        })
+        # Publish live-only — do NOT buffer in msg_buffer. suggested_actions
+        # are ephemeral CTAs (file shortcuts, command pills). Buffering causes
+        # stale "Found N papers" / "View all papers" buttons to re-appear on
+        # reconnect after the pipeline has already moved on to analysis/writing.
+        import json as _json
+        self.store.redis.publish(
+            f"channel:session:{self.session_id}",
+            _json.dumps({"type": "suggested_actions", "agent": agent, "actions": cleaned}),
+        )
 
     def _fe_scoped_path(self, path: str) -> str:
         """Apply session path-scoping to a path before it leaves for the FE.
@@ -355,14 +388,20 @@ class RedisSession(BaseSession):
         percent: 0-100, monotonic per slug
         md_path: workspace-relative path written when phase=="done"
         """
-        self._publish({
-            "type": "paper_progress",
-            "slug": slug,
-            "title": title,
-            "phase": phase,
-            "percent": int(percent),
-            "md_path": self._fe_scoped_path(md_path),
-        })
+        # Live-only — paper_progress events are ephemeral tray state.
+        # Buffering them causes stale progress bars to re-render on reconnect.
+        import json as _json
+        self.store.redis.publish(
+            f"channel:session:{self.session_id}",
+            _json.dumps({
+                "type": "paper_progress",
+                "slug": slug,
+                "title": title,
+                "phase": phase,
+                "percent": int(percent),
+                "md_path": self._fe_scoped_path(md_path),
+            }),
+        )
 
     async def send_context_usage(
         self, *, tokens_used: int, tokens_limit: int,

@@ -31,7 +31,20 @@ def main():
     get_logger(__name__).info("worker.start", worker_id=worker_id)
 
     s = get_settings()
-    conn = Redis.from_url(s.redis_url)
+    # socket_keepalive prevents NAT/firewall idle-TCP teardowns that kill
+    # idle workers after ~4 hours. The OS sends keepalive probes periodically
+    # so NATs see traffic and keep the connection open.
+    import socket as _socket
+    _keepalive_opts = {}
+    for _attr, _val in [("TCP_KEEPIDLE", 60), ("TCP_KEEPINTVL", 10), ("TCP_KEEPCNT", 3)]:
+        _const = getattr(_socket, _attr, None)
+        if _const is not None:
+            _keepalive_opts[_const] = _val
+    conn = Redis.from_url(
+        s.redis_url,
+        socket_keepalive=True,
+        socket_keepalive_options=_keepalive_opts or None,
+    )
 
     # Queue name: NW_QUEUE overrides. Prod defaults to "noteweave"; local
     # (when NW_LOCAL_WORKERS=1) defaults to "noteweave_local" so it can't

@@ -156,6 +156,18 @@ async def get_my_extension_status(user: dict = Depends(require_auth)):
     }
 
 
+# ── Research IDE Sessions ─────────────────────────────────────────────────────
+
+@router.get("/me/sessions")
+async def list_my_sessions(user: dict = Depends(require_auth), limit: int = Query(50, ge=1, le=200)):
+    """List the most-recent Research IDE chat sessions for the current user."""
+    from core.redis_client import get_redis
+    from core.session_store import AsyncSessionStore
+    redis = await get_redis()
+    sessions = await AsyncSessionStore.list_user_sessions(redis, user["user_id"], limit=limit)
+    return {"sessions": sessions}
+
+
 # ── Update Profile ────────────────────────────────────────────────────────────
 
 class UpdateProfileRequest(BaseModel):

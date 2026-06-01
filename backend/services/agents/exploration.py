@@ -1,245 +1,400 @@
 """
-agents/exploration.py — Exploration ReACT agent.
+agents/exploration.py — Lead Exploration Agent.
 
-Merges the old planner + hypothesis agents into a single agent with granular tools:
-  - ask_user / finalize_brief / search_datasets  (from existing tools)
-  - search_papers / download_and_read / deep_analysis / write_instructions  (new)
+Replaces the old monolithic ExplorationAgent with a parallel sub-agent
+orchestrator inspired by Anthropic's multi-agent research architecture:
 
-The agent decides which tools to use based on the user's query:
-  - Vague query → plan first (ask_user + finalize_brief)
-  - "Find papers on X" → search_papers only
-  - "Understand this paper" → download_and_read + deep_analysis
-  - Full research task → plan → search → download → analyze → write_instructions
+  LeadExplorationAgent
+    ├── [parallel] SearchSubAgent(query_A)
+    ├── [parallel] SearchSubAgent(query_B)
+    ├── [parallel] SearchSubAgent(query_C)
+    │
+    ├── [parallel] AnalyzeSubAgent(papers_batch_1)
+    ├── [parallel] AnalyzeSubAgent(papers_batch_2)
+    │
+    └── WriterSubAgent()   (only when depth != quick_scan)
+
+Each sub-agent gets:
+  - An isolated, minimal context (only what it needs for its phase)
+  - Only the tools for its phase (no 16-tool soup)
+  - A fresh message history (no accumulated cross-phase context)
+
+Session state is the shared memory layer:
+  - found_papers   ← written by SearchSubAgents, read by Lead
+  - paper_texts    ← written by AnalyzeSubAgents (via download_and_read)
+  - analyses       ← written by AnalyzeSubAgents (via deep_analysis_batch)
+  - instructions_md← written by WriterSubAgent
+
+Files on disk (.noteweave/...) are written by tool implementations directly
+and are never summarised or truncated — they live in the user's workspace.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import re
 
 from services.agents.base import ReACTAgent, AgentResult
 from services.agents.prompts.base import EXPLORATION_STATIC
 from services.agents.prompts.utils import exploration_handoff_brief
-from services.tools.common import ask_user_tool
-from services.tools.datasets import search_datasets_tool
-from services.tools.brief import finalize_brief_tool
-from services.tools.exploration_tools import (
-    search_papers_v2_tool,
-    download_and_read_tool,
-    deep_analysis_tool,
-    deep_analysis_batch_tool,
-    write_instructions_tool,
-)
+from services.agents.search_sub import SearchSubAgent
+from services.agents.analyze_sub import AnalyzeSubAgent
+from services.agents.writer_sub import WriterSubAgent
 
 logger = logging.getLogger(__name__)
 
+# Paper reference regex — same as orchestrator's Case A0 check
+_PAPER_REF = re.compile(
+    r"(arxiv\.org/(?:abs|pdf)/|"
+    r"\barxiv:?\s*\d{4}\.\d{4,5}|"
+    r"\bdoi:?\s*10\.\d{4,9}/|"
+    r"\b10\.\d{4,9}/[-._;()/:A-Z0-9a-z]+|"
+    r"\.pdf(\s|$|[?#])|"
+    r"\bpmid:?\s*\d{6,9}|"
+    r"\bpmc:?\s*PMC\d+)",
+    re.IGNORECASE,
+)
+
+# How many papers to send to each AnalyzeSubAgent batch
+_ANALYZE_BATCH_SIZE = 3
+
+
+def _clean_ctx_for_search(session_state: dict) -> dict:
+    """Minimal context for SearchSubAgent — no paper_texts, no analyses."""
+    return {
+        k: v for k, v in session_state.items()
+        if k in (
+            "scope_brief", "current_pill", "preferred_venue",
+            "preferred_providers", "model_overrides",
+            "_last_user_message", "_history_summary",
+        )
+    }
+
+
+def _clean_ctx_for_analyze(session_state: dict) -> dict:
+    """Context for AnalyzeSubAgent — needs found_papers + paper_texts for lookup."""
+    return {
+        k: v for k, v in session_state.items()
+        if k in (
+            "scope_brief", "current_pill", "found_papers",
+            "paper_texts", "model_overrides",
+            "_last_user_message", "_history_summary",
+        )
+    }
+
+
+def _clean_ctx_for_writer(session_state: dict) -> dict:
+    """Context for WriterSubAgent — needs analyses + brief, NOT paper_texts."""
+    return {
+        k: v for k, v in session_state.items()
+        if k in (
+            "scope_brief", "brief", "current_pill",
+            "analyses", "found_papers", "paper_records",
+            "model_overrides", "_last_user_message",
+        )
+    }
+
 
 class ExplorationAgent(ReACTAgent):
+    """
+    Lead Exploration Agent — orchestrates parallel sub-agents.
+
+    Kept as 'ExplorationAgent' (not renamed) so pipeline.py, orchestrator.py,
+    and the direct-agent registry require no changes beyond what pipeline.py
+    already imports.
+    """
     name = "exploration"
     static_prompt = EXPLORATION_STATIC
     enable_bash = False
     enable_read_file = True
     enable_write_file = True
-    enable_plan = True  # exploration is multi-step (search → analyze → plan); the
-                        # plan tool both gives users a live checklist and prevents
-                        # the prior crash where plan-mode prompts a `plan(...)`
-                        # function call that wasn't registered.
+    enable_plan = True
     llm_provider = "openai"
-    # Exploration is the workhorse — search planning, paper synthesis,
-    # instructions.md drafting. Medium reasoning is the sweet spot: deeper
-    # than scoping's `low` so query expansion + cross-paper synthesis work
-    # well, but capped below `high` so multi-iteration runs don't stall on
-    # reasoning preambles. Ignored on Claude (no equivalent knob).
     reasoning_effort = "medium"
-
-    # Intra-agent compaction: this agent tends to do 8-15 iterations across
-    # search_papers / download_and_read / deep_analysis_batch / write_instructions,
-    # each with its own observation. Most are capped per-tool already (see
-    # `obs_chars` on each Tool), but if a deep_analysis review or a paper
-    # body slips through, this is the backstop. Run every 6 iterations
-    # instead of the default 10 — that's ~halfway through the typical run.
+    # Lead agent does very few iterations (plan → confirm done)
     compaction_interval = 6
-    # Once compaction kicks in, hold per-observation length to ~2K chars
-    # (matches the new default per-tool obs cap; keeps this from FIGHTING
-    # the per-tool caps when both apply).
+    compaction_window = 10
     compaction_obs_limit = 2000
 
-    def __init__(self, session) -> None:
-        super().__init__(session)
-        # Existing tools (reused as-is)
-        self.register_tool(ask_user_tool(self.name))
-        self.register_tool(search_datasets_tool(self.name))
-        self.register_tool(finalize_brief_tool())
-        # New granular tools — paperclip-backed v2 (gxl.ai hybrid + Tavily
-        # venue fallback). v1 fusion is intentionally unregistered.
-        self.register_tool(search_papers_v2_tool(self.name))
-        self.register_tool(download_and_read_tool(self.name))
-        self.register_tool(deep_analysis_tool(self.name))
-        self.register_tool(deep_analysis_batch_tool(self.name))
-        self.register_tool(write_instructions_tool(self.name))
-
-    async def _load_brief_from_context(self) -> dict:
-        """Try to recover a brief from .noteweave/context_planner.md on the client."""
-        try:
-            await self.session.send_action(
-                self.name, "read_file",
-                {"path": ".noteweave/context_planner.md", "offset": 0, "limit": 8000},
-            )
-            content = await self.session.wait_observation("read_file", timeout=10)
-            if content:
-                import re
-                match = re.search(r'```json\s*(\{.*?\})\s*```', content, re.DOTALL)
-                if match:
-                    return json.loads(match.group(1))
-        except Exception as e:
-            logger.debug("Could not load brief from context: %s", e)
-        return {}
-
     async def run(self, task: str, context: dict | None = None) -> AgentResult:
-        # Only inject brief if it's already in session state (don't auto-read from disk)
-        brief = self.session.state.get("brief", {})
+        # ── Initialise base (loads history, state, etc.) ──────────────────
+        # We call super().__init__ logic by running a no-op through the base
+        # run to set up _history_turns / _history_summary / session context,
+        # then drive sub-agents ourselves. Actually we just need to load
+        # context into self — call _apply_context directly.
+        self._apply_context(context or {})
 
-        # Inject brief into task if available
-        if brief.get("system_description"):
-            task = (
-                f"{task}\n\n"
-                f"Existing ResearchBrief (already finalized):\n"
-                f"```json\n{json.dumps(brief, indent=2, default=str)}\n```\n"
-                f"You do NOT need to ask the user for requirements again. "
-                f"Proceed with search, analysis, or instruction generation as appropriate."
-            )
-
-        # Scope brief from the scoping agent — drives pill, keywords, year
-        # filters, depth, persona. Inject it prominently so the exploration
-        # LLM doesn't waste a turn re-asking.
         scope = self.session.state.get("scope_brief") or {}
-        if scope.get("pill"):
-            # Mirror the pill into current_pill so search_papers picks it up
-            # as the default without the LLM having to remember to pass it.
-            self.session.state.setdefault("current_pill", scope.get("pill"))
-            task = (
-                f"{task}\n\n"
-                f"Scope brief (from scoping agent — already finalized):\n"
-                f"```json\n{json.dumps(scope, indent=2, default=str)}\n```\n"
-                f"You have everything you need. Do NOT ask clarifying questions. "
-                f"Steps:\n"
-                f"1. Call search_papers with pill='{scope.get('pill')}', "
-                f"your own query (synthesize from research_question + keywords), "
-                f"and year_from/year_to if the brief specifies them.\n"
-                f"2. Based on `depth`:\n"
-                f"     - quick_scan → list papers, then finish.\n"
-                f"     - thorough → download_and_read the top 2-3, then deep_analysis_batch on all of them in ONE call.\n"
-                f"     - E3_on_top_papers → download_and_read top 5, then deep_analysis_batch on all 5 in ONE call.\n"
-                f"3. Pass pill='{scope.get('pill')}' so the reviewer persona matches.\n"
-                f"   Always prefer `deep_analysis_batch(titles=[...])` over multiple "
-                f"`deep_analysis(title=...)` calls when you have 2+ papers — batch runs them in parallel.\n"
-                f"4. Optionally call write_instructions to produce a plan.\n"
-                f"\n"
-                f"IMPORTANT — end-of-turn rules:\n"
-                f"- After you present your final reply to the user (the paper list "
-                f"or analysis summary), call `finish` IMMEDIATELY on the same turn. "
-                f"Do not loop back through search_papers / deep_analysis again "
-                f"unless the user explicitly asks for more.\n"
-                f"- DO NOT call write_file for files under `.noteweave/` — the "
-                f"backend writes context_exploration.md automatically after you "
-                f"return. Calling write_file yourself duplicates the work and "
-                f"duplicates the answer in the UI.\n"
-                f"- Never restate the same paper list twice in one response.\n"
-                f"\n"
-                f"CRITICAL — match your reply to what you ACTUALLY did this turn "
-                f"(depth='{scope.get('depth')}'):\n"
-                f"- On `quick_scan`: you ONLY ran search_papers. There is no "
-                f"  instructions.md. There are no per-paper analyses. There is "
-                f"  no .noteweave/papers/<slug>/ subdir for this turn. Your "
-                f"  reply must say so. DO NOT write a 'What's ready for you' "
-                f"  block listing instructions.md or per-paper analyses on a "
-                f"  quick_scan turn — those files do not exist. The right "
-                f"  reply is a short paper list + an offer to dig deeper "
-                f"  (\"want me to download and analyze the top 3?\").\n"
-                f"- On `thorough` / `E3_on_top_papers`: only claim "
-                f"  instructions.md exists if you called `write_instructions` "
-                f"  this turn AND saw the success observation. Only claim "
-                f"  per-paper analyses exist for papers that returned a "
-                f"  successful `deep_analysis` (or `deep_analysis_batch`) "
-                f"  observation. Do NOT pre-announce files that you only "
-                f"  intend to write.\n"
-                f"- If you need to mention a file path, first scan the "
-                f"  `# Current Workspace` block in the system prompt — if the "
-                f"  path is not listed there AND no tool call this turn just "
-                f"  produced it, do not mention it.\n"
-                f"\n"
-                f"PAPER REFERENCES — always hyperlink, never show bare IDs:\n"
-                f"- Every time you mention a paper in your reply (search "
-                f"  results list, post-download summary, analysis recap), "
-                f"  format it as a markdown link: `[Paper Title](URL)`.\n"
-                f"- URL priority: arxiv (https://arxiv.org/abs/<id>) > "
-                f"  doi (https://doi.org/<doi>) > the paper's url field. "
-                f"  Use whichever is in the search result for that paper.\n"
-                f"- NEVER write a bare arxiv id like `2406.07822` or "
-                f"  `2412.16829` as the visible text — readers see digits, "
-                f"  not a paper. If you only have an id and somehow no title "
-                f"  (rare), at minimum render it as `[arxiv:2406.07822](https://arxiv.org/abs/2406.07822)`.\n"
-                f"- For papers analyzed deeply this turn, the local analysis "
-                f"  lives at `.noteweave/papers/<slug>/analysis.md` — feel "
-                f"  free to add a parenthetical `(see .noteweave/papers/<slug>/analysis.md)` "
-                f"  after the link so the user can jump to your critique."
-            )
+        depth = scope.get("depth", "thorough")
+        pill = scope.get("pill", "")
+        keywords = scope.get("keywords") or []
+        research_question = scope.get("research_question", "")
+        year_from = scope.get("year_from")
+        year_to = scope.get("year_to")
 
-        # Inject existing state summary
-        state_summary_parts = []
+        # Mirror pill into current_pill for tool defaults
+        if pill:
+            self.session.state.setdefault("current_pill", pill)
+
+        # ── Detect direct paper reference (Case A0) ───────────────────────
+        user_msg = (self.session.state.get("_last_user_message") or task or "").strip()
+        is_paper_ref = bool(_PAPER_REF.search(user_msg))
+
+        # ── Quick-scan fast path ──────────────────────────────────────────
+        if depth == "quick_scan" and not is_paper_ref:
+            return await self._run_quick_scan(task, context, scope)
+
+        # ── Full path: parallel search → parallel analyze → write ─────────
+        return await self._run_full(task, context, scope, is_paper_ref)
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # Quick-scan: single SearchSubAgent, no download, no analysis
+    # ─────────────────────────────────────────────────────────────────────────
+
+    async def _run_quick_scan(
+        self, task: str, context: dict | None, scope: dict,
+    ) -> AgentResult:
+        logger.info("exploration.lead.quick_scan start")
+        search_task = self._build_search_task(scope, task)
+        agent = SearchSubAgent(self.session)
+        fwd = _clean_ctx_for_search(self.session.state)
+        fwd["_history_turns"] = self._history_turns
+        fwd["_history_summary"] = self._history_summary
+        result = await agent.run(search_task, context=fwd)
+        if result.output:
+            self.session.state.update(result.output)
+
         found = self.session.state.get("found_papers", [])
-        if found:
-            state_summary_parts.append(f"Papers found so far: {len(found)}")
-        texts = self.session.state.get("paper_texts", {})
-        if texts:
-            state_summary_parts.append(f"Papers read: {len(texts)} ({', '.join(texts.keys())})")
-        analyses = self.session.state.get("analyses", {})
-        if analyses:
-            state_summary_parts.append(f"Papers analyzed: {len(analyses)}")
-        if self.session.state.get("instructions_md"):
-            state_summary_parts.append("Experimental plan: generated")
-
-        if state_summary_parts:
-            task += "\n\nCurrent session state:\n" + "\n".join(f"  - {s}" for s in state_summary_parts)
-
-        # Inline the actual found_papers list when the task references it.
-        # Without this, the model invents titles/arxiv IDs that look plausible
-        # for the topic but aren't in our search results — `download_and_read`
-        # then 404s or, worse, accepts a hallucinated arxiv_id like 2401.00001
-        # and writes a stub.
-        if found and ("found_papers" in task.lower() or "top " in task.lower()):
-            top = found[:10]
-            lines = ["\n\nfound_papers (exact list — pick titles/arxiv_ids ONLY from here):"]
-            for i, fp in enumerate(top, 1):
-                title = fp.get("title", "Untitled")
-                ax = fp.get("arxiv_id") or ""
-                doi = fp.get("doi") or ""
-                ident = f" arxiv_id={ax}" if ax else (f" doi={doi}" if doi else "")
-                lines.append(f"  {i}. {title}{ident}")
-            lines.append(
-                "Do NOT invent arxiv IDs or titles. If a paper isn't in this list, "
-                "say so instead of guessing."
-            )
-            task += "\n".join(lines)
-
-        result = await super().run(task, context)
+        await self._emit_paper_list(found)
+        await self._save_stage_context({})
 
         return AgentResult(
-            output={
-                "brief": self.session.state.get("brief", {}),
-                "scope_brief": self.session.state.get("scope_brief", {}),
-                "requirements": self.session.state.get("requirements", ""),
-                "papers": self.session.state.get("papers", []),
-                "paper_records": self.session.state.get("paper_records", []),
-                "instructions_md": self.session.state.get("instructions_md", ""),
-                "query_session_id": self.session.state.get("query_session_id", ""),
-            },
-            error=result.error,
+            output=self._collect_output(),
             handoff_brief=exploration_handoff_brief(self.session.state),
         )
 
+    # ─────────────────────────────────────────────────────────────────────────
+    # Full path: parallel searches → parallel analysis batches → writer
+    # ─────────────────────────────────────────────────────────────────────────
+
+    async def _run_full(
+        self, task: str, context: dict | None, scope: dict, is_paper_ref: bool,
+    ) -> AgentResult:
+        depth = scope.get("depth", "thorough")
+        logger.info("exploration.lead.full depth=%s paper_ref=%s", depth, is_paper_ref)
+
+        # ── Phase 1: parallel searches ────────────────────────────────────
+        if is_paper_ref:
+            paper_titles_to_analyze = []
+            user_msg = (self.session.state.get("_last_user_message") or "").strip()
+        else:
+            query_clusters = self._build_query_clusters(scope, task)
+            search_tasks = []
+            for q in query_clusters:
+                a = SearchSubAgent(self.session)
+                fwd = _clean_ctx_for_search(self.session.state)
+                fwd["_history_turns"] = self._history_turns
+                fwd["_history_summary"] = self._history_summary
+                search_tasks.append(a.run(q, context=fwd))
+
+            search_results = await asyncio.gather(*search_tasks, return_exceptions=True)
+
+            # Merge found_papers from all search agents (dedup by arxiv_id/title)
+            merged: list[dict] = list(self.session.state.get("found_papers", []))
+            seen_keys: set[str] = {
+                (p.get("arxiv_id") or p.get("doi") or p.get("title") or "").lower()
+                for p in merged
+            }
+            for r in search_results:
+                if isinstance(r, Exception):
+                    logger.warning("exploration.search_sub failed: %s", r)
+                    continue
+                for p in (r.output or {}).get("found_papers", []):
+                    key = (p.get("arxiv_id") or p.get("doi") or p.get("title") or "").lower()
+                    if key and key not in seen_keys:
+                        seen_keys.add(key)
+                        merged.append(p)
+            self.session.state["found_papers"] = merged
+
+            n_max = 5 if depth == "E3_on_top_papers" else 3
+            paper_titles_to_analyze = [
+                p.get("title", "") for p in merged[:n_max] if p.get("title")
+            ]
+
+        # ── Phase 2: parallel analysis batches ───────────────────────────
+        if paper_titles_to_analyze or is_paper_ref:
+            if is_paper_ref:
+                # Single direct paper — hand full task to one AnalyzeSubAgent
+                user_msg = (self.session.state.get("_last_user_message") or "").strip()
+                analyze_task = (
+                    f"Download and analyze the paper at this reference: {user_msg}\n"
+                    "Use download_and_read first, then deep_analysis."
+                )
+                a = AnalyzeSubAgent(self.session)
+                fwd = _clean_ctx_for_analyze(self.session.state)
+                fwd["_history_turns"] = self._history_turns
+                fwd["_history_summary"] = self._history_summary
+                r = await a.run(analyze_task, context=fwd)
+                if r.output:
+                    self.session.state.update(r.output)
+            else:
+                # Split papers into batches and run in parallel
+                batches = [
+                    paper_titles_to_analyze[i:i + _ANALYZE_BATCH_SIZE]
+                    for i in range(0, len(paper_titles_to_analyze), _ANALYZE_BATCH_SIZE)
+                ]
+                analyze_coros = []
+                for batch in batches:
+                    titles_str = "\n".join(f"- {t}" for t in batch)
+                    analyze_task = (
+                        f"Download and analyze these papers:\n{titles_str}\n\n"
+                        f"Use deep_analysis_batch for all papers in one call after downloading."
+                    )
+                    a = AnalyzeSubAgent(self.session)
+                    fwd = _clean_ctx_for_analyze(self.session.state)
+                    fwd["_history_turns"] = self._history_turns
+                    fwd["_history_summary"] = self._history_summary
+                    analyze_coros.append(a.run(analyze_task, context=fwd))
+
+                analyze_results = await asyncio.gather(*analyze_coros, return_exceptions=True)
+                for r in analyze_results:
+                    if isinstance(r, Exception):
+                        logger.warning("exploration.analyze_sub failed: %s", r)
+                        continue
+                    if r.output:
+                        # Merge analyses dicts
+                        new_analyses = r.output.get("analyses") or {}
+                        existing = self.session.state.get("analyses", {})
+                        existing.update(new_analyses)
+                        self.session.state["analyses"] = existing
+
+        # ── Phase 3: write instructions (if depth warrants it) ───────────
+        analyses = self.session.state.get("analyses", {})
+        scope_brief = self.session.state.get("scope_brief") or {}
+        has_brief = bool(scope_brief.get("system_description") or scope_brief.get("pill"))
+
+        if analyses and has_brief and not is_paper_ref:
+            writer = WriterSubAgent(self.session)
+            fwd = _clean_ctx_for_writer(self.session.state)
+            fwd["_history_turns"] = []   # writer needs no history
+            fwd["_history_summary"] = ""
+            r = await writer.run(
+                "Generate the experimental plan from the analyzed papers.",
+                context=fwd,
+            )
+            if r.output:
+                self.session.state.update(r.output)
+
+        # ── Emit paper list + save context files ─────────────────────────
+        found = self.session.state.get("found_papers", [])
+        await self._emit_paper_list(found)
+        await self._save_stage_context({})
+
+        return AgentResult(
+            output=self._collect_output(),
+            handoff_brief=exploration_handoff_brief(self.session.state),
+        )
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # Helpers
+    # ─────────────────────────────────────────────────────────────────────────
+
+    def _apply_context(self, context: dict) -> None:
+        """Load context into self — mirrors what ReACTAgent.__init__ + run do."""
+        self._history_turns = context.get("_history_turns") or []
+        self._history_summary = context.get("_history_summary") or ""
+        self._user_instruction = context.get("_user_instruction") or ""
+        self._original_problem = context.get("_original_problem") or ""
+        for k, v in context.items():
+            if not k.startswith("_"):
+                self.session.state.setdefault(k, v)
+
+    def _build_search_task(self, scope: dict, task: str) -> str:
+        pill = scope.get("pill", "")
+        rq = scope.get("research_question", "")
+        kws = ", ".join(scope.get("keywords") or [])
+        year_from = scope.get("year_from", "")
+        year_to = scope.get("year_to", "")
+        parts = [f"Search for papers on: {rq or task}"]
+        if pill:
+            parts.append(f"pill={pill}")
+        if kws:
+            parts.append(f"keywords={kws}")
+        if year_from:
+            parts.append(f"year_from={year_from}")
+        if year_to:
+            parts.append(f"year_to={year_to}")
+        return "\n".join(parts)
+
+    def _build_query_clusters(self, scope: dict, task: str) -> list[str]:
+        """Split scope into 1-3 search tasks for parallel sub-agents."""
+        pill = scope.get("pill", "")
+        rq = scope.get("research_question", "") or task
+        keywords = scope.get("keywords") or []
+        year_from = scope.get("year_from", "")
+        year_to = scope.get("year_to", "")
+
+        def _task(query: str) -> str:
+            lines = [f"Search for papers on: {query}"]
+            if pill:
+                lines.append(f"pill={pill}")
+            if year_from:
+                lines.append(f"year_from={year_from}")
+            if year_to:
+                lines.append(f"year_to={year_to}")
+            return "\n".join(lines)
+
+        clusters = [_task(rq)]
+
+        # Add keyword-driven cluster if we have enough keywords
+        if len(keywords) >= 2:
+            kw_query = " ".join(keywords[:4])
+            clusters.append(_task(kw_query))
+
+        # Add a broader/different-angle cluster for thorough searches
+        depth = scope.get("depth", "thorough")
+        if depth in ("thorough", "E3_on_top_papers") and rq and len(clusters) < 3:
+            broader = f"survey review {rq}"
+            clusters.append(_task(broader))
+
+        return clusters
+
+    def _collect_output(self) -> dict:
+        s = self.session.state
+        return {
+            "brief": s.get("brief", {}),
+            "scope_brief": s.get("scope_brief", {}),
+            "requirements": s.get("requirements", ""),
+            "papers": s.get("papers", []),
+            "paper_records": s.get("paper_records", []),
+            "instructions_md": s.get("instructions_md", ""),
+            "query_session_id": s.get("query_session_id", ""),
+        }
+
+    async def _emit_paper_list(self, found: list) -> None:
+        if not found:
+            return
+        lines = [f"\n**Found {len(found)} papers:**\n"]
+        for i, p in enumerate(found[:10], 1):
+            title = p.get("title", "Untitled")
+            year = p.get("year", "")
+            url = (
+                f"https://arxiv.org/abs/{p['arxiv_id']}" if p.get("arxiv_id")
+                else p.get("url", "")
+            )
+            if url:
+                lines.append(f"{i}. [{title}]({url})" + (f" ({year})" if year else ""))
+            else:
+                lines.append(f"{i}. {title}" + (f" ({year})" if year else ""))
+        if len(found) > 10:
+            lines.append(f"\n_...and {len(found) - 10} more in `.noteweave/papers_found.md`_")
+        await self.session.send_stream(self.name, "\n".join(lines) + "\n")
+
     async def _save_stage_context(self, result: dict) -> None:
-        """Write context files (also writes planner/hypothesis context for future execution agent)."""
+        """Write .noteweave/context_exploration.md and sibling files."""
         from datetime import datetime
+        from services.search.models import PaperRecord
 
         brief = self.session.state.get("brief", {})
         papers = self.session.state.get("papers", [])
@@ -249,127 +404,80 @@ class ExplorationAgent(ReACTAgent):
         datasets = self.session.state.get("dataset_search_results", []) or []
         urls_read = self.session.state.get("urls_read", []) or []
 
-        # --- Write .noteweave/context_exploration.md (combined) ---
         lines = [
             f"<!-- Updated: {datetime.now().isoformat()} -->",
             "# Exploration Results\n",
         ]
 
-        if brief.get("system_description"):
-            lines.append("## Research Brief")
-            lines.append(f"**System:** {brief.get('system_description', '')}")
-            lines.append(f"**Metric:** {brief.get('primary_metric', '')} | "
-                         f"Current: {brief.get('current_value', '')} | "
-                         f"Target: {brief.get('target_value', '')}")
-            lines.append(f"**Dataset:** {brief.get('dataset', '')}")
-            lines.append("")
-
         if papers or found:
             paper_list = papers or found
-            display_cap = 30
-            shown = paper_list[:display_cap]
-            total = len(paper_list)
+            shown = paper_list[:30]
             heading = (
-                f"## Papers ({total} found, showing top {len(shown)})"
-                if total > len(shown)
-                else f"## Papers ({total})"
+                f"## Papers ({len(paper_list)} found, showing top {len(shown)})"
+                if len(paper_list) > len(shown)
+                else f"## Papers ({len(paper_list)})"
             )
             lines.append(heading)
             for i, p in enumerate(shown, 1):
-                title = p.get("title", "Untitled")
-                year = p.get("year", "?")
-                lines.append(f"{i}. **{title}** ({year})")
+                lines.append(f"{i}. **{p.get('title', 'Untitled')}** ({p.get('year', '?')})")
                 abstract = (p.get("abstract") or "").strip()
                 if abstract:
-                    # Full abstract, indented to render as the list item's
-                    # continuation paragraph. No artificial truncation —
-                    # an abstract is bounded (~250 words / 2000 chars), so
-                    # the markdown file stays reasonable in size even with
-                    # 30 papers.
                     lines.append(f"   {abstract}")
                 lines.append("")
 
         if datasets:
-            # `search_datasets` writes its hits to session.state["dataset_search_results"].
-            # Surface them here so the context file shows the same datasets the
-            # agent saw — was previously stored but never persisted to disk.
-            lines.append(f"## Datasets considered ({len(datasets)})")
+            lines.append(f"## Datasets ({len(datasets)})")
             for i, d in enumerate(datasets[:20], 1):
-                source = d.get("source", "?")
-                ds_id = d.get("id", "")
-                title = (d.get("title") or "").strip()
-                snippet = (d.get("snippet") or "").strip()
-                lines.append(f"{i}. **[{source}]** `{ds_id}`")
-                if title:
-                    lines.append(f"   {title}")
-                if snippet:
-                    lines.append(f"   {snippet}")
+                lines.append(f"{i}. **[{d.get('source','?')}]** `{d.get('id','')}`")
+                if d.get("title"):
+                    lines.append(f"   {d['title']}")
                 lines.append("")
 
         if urls_read:
-            # Every read_url call records {url, source, total_chars, preview}
-            # on session.state["urls_read"]. We persist the URL list + a thin
-            # preview so the user can re-open them later; the full page
-            # content stays only in the LLM tool-call history.
             lines.append(f"## URLs consulted ({len(urls_read)})")
             for i, u in enumerate(urls_read[-20:], 1):
                 url = u.get("url", "")
-                src = u.get("source", "?")
-                size = u.get("total_chars", 0)
-                preview = (u.get("preview") or "").replace("\n", " ").strip()
-                lines.append(f"{i}. [{url}]({url}) — `{src}`, {size} chars")
-                if preview:
-                    lines.append(f"   {preview[:200]}…" if len(preview) > 200 else f"   {preview}")
+                lines.append(f"{i}. [{url}]({url}) — `{u.get('source','?')}`, {u.get('total_chars',0)} chars")
                 lines.append("")
 
         if analyses:
             lines.append(f"## Deep analyses ({len(analyses)} paper(s))")
             lines.append(
                 "See [`.noteweave/deep-analysis.md`](deep-analysis.md) for the "
-                "cross-paper synthesis with excerpts and links to each per-paper "
-                "`papers/<slug>/analysis.md`.\n"
+                "cross-paper synthesis.\n"
             )
 
         if instructions:
             lines.append("## Experimental Plan")
             lines.append(instructions)
 
-        exploration_content = "\n".join(lines)
-        try:
-            await self.session.send_action(self.name, "write_file", {
-                "path": ".noteweave/context_exploration.md",
-                "content": exploration_content,
-            })
-            await self.session.wait_observation("write_file", timeout=10)
-        except Exception:
-            pass
+        async def _write(path: str, content: str) -> None:
+            try:
+                await self.session.send_action(self.name, "write_file", {
+                    "path": path, "content": content,
+                })
+                await self.session.wait_observation("write_file", timeout=10)
+            except Exception:
+                pass
 
-        # --- Write .noteweave/context_planner.md (backward compat for coding agent) ---
+        await _write(".noteweave/context_exploration.md", "\n".join(lines))
+
+        # Backward-compat files for coding agent
         if brief.get("system_description"):
             planner_lines = [
                 f"<!-- Updated: {datetime.now().isoformat()} -->",
                 "# Research Brief\n",
             ]
             for key in ("system_description", "primary_metric", "current_value",
-                         "target_value", "dataset", "tried_so_far", "prior_results",
-                         "hardware", "timeline_days", "failure_condition",
-                         "current_method", "current_library", "domain"):
+                        "target_value", "dataset", "tried_so_far", "prior_results",
+                        "hardware", "timeline_days", "failure_condition",
+                        "current_method", "current_library", "domain"):
                 val = brief.get(key, "")
                 if val:
-                    label = key.replace("_", " ").title()
-                    planner_lines.append(f"**{label}:** {val}")
+                    planner_lines.append(f"**{key.replace('_',' ').title()}:** {val}")
             planner_lines.append(f"\n```json\n{json.dumps(brief, indent=2, default=str)}\n```")
+            await _write(".noteweave/context_planner.md", "\n".join(planner_lines))
 
-            try:
-                await self.session.send_action(self.name, "write_file", {
-                    "path": ".noteweave/context_planner.md",
-                    "content": "\n".join(planner_lines),
-                })
-                await self.session.wait_observation("write_file", timeout=10)
-            except Exception:
-                pass
-
-        # --- Write .noteweave/context_hypothesis.md (backward compat for coding agent) ---
         if papers or instructions:
             hypo_lines = [
                 f"<!-- Updated: {datetime.now().isoformat()} -->",
@@ -379,71 +487,39 @@ class ExplorationAgent(ReACTAgent):
             if papers:
                 hypo_lines.append("## Selected Papers")
                 for i, p in enumerate(papers[:10], 1):
-                    hypo_lines.append(f"{i}. **{p.get('title', '')}** ({p.get('year', '?')})")
+                    hypo_lines.append(f"{i}. **{p.get('title','')}** ({p.get('year','?')})")
                     hypo_lines.append("")
             if instructions:
                 hypo_lines.append("## Experimental Plan\n")
                 hypo_lines.append(instructions)
+            await _write(".noteweave/context_hypothesis.md", "\n".join(hypo_lines))
 
-            try:
-                await self.session.send_action(self.name, "write_file", {
-                    "path": ".noteweave/context_hypothesis.md",
-                    "content": "\n".join(hypo_lines),
-                })
-                await self.session.wait_observation("write_file", timeout=10)
-            except Exception:
-                pass
-
-        # --- Write .noteweave/deep-analysis.md (synthesis across papers) ---
-        # The user-facing "deep analysis" — a master synthesis that links
-        # to every per-paper analysis.md and inlines excerpts so a skim
-        # gives enough context without having to open N files. Was
-        # `.noteweave/analysis.md` historically; renamed for clarity:
-        # the per-paper file (analysis.md) is the raw E3 critique, the
-        # parent file (deep-analysis.md) is the cross-paper synthesis.
         if analyses:
-            from services.search.models import PaperRecord
-
             parent_lines = [
                 f"<!-- Updated: {datetime.now().isoformat()} -->",
                 "# Deep Analysis — Synthesis Across Papers\n",
-                f"Generated by exploration agent. {len(analyses)} paper(s) deeply analyzed.\n",
+                f"{len(analyses)} paper(s) deeply analyzed.\n",
             ]
-
             if brief.get("system_description"):
                 parent_lines.append("## Research goal")
-                parent_lines.append(f"> {brief.get('system_description', '')}\n")
-
+                parent_lines.append(f"> {brief.get('system_description','')}\n")
             parent_lines.append("## Per-paper analyses (full files)")
             for title in analyses.keys():
                 slug = PaperRecord.slug_from_title(title)
                 parent_lines.append(f"- [{title}](papers/{slug}/analysis.md)")
             parent_lines.append("")
-
             parent_lines.append("## Per-paper analyses (full)")
-            parent_lines.append(
-                "_Each per-paper E3 critique inlined in full below. "
-                "Also available individually under `papers/<slug>/analysis.md`._\n"
-            )
             for title, review_text in analyses.items():
                 slug = PaperRecord.slug_from_title(title)
                 parent_lines.append(f"### {title}")
-                parent_lines.append(f"**Source file:** [`.noteweave/papers/{slug}/analysis.md`](papers/{slug}/analysis.md)\n")
+                parent_lines.append(
+                    f"**Source:** [`.noteweave/papers/{slug}/analysis.md`](papers/{slug}/analysis.md)\n"
+                )
                 parent_lines.append((review_text or "").strip())
                 parent_lines.append("")
-
             if instructions:
                 parent_lines.append("## Experimental plan")
                 parent_lines.append(
-                    "See [`.noteweave/instructions.md`](instructions.md) for the "
-                    "full plan synthesized from these analyses.\n"
+                    "See [`.noteweave/instructions.md`](instructions.md) for the full plan.\n"
                 )
-
-            try:
-                await self.session.send_action(self.name, "write_file", {
-                    "path": ".noteweave/deep-analysis.md",
-                    "content": "\n".join(parent_lines),
-                })
-                await self.session.wait_observation("write_file", timeout=10)
-            except Exception:
-                pass
+            await _write(".noteweave/deep-analysis.md", "\n".join(parent_lines))

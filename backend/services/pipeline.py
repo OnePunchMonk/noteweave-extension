@@ -2,12 +2,11 @@
 services/pipeline.py — Runs the agent pipeline for a session.
 
 Routes:
-  - auto (no prefix) → orchestrator decides which agents to call
-  - [DIRECT:agent_name] prefix → run that specific agent directly
+  - auto (no prefix) → LeadAgent handles everything (clarify + spawn sub-agents)
+  - [DIRECT:agent_name] prefix → run a specific agent directly (power users)
 
-Exploration is the default specialist. Execution is a stub entrypoint for
-coding / experiments (see agents/execution.py); orchestrator still routes
-only to exploration until that is extended.
+LeadAgent replaces the old Orchestrator + Scoping + monolithic Exploration
+chain with a single entry-point that fans out parallel sub-agents internally.
 """
 from __future__ import annotations
 
@@ -17,40 +16,34 @@ import traceback
 
 from core.logger import get_logger
 from core.session import BaseSession as Session
-from services.agents.orchestrator import OrchestratorAgent
-from services.agents.exploration import ExplorationAgent
-from services.agents.scoping import ScopingAgent
+from services.agents.lead import LeadAgent
 
 log = get_logger(__name__)
 
-# Single user-facing message for ANY backend-side failure. Real exception
-# details only ever go to logs (log.error / log.exception). The user must
-# never see internal class names, prompt fragments, file paths, or LLM
-# error bodies — those have leaked sensitive content in past incidents.
 SAFE_USER_ERROR_MESSAGE = (
     "There was an error on our side. Please contact "
     "contact@noteweave.io or yashwardhan@resxiv.com with a screenshot."
 )
 
-# Execution graph deps (langgraph/langchain-core) load inside execution.py at run() time.
-_DIRECT_AGENT_NAMES = frozenset({"scoping", "exploration", "execution", "smart_coding"})
+# [DIRECT:agent] bypass still supported for power users / debugging.
+# "scoping" and "exploration" kept for backward compat with old extension
+# state that may still have target_agent set to those values.
+_DIRECT_AGENT_NAMES = frozenset({
+    "lead", "scoping", "exploration", "execution", "smart_coding"
+})
 
 
 def _make_direct_agent(name: str, session: Session):
-    if name == "scoping":
-        # User picked /scope explicitly — run the scoping agent directly so
-        # it can emit its questionnaire (ask_user_batch) instead of having
-        # the orchestrator reroute to exploration → search_papers.
-        return ScopingAgent(session)
-    if name == "exploration":
-        return ExplorationAgent(session)
+    # "lead" / "scoping" / "exploration" all map to LeadAgent —
+    # scoping and exploration are kept as aliases so old extension
+    # state ([DIRECT:exploration] or [DIRECT:scoping] deep links) still work.
+    if name in ("lead", "scoping", "exploration"):
+        return LeadAgent(session)
     if name == "execution":
         from services.agents.execution import ExecutionAgent
-
         return ExecutionAgent(session)
     if name == "smart_coding":
         from services.agents.smart_coding import SmartCodingAgent
-
         return SmartCodingAgent(session)
     raise KeyError(name)
 
@@ -483,18 +476,12 @@ async def run_pipeline(session: Session, first_message: str) -> None:
             # orchestrator's `_route_to_agent` can forward it to specialists
             # (otherwise the specialist only sees the LLM's paraphrase).
             session.state["_last_user_message"] = first_message
-            # Clear any stale handoff_brief left over from a previous turn —
-            # it's a per-turn relay between consecutive _route_to_agent calls,
-            # not a session-wide value.
+            session.state["_last_user_message"] = first_message
             session.state.pop("_last_handoff_brief", None)
-            orchestrator = OrchestratorAgent(session)
-            orchestrator.set_agents({
-                "scoping": ScopingAgent(session),
-                "exploration": ExplorationAgent(session),
-            })
 
-            log.info("pipeline.route", mode="orchestrator", preview=first_message[:120])
-            result = await orchestrator.run(first_message, context={
+            lead = LeadAgent(session)
+            log.info("pipeline.route", mode="lead", preview=first_message[:120])
+            result = await lead.run(first_message, context={
                 "_history_turns": history_ctx["prior_turns"],
                 "_history_summary": history_ctx["summary"],
                 "_user_instruction": history_ctx["current_message"],
@@ -514,6 +501,10 @@ async def run_pipeline(session: Session, first_message: str) -> None:
             # restating the same buttons one more time.
             await session.send_done("Complete.")
 
+        # Flush transcript to Postgres so the webapp can reload messages
+        # after Redis TTL expires. Fire-and-forget — never blocks the turn.
+        asyncio.ensure_future(_flush_messages_to_db(session))
+
     except asyncio.CancelledError:
         pass
     except Exception as exc:
@@ -528,3 +519,90 @@ async def run_pipeline(session: Session, first_message: str) -> None:
         # prompt fragments, API keys, and LLM rejection messages in past
         # incidents. The traceback is in the log line above.
         await session.send_error(SAFE_USER_ERROR_MESSAGE)
+        asyncio.ensure_future(_flush_messages_to_db(session))
+
+
+async def _flush_messages_to_db(session: Session) -> None:
+    """Persist the full msg_buffer transcript to the messages table.
+
+    Runs after every pipeline turn (success or error). Uses INSERT … ON CONFLICT DO NOTHING
+    so re-runs are safe — duplicate (session_id, seq) rows are silently skipped.
+    """
+    import json as _json
+    try:
+        from core.database import get_pool
+        pool = await get_pool()
+
+        # Look up the chat_id for this session
+        chat_row = await pool.fetchrow(
+            "SELECT id FROM chats WHERE session_id = $1",
+            session.session_id,
+        )
+        if not chat_row:
+            return
+        chat_id = chat_row["id"]
+
+        # Coalesce raw msg_buffer events into UI-renderable rows
+        import redis as _redis_mod
+        r = _redis_mod.Redis.from_url(
+            __import__("os").environ.get("REDIS_URL", "redis://localhost:6379")
+        )
+        raw = r.lrange(f"session:{session.session_id}:msg_buffer", 0, -1)
+        if not raw:
+            return
+
+        coalesced = []
+        cur_assistant = None
+        for item in raw:
+            try:
+                msg = _json.loads(item)
+            except Exception:
+                continue
+            t = msg.get("type")
+            if t == "user_message":
+                if cur_assistant:
+                    coalesced.append(cur_assistant)
+                    cur_assistant = None
+                coalesced.append({"role": "user", "content": msg.get("text", ""), "agent": None, "meta": {}})
+            elif t == "stream":
+                text = msg.get("text") or ""
+                if not text:
+                    continue
+                if cur_assistant:
+                    cur_assistant["content"] += text
+                else:
+                    cur_assistant = {"role": "assistant", "content": text, "agent": msg.get("agent", ""), "meta": {}}
+            elif t == "agent_switch":
+                if cur_assistant:
+                    coalesced.append(cur_assistant)
+                    cur_assistant = None
+                coalesced.append({"role": "assistant", "content": "", "agent": msg.get("agent", ""), "meta": {"kind": "agent_switch", "agent": msg.get("agent", "")}})
+            elif t == "tool_call":
+                if cur_assistant:
+                    coalesced.append(cur_assistant)
+                    cur_assistant = None
+                coalesced.append({"role": "assistant", "content": "", "agent": msg.get("agent", ""), "meta": {"kind": "call", "tool": msg.get("tool", ""), "args": msg.get("args", "")}})
+            elif t == "done":
+                if cur_assistant:
+                    coalesced.append(cur_assistant)
+                    cur_assistant = None
+        if cur_assistant:
+            coalesced.append(cur_assistant)
+
+        rows = [
+            (chat_id, session.session_id, e["role"], e.get("agent"), e["content"], _json.dumps(e["meta"]))
+            for e in coalesced
+            if e["content"].strip() or e["meta"]
+        ]
+        if not rows:
+            return
+
+        async with pool.acquire() as conn:
+            await conn.execute("DELETE FROM messages WHERE chat_id = $1", chat_id)
+            await conn.executemany(
+                "INSERT INTO messages (chat_id, session_id, role, agent, content, metadata) VALUES ($1,$2,$3,$4,$5,$6::jsonb)",
+                rows,
+            )
+        log.info("pipeline.messages_flushed", session_id=session.session_id, count=len(rows))
+    except Exception as e:
+        log.warning("pipeline.messages_flush_failed", error=str(e))

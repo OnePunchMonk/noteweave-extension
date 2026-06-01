@@ -137,6 +137,10 @@ class ReACTAgent:
     enable_bash: bool = False
     enable_read_file: bool = True
     enable_write_file: bool = False
+    # When True, the agent's LLM text deltas are NOT streamed to the chat
+    # (its preamble like "Searching papers..." stays internal). Sub-agents
+    # spawned by LeadAgent set this — only the Lead's text reaches the user.
+    suppress_text_stream: bool = False
     # plan + plan_update belong to agents that own requirements-gathering
     # (orchestrator, scoping). Exploration/coding/draft don't plan; they
     # execute a brief handed to them. Opt in per subclass.
@@ -445,36 +449,45 @@ class ReACTAgent:
 
         runtime_block_parts = [f"\n\n## Runtime\n- Current mode: **{mode}**"]
         if mode == "auto":
-            # Auto mode = user wants the agent to run end-to-end without
-            # being interrupted. Scoping is exempt — its `ask_user_batch`
-            # is the structured questionnaire (venue / recency / depth) that
-            # IS scoping's deliverable, so suppressing it would break the
-            # whole pipeline. All other agents (exploration, draft, etc.)
-            # should infer defaults and execute instead of nudging.
-            #
-            # Concrete behaviour we want to suppress on non-scoping agents:
-            #   • `ask_user` clarifying questions when a sensible default
-            #     exists (depth, recency, paper count, format, etc.)
-            #   • "Want me to start with X, Y, or Z?" prose nudges
-            #   • Mid-plan check-ins like "Should I continue?"
-            # The agent should infer defaults from the scope brief, the
-            # user's literal task, and prior turn history — then execute.
+            # Auto = META mode. The agent picks the right interaction level per
+            # action (like Claude Code's Auto): just-do routine work, ask before
+            # costly/irreversible ones, plan before large unseen multi-step work.
             if self.name == "scoping":
                 runtime_block_parts.append(
                     "- In auto mode, scoping still runs its structured "
                     "`ask_user_batch` questionnaire — that IS scoping's "
-                    "deliverable. Other agents skip clarifying questions."
+                    "deliverable. Other agents adapt their interaction level."
                 )
             else:
                 runtime_block_parts.append(
-                    "- **Auto mode — do not nudge or ask.** The user picked auto so the "
-                    "agent runs to completion without check-ins. Do NOT call `ask_user` "
-                    "to clarify scope, depth, format, or which sub-task to do first. "
-                    "Pick sensible defaults from the scope brief + recent turns and "
-                    "EXECUTE. Only call `ask_user` if a HARD blocker exists "
-                    "(missing credentials, a destructive irreversible action, or a "
-                    "factual ambiguity no default can resolve — not stylistic choices). "
-                    "Skip prose like \"Want me to start with X or Y?\" — just start."
+                    "- **Auto mode — choose the best handling per action.** "
+                    "Judge each step and pick:\n"
+                    "    • Routine, reversible, low-stakes work (search, read, analyze, "
+                    "write a file the user requested) → just DO it, no asking.\n"
+                    "    • A genuinely ambiguous choice where a wrong guess wastes real "
+                    "work, OR a destructive/irreversible/external-facing action → ask "
+                    "the user a focused `ask_user` question first.\n"
+                    "    • A large multi-step task the user hasn't seen a breakdown of "
+                    "→ lay out a short plan and confirm before the expensive parts.\n"
+                    "  Bias toward action for clear requests; check in only when a "
+                    "mistake would be costly or irreversible. Never ask about pure "
+                    "stylistic defaults — pick one and note it."
+                )
+        elif mode == "execute":
+            # Execute = "Run automatically" — the old auto behavior. Run to
+            # completion without check-ins. Scoping still asks its questionnaire.
+            if self.name == "scoping":
+                runtime_block_parts.append(
+                    "- In run-automatically mode, scoping still runs its "
+                    "`ask_user_batch` questionnaire — that IS its deliverable."
+                )
+            else:
+                runtime_block_parts.append(
+                    "- **Run-automatically mode — do not nudge or ask.** Run to "
+                    "completion without check-ins. Do NOT call `ask_user` to clarify "
+                    "scope, depth, or format. Pick sensible defaults and EXECUTE. Only "
+                    "ask on a HARD blocker (missing credentials, destructive irreversible "
+                    "action, or factual ambiguity no default resolves)."
                 )
         elif mode == "ask":
             runtime_block_parts.append(
@@ -490,9 +503,11 @@ class ReACTAgent:
             # plan get the softer "be deliberate" guidance instead.
             if self.enable_plan:
                 runtime_block_parts.append(
-                    "- In plan mode, you MUST call `plan(...)` first to record a checklist, steps, rationale, "
-                    "and the tools you intend to use. After that, execute the plan. Off-plan tool calls will "
-                    "receive a nudge to re-plan."
+                    "- In plan mode, call `plan(...)` ONCE at the start to record a checklist, "
+                    "steps, rationale, and intended tools. After the plan exists, EXECUTE it — "
+                    "do NOT call `plan(...)` again (that creates a re-plan loop). To revise an "
+                    "existing plan, use `plan_update(...)` to edit it in place. As you complete "
+                    "each checklist item, call `plan_update(...)` to mark progress."
                 )
             else:
                 runtime_block_parts.append(
@@ -566,10 +581,13 @@ class ReACTAgent:
             return None
         expected = plan.get("tools") or []
         if expected and tool_name not in expected:
+            # Use plan_update (not plan) to revise — calling plan() again after
+            # a plan exists creates a re-plan loop. plan_update edits in place.
             return (
                 f"\n\n[plan-nudge] `{tool_name}` was not in your declared plan tools "
-                f"({', '.join(expected)[:200]}). If this deviation is intentional, continue; "
-                f"otherwise call `plan(...)` again to revise before the next tool call."
+                f"({', '.join(expected)[:200]}). If intentional, just continue executing; "
+                f"if the plan needs revising use `plan_update(...)` — do NOT call `plan(...)` "
+                f"again (the plan already exists; re-planning loops)."
             )
         return None
 
@@ -1004,6 +1022,8 @@ class ReACTAgent:
 
             self._reset_stream_scrubber()
             async def _on_text(delta: str) -> None:
+                if self.suppress_text_stream:
+                    return
                 try:
                     cleaned = self._scrub_stream_delta(delta)
                     if cleaned:
@@ -1065,7 +1085,7 @@ class ReACTAgent:
             # waiting for a newline.
             try:
                 tail = self._flush_stream_scrubber()
-                if tail:
+                if tail and not self.suppress_text_stream:
                     await self.session.send_stream(self.name, tail)
             except Exception:
                 pass
@@ -1610,6 +1630,8 @@ class ReACTAgent:
 
             self._reset_stream_scrubber()
             async def _on_text_anth(delta: str) -> None:
+                if self.suppress_text_stream:
+                    return
                 try:
                     cleaned = self._scrub_stream_delta(delta)
                     if cleaned:
@@ -1655,7 +1677,7 @@ class ReACTAgent:
             # Flush any partial trailing text held by the scrubber.
             try:
                 tail = self._flush_stream_scrubber()
-                if tail:
+                if tail and not self.suppress_text_stream:
                     await self.session.send_stream(self.name, tail)
             except Exception:
                 pass

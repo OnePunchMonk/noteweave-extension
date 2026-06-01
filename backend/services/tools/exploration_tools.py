@@ -995,6 +995,7 @@ async def _run_deep_analysis_for_paper(
     text: str = "", domain: str = "auto", pill: str = "",
     suppress_token_stream: bool = False,
     defer_write: bool = False,
+    model_override: str | None = None,
 ) -> str:
     """Run E3 on a single paper. Emits paper_progress events and writes
     .noteweave/papers/<slug>/analysis.md. Returns the review text.
@@ -1089,6 +1090,7 @@ async def _run_deep_analysis_for_paper(
         session, text=text, domain=domain, title=title,
         persona_override=persona_text,
         on_chunk=_on_chunk,
+        model_override=model_override,
     )
 
     analyses = session.state.get("analyses", {})
@@ -1126,10 +1128,12 @@ def deep_analysis_tool(agent_name: str) -> Tool:
     async def _deep_analysis(
         session, title: str = "", domain: str = "auto", text: str = "", pill: str = "",
     ) -> str:
+        model_override = (session.state.get("model_overrides") or {}).get(agent_name, "").strip() or None
         review_text = await _run_deep_analysis_for_paper(
             session, agent_name,
             title=title, text=text, domain=domain, pill=pill,
             suppress_token_stream=False,
+            model_override=model_override,
         )
         # If the helper short-circuited with an "Error: …" string, propagate
         # it verbatim — the LLM needs to see why and adjust.
@@ -1231,6 +1235,7 @@ def deep_analysis_batch_tool(agent_name: str) -> Tool:
         # (start/progress/done) which the tray UI renders as a loading bar.
         # Token streams are suppressed in batch mode — N interleaving streams
         # in one chat box would be unreadable; tray bars are the visual.
+        model_override = (session.state.get("model_overrides") or {}).get(agent_name, "").strip() or None
         tasks = [
             asyncio.create_task(
                 _run_deep_analysis_for_paper(
@@ -1238,6 +1243,7 @@ def deep_analysis_batch_tool(agent_name: str) -> Tool:
                     pill=pill, domain=domain,
                     suppress_token_stream=True,
                     defer_write=True,
+                    model_override=model_override,
                 ),
                 name=f"e3:{t[:40]}",
             )
@@ -1422,43 +1428,20 @@ def write_instructions_tool(agent_name: str) -> Tool:
 
         brief_text = brief.to_text_block()
 
-        # Call recommender
+        # Single streamed LLM call. The papers are ALREADY deeply analyzed
+        # (E3 critique in analysis_text), so the recommender's old Phase-1
+        # trust-ranking pass is redundant — the analysis already evaluated
+        # each paper. We go straight to plan generation and stream it live
+        # so the user watches the plan render instead of staring at a frozen
+        # "Generating..." for 1-2 min. (The two-phase RecommenderEngine is
+        # retained only for the legacy raw-papers path elsewhere.)
+        session_id = str(uuid.uuid4())
         try:
-            from services.recommender.engine import RecommenderEngine
-            from services.llm.client import LLM
-            from services.llm.config import load_config as _load_app_config
-
-            app_config = _load_app_config()
-            rec_llm_cfg = app_config.recommendation.llm
-            from core.byok_context import pick_infra_model as _pim
-            llm = LLM(
-                model=_pim(rec_llm_cfg.model),
-                temperature=rec_llm_cfg.temperature,
-                max_tokens=rec_llm_cfg.max_tokens,
+            instructions_md = await _generate_instructions_direct(
+                session, brief_text, papers_for_rec, agent_name,
             )
-            engine = RecommenderEngine(llm)
-
-            session_id = str(uuid.uuid4())
-            loop = asyncio.get_event_loop()
-            # Carry ContextVars (Portkey trace_id, BYOK keys) across the
-            # threadpool — the recommender makes multiple LLM calls and
-            # we want them grouped under the chat's trace.
-            import contextvars
-            _ctx = contextvars.copy_context()
-            result = await loop.run_in_executor(
-                None,
-                lambda: _ctx.run(
-                    engine.recommend,
-                    brief_text,
-                    papers_for_rec,
-                    session_id,
-                ),
-            )
-
-            instructions_md = result.get("plan_markdown", "")
-        except Exception as e:
-            logger.exception("Recommender failed, using fallback")
-            # Fallback: generate a simpler plan via LLM
+        except Exception:
+            logger.exception("Direct instructions generation failed, using fallback")
             instructions_md = await _fallback_instructions(
                 session, brief_text, papers_for_rec, agent_name
             )
@@ -1536,7 +1519,81 @@ def write_instructions_tool(agent_name: str) -> Tool:
             "required": [],
         },
         execute=_write_instructions,
+        # Plan is written to disk + session state; the LLM only needs the
+        # header line + file pointer in context, not the full preview.
+        obs_chars=1500,
     )
+
+
+async def _generate_instructions_direct(
+    session, brief_text: str, papers: list, agent_name: str
+) -> str:
+    """Generate instructions.md in ONE streamed LLM call from already-analyzed
+    papers. Streams live to the user so the plan renders as it's written.
+
+    Uses the full E3 analysis_text per paper (the deep critique) rather than
+    re-ranking — the analysis already did the evaluation work.
+    """
+    from services.llm.client import LLM
+    from utils.llm_utils import GENERAL_MODEL
+    from core.byok_context import get_byok
+
+    # Resolve the session's selected model (same precedence as elsewhere)
+    _overrides = session.state.get("model_overrides") or {}
+    model = (
+        _overrides.get("_global")
+        or _overrides.get("lead")
+        or _overrides.get("exploration")
+        or ""
+    ).strip()
+    if not model:
+        _byok = get_byok()
+        if _byok and _byok.is_active() and _byok.anthropic and not _byok.openai:
+            model = "claude-haiku-4-5"
+        else:
+            model = GENERAL_MODEL
+
+    paper_blocks = []
+    for p in papers:
+        analysis = (p.get("analysis_text", "") or "").strip()
+        authors = ", ".join(p.get("authors", [])[:3])
+        meta = f"({p.get('year', '?')})" + (f" — {authors}" if authors else "")
+        paper_blocks.append(f"### {p['title']} {meta}\n\n{analysis}")
+
+    prompt = f"""Generate a comprehensive, actionable experimental plan in Markdown
+based on the research brief and the deeply-analyzed papers below.
+
+## Research Brief
+{brief_text}
+
+## Analyzed Papers (full deep-analysis critiques)
+{chr(10).join(paper_blocks)}
+
+Produce a plan with these sections:
+1. Executive Summary
+2. Recommended Strategy (grounded in the papers above — cite them by title)
+3. Dataset & Evaluation Setup
+4. Implementation Steps (concrete, ordered)
+5. Hyperparameter Reference (pull specifics from the analyses)
+6. Risk Analysis & Mitigations
+7. Timeline
+
+Be specific and reference the actual methods from the analyzed papers.
+"""
+
+    async def _on_chunk(chunk: str) -> None:
+        try:
+            await session.send_stream(agent_name, chunk)
+        except Exception:
+            pass
+
+    plan = await LLM(model, temperature=0.2, max_tokens=12000).stream(
+        system="You are a research planning expert. Generate actionable, paper-grounded experimental plans in clean Markdown.",
+        user=prompt,
+        on_chunk=_on_chunk,
+        label="exploration.write_instructions",
+    )
+    return plan
 
 
 async def _fallback_instructions(

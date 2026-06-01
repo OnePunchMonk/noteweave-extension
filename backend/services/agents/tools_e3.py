@@ -22,6 +22,7 @@ async def run_e3_critic(
     title: str = "",
     persona_override: str | None = None,
     on_chunk=None,
+    model_override: str | None = None,
 ) -> str:
     """
     Run E3 enhanced two-pass critic on text content.
@@ -105,10 +106,23 @@ async def run_e3_critic(
         # rest of the chat.
         import contextvars as _cv
         _ctx = _cv.copy_context()
+        # Build config override when a specific model was requested so the
+        # E3 analyzer uses the same model the calling agent was overridden to
+        # (e.g. when exploration runs on claude-opus-4-7, deep_analysis should
+        # too, not fall back to the config.yaml default gpt-5.4).
+        model_cfg: dict | None = None
+        if model_override:
+            provider = "anthropic" if model_override.lower().startswith("claude") else "openai"
+            model_cfg = {
+                "provider": provider,
+                "primary_model": model_override,
+                "models": {provider: {"model": model_override}},
+            }
         result = await loop.run_in_executor(
             None,
             lambda: _ctx.run(
                 analyze_paper, paper_json,
+                config=model_cfg,
                 domain=domain,
                 persona_override=persona_override,
                 pass2_on_chunk=_on_pass2_chunk,
