@@ -430,6 +430,8 @@
     // ── Pipeline bar ──────────────────────────────────────────────────────────
     const AGENT_TO_STAGE = {
         orchestrator: 'explore', exploration: 'explore', execution: 'explore',
+        lead: 'exploration', search_sub: 'exploration', analyze_sub: 'exploration',
+        writer_sub: 'exploration',
     };
     const STAGE_ORDER = ['explore'];
 
@@ -1251,12 +1253,13 @@
         vscode.setState({ ..._savedState, targetAgent: currentTargetAgent });
     }
 
-    const MODE_LABELS = { ask: 'Permission mode', auto: 'Auto', plan: 'Plan mode' };
+    const MODE_LABELS = { ask: 'Ask', execute: 'Edit automatically', auto: 'Auto', plan: 'Plan mode' };
     // Lucide paths — must match SidebarProvider mode-item SVGs; toolbar icons are 16px.
     const MODE_ICONS = {
         auto: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M3 5h4"/><path d="M19 17v4"/><path d="M17 19h4"/></svg>',
         ask: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 12.5V10a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1.4"/><path d="M14 11V9a2 2 0 1 0-4 0v2"/><path d="M10 10.5V5a2 2 0 1 0-4 0v9"/><path d="m7 15-1.76-1.76a2 2 0 0 0-2.83 2.82l3.6 3.6C7.5 21.14 9.2 22 12 22h2a8 8 0 0 0 8-8V7a2 2 0 1 0-4 0v5"/></svg>',
         plan: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect width="6" height="6" x="3" y="4" rx="1"/></svg>',
+        execute: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
     };
 
     function setMode(mode) {
@@ -1269,7 +1272,7 @@
         // Update input area accent color
         const inputArea = document.getElementById('input-area');
         if (inputArea) {
-            inputArea.classList.remove('mode-auto', 'mode-ask', 'mode-plan');
+            inputArea.classList.remove('mode-auto', 'mode-ask', 'mode-plan', 'mode-execute');
             inputArea.classList.add('mode-' + mode);
         }
         // Update checkmarks
@@ -1502,17 +1505,24 @@
     // to reset the picker because per-webview vscode.getState() doesn't
     // share across instances). Backend gets a copy on every send.
     // Single model applies to every agent. `_currentAgentModels()` still
-    // returns the per-agent shape the backend expects ({scoping, exploration,
-    // orchestrator}), but every entry is the same model. Reasoning levels
-    // are class-level on each agent (orchestrator=minimal, scoping=low,
-    // exploration=medium) — picking gpt-5.5 here gives full power to the
-    // exploration agent while keeping routing snappy.
+    // One model applies to all agents in the session. The backend reads
+    // model_overrides keyed by agent name; we set every known agent name
+    // plus a _global sentinel that the recommender/infra helpers fall back to.
     let _currentModel = DEFAULT_MODEL;
     function _currentAgentModels() {
         return {
+            // New LeadAgent architecture
+            lead: _currentModel,
+            search_sub: _currentModel,
+            analyze_sub: _currentModel,
+            writer_sub: _currentModel,
+            // Legacy aliases (old extension state / direct-agent links)
             scoping: _currentModel,
             exploration: _currentModel,
             orchestrator: _currentModel,
+            // Global sentinel — infra helpers (recommender, rerank, etc.)
+            // read this when no per-agent key matches
+            _global: _currentModel,
         };
     }
     function _updateModelButtonLabel() {
@@ -2124,6 +2134,12 @@
                 // up the existing chat title without a fresh LLM call.
                 if (typeof msg.title === 'string') {
                     setChatTitle(msg.title);
+                }
+                // Re-sync mode to backend on every fresh session connect so
+                // plan/ask mode is preserved across session switches.
+                // Only send if non-default (auto) to avoid no-op traffic.
+                if (currentMode && currentMode !== 'auto' && !msg.pipeline_active) {
+                    vscode.postMessage({ type: 'agent_mode', mode: currentMode });
                 }
 
                 if (msg.pending_input?.kind === 'ask_user') {
@@ -4231,12 +4247,9 @@
                 const optEsc = escapeHtml(String(opt));
                 return `<button type="button" class="nw-q-chip" data-q="${safeId}" data-opt-idx="${i}" data-opt-value="${escapeAttribute(String(opt))}">${optEsc}</button>`;
             }).join('');
-            const otherChip = allowOther
-                ? `<button type="button" class="nw-q-chip nw-q-chip-other" data-q="${safeId}" data-opt-other="1">Other…</button>`
-                : '';
-            const otherInput = allowOther
-                ? `<input type="text" class="nw-q-other-input hidden" data-q="${safeId}" placeholder="Type your own…" />`
-                : '';
+            // Always show "Other…" chip so users can write their own answer
+            const otherChip = `<button type="button" class="nw-q-chip nw-q-chip-other" data-q="${safeId}" data-opt-other="1">Other…</button>`;
+            const otherInput = `<input type="text" class="nw-q-other-input hidden" data-q="${safeId}" placeholder="Type your own…" />`;
             bodyHtml = `<div class="nw-q-chips">${chips}${otherChip}</div>${otherInput}`;
         } else if (q.type === 'textarea') {
             bodyHtml = `<textarea class="nw-q-textarea" data-q="${safeId}" rows="3" placeholder="${placeholder}"></textarea>`;
@@ -4291,6 +4304,23 @@
             sec.querySelectorAll('.nw-q-chip').forEach(chip => {
                 chip.addEventListener('click', () => {
                     if (chip.dataset.optOther) {
+                        const otherAlreadySelected = chip.classList.contains('selected');
+                        if (otherAlreadySelected) {
+                            // Toggle off — hide input and deselect
+                            if (otherInput) { otherInput.classList.add('hidden'); otherInput.value = ''; }
+                            if (qtype === 'single_select') {
+                                state.value = null;
+                                setActive(qid, { activeIndices: [] });
+                            } else {
+                                const arr = Array.isArray(state.value) ? state.value.filter(v => !(typeof v === 'string' && v.startsWith('_other:'))) : [];
+                                state.value = arr;
+                                const activeIndices = Array.from(sec.querySelectorAll('.nw-q-chip[data-opt-value]'))
+                                    .filter(el => arr.includes(el.dataset.optValue))
+                                    .map(el => Number(el.dataset.optIdx));
+                                setActive(qid, { activeIndices });
+                            }
+                            return;
+                        }
                         // Other → reveal input. For single, deselect option chips.
                         if (otherInput) {
                             otherInput.classList.remove('hidden');
@@ -4331,9 +4361,14 @@
                             .map(el => Number(el.dataset.optIdx));
                         setActive(qid, { activeIndices });
                     } else {
-                        // single_select
-                        state.value = optValue;
-                        setActive(qid, { activeIndices: [Number(chip.dataset.optIdx)] });
+                        // single_select — clicking the already-selected chip deselects it
+                        if (state.value === optValue) {
+                            state.value = null;
+                            setActive(qid, { activeIndices: [] });
+                        } else {
+                            state.value = optValue;
+                            setActive(qid, { activeIndices: [Number(chip.dataset.optIdx)] });
+                        }
                     }
                 });
             });

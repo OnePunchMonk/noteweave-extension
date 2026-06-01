@@ -18,24 +18,34 @@ export type BridgedEvent = Record<string, unknown> & { type: string };
 /** Stable numeric id per Noteweave agent name. The webview keys characters
  *  by number; we pin these so the same agent always gets the same seat. */
 const AGENT_IDS: Record<string, number> = {
+    lead: 1,
+    search_sub: 2,
+    analyze_sub: 3,
+    writer_sub: 4,
+    coding: 5,
+    draft: 6,
+    reviewer: 7,
+    system: 8,
+    // Legacy aliases kept so old transcripts don't break
     orchestrator: 1,
-    scoping: 2,
-    exploration: 3,
-    coding: 4,
-    draft: 5,
-    reviewer: 6,
-    system: 7,
+    scoping: 1,
+    exploration: 1,
 };
 
 /** Display label for the character bubble / folderName field. */
 const AGENT_LABELS: Record<string, string> = {
-    orchestrator: 'Orchestrator',
-    scoping: 'Scoping',
-    exploration: 'Exploration',
+    lead: 'Noteweave',
+    search_sub: 'Search',
+    analyze_sub: 'Analyze',
+    writer_sub: 'Writer',
     coding: 'Coding',
     draft: 'Draft',
     reviewer: 'Reviewer',
     system: 'System',
+    // Legacy aliases
+    orchestrator: 'Noteweave',
+    scoping: 'Noteweave',
+    exploration: 'Noteweave',
 };
 
 /** Map our tool-name vocabulary onto the upstream "Claude Code tool"

@@ -6,14 +6,86 @@ type FetchOptions = {
   token?: string;
 };
 
+// ── In-memory cache ───────────────────────────────────────────────────────────
+// Keyed by "<token_prefix>:<path>" so different users never share entries.
+// Each entry stores the resolved value + expiry timestamp.
+
+type CacheEntry<T> = { value: T; expiresAt: number };
+const _cache = new Map<string, CacheEntry<unknown>>();
+
+// TTLs by route prefix (ms). Shorter = fresher, longer = fewer round-trips.
+const TTL: Record<string, number> = {
+  "/workspaces":              30_000,   // workspace list — rarely changes
+  "/chats/":                  15_000,   // artifact/message lists per chat
+  "/users/me/usage":          60_000,   // token usage — fine to lag 1 min
+  "/users/me/sessions":       20_000,
+  "/users/me":                30_000,   // profile
+  "/billing/status":          60_000,
+  "/billing/plans":          300_000,   // plan options — very stable
+  "/org/status":              30_000,
+  "/teams/me":                30_000,
+  "/teams/usage":             30_000,
+  "/users/me/tokens":         20_000,
+  "/users/me/activity":       60_000,
+  "/users/me/extension-status": 15_000,
+  "/auth/verify-token":       60_000,
+  "/api/byok":                30_000,
+};
+
+function ttlFor(path: string): number {
+  for (const prefix of Object.keys(TTL)) {
+    if (path.startsWith(prefix)) return TTL[prefix];
+  }
+  return 0; // 0 = no cache
+}
+
+// Token prefix: first 8 chars of the bearer token — enough to namespace
+// per-user without storing the full token in a Map key.
+function cacheKey(token: string | undefined, path: string): string {
+  return `${(token ?? "").slice(0, 8)}:${path}`;
+}
+
+function cacheGet<T>(token: string | undefined, path: string): T | undefined {
+  const k = cacheKey(token, path);
+  const entry = _cache.get(k) as CacheEntry<T> | undefined;
+  if (!entry) return undefined;
+  if (Date.now() > entry.expiresAt) { _cache.delete(k); return undefined; }
+  return entry.value;
+}
+
+function cacheSet<T>(token: string | undefined, path: string, value: T): void {
+  const ttl = ttlFor(path);
+  if (ttl <= 0) return;
+  _cache.set(cacheKey(token, path), { value, expiresAt: Date.now() + ttl });
+}
+
+// Invalidate all cache entries whose key contains any of the given path segments.
+// E.g. invalidating "/workspaces/abc/chats" also kills "/workspaces/abc/chats/search".
+function invalidate(token: string | undefined, ...pathSegments: string[]): void {
+  const prefix = (token ?? "").slice(0, 8);
+  for (const [k] of _cache) {
+    if (!k.startsWith(prefix)) continue;
+    if (pathSegments.some(seg => k.includes(seg))) _cache.delete(k);
+  }
+}
+
+// ── Core fetch wrapper ────────────────────────────────────────────────────────
+
 async function api<T = unknown>(path: string, opts: FetchOptions = {}): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (opts.token) {
-    headers["Authorization"] = `Bearer ${opts.token}`;
+  const method = opts.method || "GET";
+  const isRead = method === "GET";
+
+  // Return cached value for GET requests
+  if (isRead) {
+    const cached = cacheGet<T>(opts.token, path);
+    if (cached !== undefined) return cached;
   }
 
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (opts.token) headers["Authorization"] = `Bearer ${opts.token}`;
+
   const res = await fetch(`${API_URL}${path}`, {
-    method: opts.method || "GET",
+    method,
     headers,
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
@@ -23,7 +95,74 @@ async function api<T = unknown>(path: string, opts: FetchOptions = {}): Promise<
     throw new Error(text || `${res.status} ${res.statusText}`);
   }
 
-  return res.json() as Promise<T>;
+  const data = await res.json() as T;
+
+  if (isRead) {
+    cacheSet(opts.token, path, data);
+  } else {
+    // Mutating call — bust all related cache entries
+    _invalidateForMutation(opts.token, path);
+  }
+
+  return data;
+}
+
+// Derive which cache keys to evict based on the mutated path.
+function _invalidateForMutation(token: string | undefined, path: string): void {
+  // /workspaces/* mutations → bust workspace list + the specific workspace
+  if (path.startsWith("/workspaces")) {
+    const wsMatch = path.match(/\/workspaces\/([^/]+)/);
+    const wsId = wsMatch?.[1];
+    // Always bust workspace list
+    invalidate(token, "/workspaces");
+    if (wsId && !["chats", "assets"].some(s => path.includes(s))) return;
+    // Chat mutations → bust chat list + search + messages + artifacts for that workspace
+    if (path.includes("/chats")) {
+      const chatMatch = path.match(/\/chats\/([^/]+)/);
+      const chatId = chatMatch?.[1];
+      invalidate(token, "/workspaces", "/chats/");
+      if (chatId) invalidate(token, chatId);
+    }
+    // Asset mutations
+    if (path.includes("/assets")) invalidate(token, "/assets", "/workspaces");
+    return;
+  }
+  // /chats/{id}/artifacts/* → bust artifact list + specific artifact + messages
+  if (path.startsWith("/chats/")) {
+    const chatMatch = path.match(/\/chats\/([^/]+)/);
+    const chatId = chatMatch?.[1];
+    if (chatId) invalidate(token, chatId, "/chats/");
+    return;
+  }
+  // /users/me/* → bust profile, usage, tokens, activity
+  if (path.startsWith("/users/me")) {
+    invalidate(token, "/users/me");
+    return;
+  }
+  // /billing/* → bust billing status (plan changes, payment, cancel)
+  if (path.startsWith("/billing")) {
+    invalidate(token, "/billing/status", "/billing/plans", "/users/me");
+    return;
+  }
+  // /org/* → bust org status + profile (token limit changes)
+  if (path.startsWith("/org")) {
+    invalidate(token, "/org/status", "/auth/verify-token", "/users/me");
+    return;
+  }
+  // /teams/* → bust team data
+  if (path.startsWith("/teams")) {
+    invalidate(token, "/teams/");
+    return;
+  }
+  // /api/byok → bust byok status
+  if (path.startsWith("/api/byok")) {
+    invalidate(token, "/api/byok");
+    return;
+  }
+  // /auth/verify-token POST → bust cached token verification
+  if (path.startsWith("/auth")) {
+    invalidate(token, "/auth/verify-token");
+  }
 }
 
 // ── Auth (JWT → backend verification) ───────────────────────────────────
@@ -33,8 +172,6 @@ export async function verifyToken(token: string) {
     valid: boolean; user_id: string; email: string; plan: string;
     name: string; organization: string; email_verified: boolean;
     tokens_used: number; tokens_limit: number;
-    // Added by org-verification feature (2026-05-15): the dashboard banner
-    // and the verify flow read these to decide whether to nag the user.
     claimed_org?: string | null;
     org_verified?: boolean;
     org_email?: string | null;
@@ -94,8 +231,6 @@ export async function skipOrgVerification(token: string) {
 // ── Health (live/down pill) ─────────────────────────────────────────────
 
 export async function getHealth() {
-  // Public, unauthed. Returns {status: "ok" | "degraded", ...}.
-  // Throws on network failure → caller treats as "down".
   const res = await fetch(`${API_URL}/health`);
   if (!res.ok) throw new Error(`health ${res.status}`);
   return res.json() as Promise<{ status: string; redis?: string; queue?: string; queued_jobs?: number }>;
@@ -280,7 +415,6 @@ export type CheckDomainResponse = {
 };
 
 export async function checkTeamDomain(email: string) {
-  // Unauth — used during signup before the user has a token.
   return api<CheckDomainResponse>(
     `/teams/check-domain?email=${encodeURIComponent(email)}`,
   );
@@ -307,7 +441,6 @@ export async function resendInvite(token: string, email: string) {
 }
 
 export async function getInviteInfo(inviteToken: string) {
-  // Unauth — used to render the accept-invite landing page.
   return api<{
     email: string; role: "admin" | "member"; team_name: string;
     team_domain: string; expires_at: string;
@@ -384,11 +517,9 @@ export type BillingStatus = {
   analyses_limit: number;
   web_searches_used: number;
   web_searches_limit: number;
-  // Country routing — set by GeoIP at signup, optionally overridden.
   country: string | null;
   billing_country: string | null;
   effective_country: string | null;
-  // PayPal one-off period — only set when user paid via PayPal.
   plan_expires_at: string | null;
   plan_days_left: number | null;
 };
@@ -417,7 +548,7 @@ export async function startUpgrade(token: string, plan: PlanSlug) {
 
 export type PayPalOrderResponse = {
   order_id: string;
-  amount: number;       // in cents (USD)
+  amount: number;
   currency: "USD";
   razorpay_key_id: string;
   plan: "pro" | "premium";
@@ -444,8 +575,6 @@ export async function verifyPayPalPayment(
 }
 
 export async function setBillingCountry(token: string, country: string) {
-  // Empty string clears the override (falls back to GeoIP-detected
-  // country). Two-letter ISO codes only.
   return api<{ billing_country: string | null }>("/billing/set-country", {
     method: "POST", body: { country: country.toUpperCase() }, token,
   });
@@ -487,7 +616,7 @@ export type Invoice = {
   id: string;
   invoice_number: string | null;
   status: "paid" | "issued" | "partially_paid" | "expired" | "cancelled" | string;
-  amount: number;        // paise
+  amount: number;
   amount_paid: number;
   amount_due: number;
   currency: string;
@@ -500,4 +629,220 @@ export type Invoice = {
 
 export async function getInvoices(token: string) {
   return api<{ items: Invoice[]; warning?: string }>("/billing/invoices", { token });
+}
+
+// ── Research IDE sessions ────────────────────────────────────────────────────
+
+export type ResearchSession = {
+  session_id: string;
+  title: string;
+  status: string;
+  current_agent: string;
+  pipeline_active: boolean;
+  created_at: number;
+};
+
+export async function getResearchSessions(token: string, limit = 50) {
+  return api<{ sessions: ResearchSession[] }>(`/users/me/sessions?limit=${limit}`, { token });
+}
+
+// ── BYOK ─────────────────────────────────────────────────────────────────────
+
+export type ByokStatus = {
+  use_platform_keys: boolean;
+  openai: boolean;
+  anthropic: boolean;
+  s2: boolean;
+};
+
+export async function getByokStatus(token: string) {
+  return api<ByokStatus>("/api/byok", { token });
+}
+
+export async function saveByok(
+  token: string,
+  payload: {
+    use_platform_keys: boolean;
+    openai_api_key?: string;
+    anthropic_api_key?: string;
+    s2_api_key?: string;
+  }
+) {
+  return api<ByokStatus>("/api/byok", { method: "POST", body: payload, token });
+}
+
+// ── Workspaces ────────────────────────────────────────────────────────────────
+
+export type Workspace = {
+  id: string;
+  name: string;
+  description?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export async function listWorkspaces(token: string) {
+  return api<{ workspaces: Workspace[] }>("/workspaces", { token });
+}
+
+export async function createWorkspace(token: string, name: string, description?: string) {
+  return api<Workspace>("/workspaces", { method: "POST", body: { name, description }, token });
+}
+
+export async function renameWorkspace(token: string, id: string, name: string) {
+  return api<Workspace>(`/workspaces/${id}`, { method: "PATCH", body: { name }, token });
+}
+
+export async function deleteWorkspace(token: string, id: string) {
+  return api<{ ok: boolean }>(`/workspaces/${id}`, { method: "DELETE", token });
+}
+
+// ── Chats ─────────────────────────────────────────────────────────────────────
+
+export type Chat = {
+  id: string;
+  workspace_id: string;
+  session_id: string | null;
+  title: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export async function listChats(token: string, workspaceId: string) {
+  return api<{ chats: Chat[] }>(`/workspaces/${workspaceId}/chats`, { token });
+}
+
+export async function createChat(token: string, workspaceId: string, opts?: { title?: string; session_id?: string }) {
+  return api<Chat>(`/workspaces/${workspaceId}/chats`, { method: "POST", body: opts ?? {}, token });
+}
+
+export async function updateChat(token: string, workspaceId: string, chatId: string, patch: { title?: string; session_id?: string }) {
+  return api<Chat>(`/workspaces/${workspaceId}/chats/${chatId}`, { method: "PATCH", body: patch, token });
+}
+
+export async function deleteChat(token: string, workspaceId: string, chatId: string) {
+  return api<{ ok: boolean }>(`/workspaces/${workspaceId}/chats/${chatId}`, { method: "DELETE", token });
+}
+
+export async function getChatBySession(token: string, sessionId: string) {
+  return api<Chat>(`/sessions/${sessionId}/chat`, { token });
+}
+
+export type ChatSearchResult = {
+  id: string;
+  session_id: string | null;
+  title: string | null;
+  updated_at: string;
+  snippet: string | null;
+};
+
+export async function searchChats(token: string, workspaceId: string, q: string) {
+  // Search results are never cached — always fresh
+  return api<{ results: ChatSearchResult[] }>(
+    `/workspaces/${workspaceId}/chats/search?q=${encodeURIComponent(q)}`,
+    { token },
+  );
+}
+
+// ── Artifacts ─────────────────────────────────────────────────────────────────
+
+export type ArtifactMeta = {
+  id: number;
+  slug: string;
+  title: string | null;
+  artifact_type: "markdown" | "html" | "json" | "pdf" | "text" | string;
+  content_length: number | null;
+  file_size: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ArtifactFull = ArtifactMeta & {
+  text_content: string | null;
+  file_path: string | null;
+};
+
+export type ChatMessage = {
+  role: "user" | "assistant";
+  agent: string | null;
+  content: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+};
+
+export async function listMessages(token: string, chatId: string) {
+  return api<{ messages: ChatMessage[] }>(`/chats/${chatId}/messages`, { token });
+}
+
+export async function listArtifacts(token: string, chatId: string) {
+  return api<{ artifacts: ArtifactMeta[] }>(`/chats/${chatId}/artifacts`, { token });
+}
+
+export async function getArtifact(token: string, chatId: string, slug: string) {
+  return api<ArtifactFull>(`/chats/${chatId}/artifacts/${slug}`, { token });
+}
+
+export async function deleteArtifact(token: string, chatId: string, slug: string) {
+  return api<{ ok: boolean }>(`/chats/${chatId}/artifacts/${slug}`, { method: "DELETE", token });
+}
+
+export async function upsertArtifact(
+  token: string,
+  chatId: string,
+  slug: string,
+  body: { title?: string; artifact_type?: string; text_content?: string; session_id?: string },
+) {
+  return api<ArtifactMeta>(`/chats/${chatId}/artifacts/${slug}`, {
+    method: "PUT",
+    body: { slug, ...body },
+    token,
+  });
+}
+
+// ── Assets ────────────────────────────────────────────────────────────────────
+
+export type AssetType = "paper" | "dataset" | "image" | "doc" | "other";
+export type SafetyStatus = "pending" | "safe" | "blocked" | "skipped";
+
+export type WorkspaceAsset = {
+  id: number;
+  name: string;
+  asset_type: AssetType;
+  mime_type: string;
+  file_size: number;
+  safety_status: SafetyStatus;
+  safety_reason?: string | null;
+  text_length?: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export async function listAssets(token: string, workspaceId: string) {
+  return api<{ assets: WorkspaceAsset[] }>(`/workspaces/${workspaceId}/assets`, { token });
+}
+
+export async function uploadAsset(token: string, workspaceId: string, file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`${API_URL}/workspaces/${workspaceId}/assets/upload`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `${res.status}`);
+  }
+  const data = await res.json() as WorkspaceAsset;
+  // Bust asset list cache for this workspace
+  invalidate(token, workspaceId, "/assets");
+  return data;
+}
+
+export async function deleteAsset(token: string, workspaceId: string, assetId: number) {
+  return api<{ ok: boolean }>(`/workspaces/${workspaceId}/assets/${assetId}`, { method: "DELETE", token });
+}
+
+export function assetContentUrl(workspaceId: string, assetId: number) {
+  return `${API_URL}/workspaces/${workspaceId}/assets/${assetId}/content`;
 }

@@ -24,8 +24,8 @@ const nextConfig: NextConfig = {
     // host main_webapp/pricing.js calls — keeps logged-in + public
     // pricing surfaces using identical GeoIP signal.
     const connectSrc = isProd
-      ? "connect-src 'self' https://api.noteweave.io https://analytics.noteweave.io https://accounts.google.com https://api.razorpay.com https://lumberjack.razorpay.com https://ipapi.co"
-      : "connect-src 'self' http://localhost:7432 http://localhost:7433 ws://localhost:3000 ws://localhost:3001 https://api.noteweave.io https://analytics.noteweave.io https://accounts.google.com https://api.razorpay.com https://lumberjack.razorpay.com https://ipapi.co";
+      ? "connect-src 'self' https://api.noteweave.io wss://api.noteweave.io https://analytics.noteweave.io https://accounts.google.com https://api.razorpay.com https://lumberjack.razorpay.com https://ipapi.co"
+      : "connect-src 'self' http://localhost:7432 http://localhost:7433 ws://localhost:7432 ws://localhost:7433 ws://localhost:3000 ws://localhost:3001 https://api.noteweave.io https://analytics.noteweave.io https://accounts.google.com https://api.razorpay.com https://lumberjack.razorpay.com https://ipapi.co";
     const imgSrc = isProd
       ? "img-src 'self' data: blob: https:"
       : "img-src 'self' data: blob: http: https:";
@@ -40,7 +40,7 @@ const nextConfig: NextConfig = {
       connectSrc,
       // Razorpay opens its checkout in an iframe served from
        // api.razorpay.com (and *.rzp.io for the hosted-page fallback).
-       "frame-src https://accounts.google.com https://api.razorpay.com https://*.razorpay.com https://*.rzp.io",
+       "frame-src blob: https://accounts.google.com https://api.razorpay.com https://*.razorpay.com https://*.rzp.io",
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self' https://accounts.google.com",

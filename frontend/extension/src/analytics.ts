@@ -139,7 +139,7 @@ export async function identifyFromCachedToken(context: vscode.ExtensionContext):
 
         const cfg = vscode.workspace.getConfiguration('noteweave');
         const serverUrl = cfg
-            .get<string>('serverUrl', 'https://api.noteweave.io')
+            .get<string>('serverUrl', 'http://localhost:7432')
             .replace('ws://', 'http://')
             .replace('wss://', 'https://');
 

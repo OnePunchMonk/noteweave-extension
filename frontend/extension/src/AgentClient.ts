@@ -410,7 +410,7 @@ export class AgentClient {
         console.log(`[NW] sendApproval: ${decision}`);
         this.sendWs({ type: 'approval', decision });
     }
-    sendModeChange(mode: 'ask' | 'auto' | 'plan'): void {
+    sendModeChange(mode: 'ask' | 'auto' | 'plan' | 'execute'): void {
         console.log(`[NW] sendModeChange: ${mode}`);
         this.sendWs({ type: 'mode_change', mode });
     }

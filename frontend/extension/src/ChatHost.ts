@@ -97,8 +97,8 @@ export class ChatHost {
 
     private _byokApiBase(): string {
       const config = vscode.workspace.getConfiguration('noteweave');
-      const raw = config.get<string>('serverUrl', 'https://api.noteweave.io')
-        || 'https://api.noteweave.io';
+      const raw = config.get<string>('serverUrl', 'http://localhost:7432')
+        || 'http://localhost:7432';
       return raw.replace('ws://', 'http://').replace('wss://', 'https://');
     }
 
@@ -1185,7 +1185,7 @@ export class ChatHost {
                         let userName: string | null = null;
                         try {
                             const config = vscode.workspace.getConfiguration('noteweave');
-                            const serverUrl: string = config.get('serverUrl', 'https://api.noteweave.io');
+                            const serverUrl: string = config.get('serverUrl', 'http://localhost:7432');
                             const httpUrl = serverUrl.replace('ws://', 'http://').replace('wss://', 'https://');
                             const info = await this._verifyToken(httpUrl, token);
                             if (info?.valid) { userName = info.name || null; }
@@ -1480,7 +1480,7 @@ export class ChatHost {
         // so the response can take 5-15s (or more for long audio).
         try {
             const config = vscode.workspace.getConfiguration('noteweave');
-            const serverUrl = (config.get<string>('serverUrl', 'https://api.noteweave.io') || 'https://api.noteweave.io')
+            const serverUrl = (config.get<string>('serverUrl', 'http://localhost:7432') || 'http://localhost:7432')
                 .replace('ws://', 'http://').replace('wss://', 'https://');
             const token = await this._getToken();
 
@@ -1650,9 +1650,9 @@ export class ChatHost {
 
     private async _loginFlow(): Promise<string | null> {
         const config = vscode.workspace.getConfiguration('noteweave');
-        const serverUrl: string = config.get('serverUrl', 'https://api.noteweave.io')
+        const serverUrl: string = config.get('serverUrl', 'http://localhost:7432')
             .replace('ws://', 'http://').replace('wss://', 'https://');
-        const dashboardUrl: string = config.get('dashboardUrl', 'https://apps.noteweave.io');
+        const dashboardUrl: string = config.get('dashboardUrl', 'http://localhost:3000');
 
         // Show options: open tokens page directly, or paste an existing token
         const choice = await vscode.window.showQuickPick(
@@ -1735,7 +1735,7 @@ export class ChatHost {
         }
 
         const config = vscode.workspace.getConfiguration('noteweave');
-        const serverUrl: string = config.get('serverUrl', 'https://api.noteweave.io');
+        const serverUrl: string = config.get('serverUrl', 'http://localhost:7432');
 
         // Verify token is still valid
         const httpCheck = serverUrl.replace('ws://', 'http://').replace('wss://', 'https://');
@@ -2163,22 +2163,9 @@ export class ChatHost {
           <button id="btn-slash" class="input-tool-btn" data-nw-tip="Change agents" aria-label="Commands, choose agent"><span class="slash-btn-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg></span><span class="slash-label">Agent</span></button>
           <div id="slash-menu" class="hidden">
             <div class="slash-menu-title">Commands</div>
-            <div class="slash-item selected" data-cmd="/auto" data-desc="Automatically picks the right agent for you based on your message and context" data-nw-tip-pos="top" data-nw-tip="Change agents">
+            <div class="slash-item selected" data-cmd="/auto" data-desc="Noteweave handles everything — clarifies if needed, searches papers, analyzes and writes a plan" data-nw-tip-pos="top" data-nw-tip="Research agent">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">Agent</span><span class="slash-desc">Automatically picks the right agent for you</span></span>
-            </div>
-            <div class="slash-item" data-cmd="/scope" data-desc="Scope the research question with a few clarifying questions — hands off to Explore" data-nw-tip-pos="top" data-nw-tip="Scope research">
-              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">Scope</span><span class="slash-desc">Clarify research question &amp; pick the domain</span></span>
-            </div>
-            <div class="slash-item" data-cmd="/explore" data-desc="Search papers across 12 providers (pill-routed), read PDFs, domain-specific deep analysis" data-nw-tip-pos="top" data-nw-tip="Explore papers">
-              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">Explore</span><span class="slash-desc">Search, read &amp; analyze papers</span></span>
-            </div>
-            <div class="slash-item disabled" data-cmd="/execution" data-desc="Code, experiments, and implementation (coming soon)" aria-disabled="true" data-nw-tip-pos="top" data-nw-tip="Execution (coming soon)">
-              <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
-              <span class="slash-text"><span class="slash-cmd">Execution</span><span class="slash-desc">Code &amp; experiments</span></span>
-              <span class="nw-coming-soon-pill">Coming soon</span>
+              <span class="slash-text"><span class="slash-cmd">Agent</span><span class="slash-desc">Research assistant — clarify, search, analyze, plan</span></span>
             </div>
             <div class="slash-item hidden" data-cmd="/status" data-desc="Show current pipeline state" data-nw-tip-pos="top" data-nw-tip="Pipeline status">
               <span class="slash-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg></span>
@@ -2239,25 +2226,32 @@ export class ChatHost {
             <button id="btn-mode" class="input-tool-btn mode-btn" data-nw-tip="Agent run mode" aria-label="Agent mode"><span class="mode-btn-icon"></span><span class="mode-btn-label">Auto</span></button>
             <div id="modes-panel" class="hidden">
               <div class="modes-header">Modes</div>
-              <div class="mode-item selected" data-mode="auto" data-nw-tip-pos="top" data-nw-tip="Auto mode — agent chooses tools">
-                <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M3 5h4"/><path d="M19 17v4"/><path d="M17 19h4"/></svg></span>
-                <div class="mode-content">
-                  <span class="mode-name">Auto</span>
-                  <span class="mode-desc">Agent chooses tools freely; may self-plan.</span>
-                </div>
-              </div>
-              <div class="mode-item" data-mode="ask" data-nw-tip-pos="top" data-nw-tip="Permission mode — confirm each tool">
+              <div class="mode-item" data-mode="ask" data-nw-tip-pos="top" data-nw-tip="Ask before each action">
                 <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 12.5V10a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1.4"/><path d="M14 11V9a2 2 0 1 0-4 0v2"/><path d="M10 10.5V5a2 2 0 1 0-4 0v9"/><path d="m7 15-1.76-1.76a2 2 0 0 0-2.83 2.82l3.6 3.6C7.5 21.14 9.2 22 12 22h2a8 8 0 0 0 8-8V7a2 2 0 1 0-4 0v5"/></svg></span>
                 <div class="mode-content">
-                  <span class="mode-name">Permission mode</span>
-                  <span class="mode-desc">Every tool call asks before running.</span>
+                  <span class="mode-name">Ask before actions</span>
+                  <span class="mode-desc">Agent asks for approval before each action.</span>
                 </div>
               </div>
-              <div class="mode-item" data-mode="plan" data-nw-tip-pos="top" data-nw-tip="Plan mode — plan then execute">
+              <div class="mode-item" data-mode="execute" data-nw-tip-pos="top" data-nw-tip="Edit automatically">
+                <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
+                <div class="mode-content">
+                  <span class="mode-name">Edit automatically</span>
+                  <span class="mode-desc">Agent runs to completion without asking.</span>
+                </div>
+              </div>
+              <div class="mode-item" data-mode="plan" data-nw-tip-pos="top" data-nw-tip="Plan then execute">
                 <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect width="6" height="6" x="3" y="4" rx="1"/></svg></span>
                 <div class="mode-content">
                   <span class="mode-name">Plan mode</span>
-                  <span class="mode-desc">Agent writes a plan first, then executes.</span>
+                  <span class="mode-desc">Agent explores and presents a plan before acting.</span>
+                </div>
+              </div>
+              <div class="mode-item selected" data-mode="auto" data-nw-tip-pos="top" data-nw-tip="Auto — best mode per task">
+                <span class="mode-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M3 5h4"/><path d="M19 17v4"/><path d="M17 19h4"/></svg></span>
+                <div class="mode-content">
+                  <span class="mode-name">Auto</span>
+                  <span class="mode-desc">Automatically choose the best mode for each task.</span>
                 </div>
               </div>
             </div>

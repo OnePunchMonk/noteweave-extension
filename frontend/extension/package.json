@@ -1,8 +1,8 @@
 {
-  "name": "noteweave",
-  "displayName": "Noteweave",
+  "name": "noteweave-dev",
+  "displayName": "Noteweave Dev",
   "description": "AI research agent: hypothesis → experiments → paper, inside VSCode.",
-  "version": "0.3.12-dev",
+  "version": "0.4.0-dev",
   "publisher": "noteweave",
   "icon": "media/icon.png",
   "repository": {
@@ -73,12 +73,12 @@
       "properties": {
         "noteweave.serverUrl": {
           "type": "string",
-          "default": "https://api.noteweave.io",
+          "default": "http://localhost:7432",
           "description": "Noteweave backend server URL (wss:// for WebSocket)."
         },
         "noteweave.dashboardUrl": {
           "type": "string",
-          "default": "https://apps.noteweave.io",
+          "default": "http://localhost:3000",
           "description": "Noteweave dashboard URL (for sign in / sign up)."
         },
         "noteweave.forceUmami": {

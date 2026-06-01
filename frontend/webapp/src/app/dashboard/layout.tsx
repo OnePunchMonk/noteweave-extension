@@ -16,6 +16,7 @@ import {
   MoreHorizontal,
   PanelLeft,
   Loader2,
+  FlaskConical,
 } from "lucide-react";
 
 import { useAuth } from "@/lib/auth-context";
@@ -69,6 +70,7 @@ export function useDashboard() {
 
 const NAV = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
+  { href: "/research-ide", label: "Research IDE", icon: FlaskConical, beta: true },
   { href: "/dashboard/settings", label: "Settings", icon: Settings },
   // Team nav hidden 2026-05-18 — accept-invite + login `next` redirect
   // still need work before the multi-user flow is reliable. The page +
@@ -251,7 +253,9 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
               const active =
                 item.href === "/dashboard"
                   ? pathname === "/dashboard"
-                  : pathname?.startsWith(item.href);
+                  : item.href.startsWith("/dashboard")
+                  ? pathname?.startsWith(item.href)
+                  : pathname === item.href;
               const Icon = item.icon;
               return (
                 <button
@@ -266,7 +270,16 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
                   title={collapsed ? item.label : undefined}
                 >
                   <Icon className="h-4 w-4 shrink-0" />
-                  {!collapsed && <span className="truncate">{item.label}</span>}
+                  {!collapsed && (
+                    <span className="flex flex-1 items-center gap-1.5 truncate">
+                      <span className="truncate">{item.label}</span>
+                      {"beta" in item && item.beta && (
+                        <span className="shrink-0 rounded px-1 py-0.5 text-[10px] font-semibold leading-none bg-[#FBF0EF] text-primary border border-[#E6A3A6]">
+                          Beta
+                        </span>
+                      )}
+                    </span>
+                  )}
                 </button>
               );
             })}
