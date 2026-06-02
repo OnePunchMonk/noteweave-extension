@@ -7,9 +7,10 @@ import * as Separator from "@radix-ui/react-separator";
 import * as ScrollArea from "@radix-ui/react-scroll-area";
 import {
   PanelLeft, PenSquare, Search, Plus, FlaskConical, MoreHorizontal,
-  Loader2, Square, Trash2, Upload, MessageSquare,
-  FileText, Database, FileSymlink, FolderOpen, Image, File,
+  Loader2, Square, Trash2, Upload,
+  FileText, Database, Image, File, ChevronDown,
 } from "lucide-react";
+import { ChatText, FileText as PhosphorFileText, Folder as PhosphorFolder } from "@phosphor-icons/react";
 import { useRouter } from "next/navigation";
 import NextImage from "next/image";
 import { useAuth } from "@/lib/auth-context";
@@ -29,7 +30,7 @@ import {
   AssetGroup, ChatArtifactTree,
   NewFileDialog, NewWorkspaceDialog,
   CentreArtifactViewer, ChatSearchOverlay,
-  IconBtn, WorkspaceSwitcher, UserMenu, Composer,
+  IconBtn, WorkspaceSwitcher, UserMenu, Composer, RI_UI,
 } from "@/components/research-ide";
 
 // ── Main page ──────────────────────────────────────────────────────────────────
@@ -658,7 +659,7 @@ export default function ResearchIDEPage() {
   // ── Guards ────────────────────────────────────────────────────────────────
 
   if (!isLoaded) return (
-    <div className="flex h-screen items-center justify-center bg-[#F7F6F3]">
+    <div className={`${RI_UI.root} flex h-screen items-center justify-center bg-neutral-50`}>
       <Loader2 className="h-8 w-8 animate-spin text-neutral-300" />
     </div>
   );
@@ -691,25 +692,25 @@ export default function ResearchIDEPage() {
   // populated lazily when tab is opened — for now just show active chat artifacts
 
   const TAB_ICONS = [
-    { id: "chats" as SidebarTab, tip: "Chats",  icon: MessageSquare },
-    { id: "files" as SidebarTab, tip: "Files",  icon: FileSymlink },
-    { id: "assets" as SidebarTab, tip: "Assets", icon: FolderOpen },
+    { id: "chats" as SidebarTab, tip: "Chats",  icon: ChatText },
+    { id: "files" as SidebarTab, tip: "Files",  icon: PhosphorFileText },
+    { id: "assets" as SidebarTab, tip: "Assets", icon: PhosphorFolder },
   ];
 
   return (
-    <Tooltip.Provider delayDuration={300}>
+    <Tooltip.Provider delayDuration={0} skipDelayDuration={0}>
       {/* hidden file input for uploads */}
       <input ref={fileInputRef} type="file" className="hidden"
         accept=".pdf,.doc,.docx,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.gif,.webp"
         onChange={handleUploadAsset}
       />
-      <div className="flex h-screen overflow-hidden bg-[#F7F6F3] text-neutral-900 font-sans">
+      <div className={`${RI_UI.root} flex h-screen overflow-hidden bg-[#F1F1F1] text-neutral-900`}>
 
         {/* ── Sidebar ── */}
         {/* Collapsed rail — icon-only when sidebar is closed */}
         {!sidebarOpen && (
-          <aside className="flex w-[52px] shrink-0 flex-col items-center border-r border-neutral-200/80 bg-[#F2F0EC] py-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg overflow-hidden shadow-sm">
+          <aside className="flex w-[52px] shrink-0 flex-col items-center bg-[#F1F1F1] py-3">
+            <div className="flex h-8 w-8 items-center justify-center rounded-[8px] overflow-hidden">
               <NextImage src="/noteweave-symbol.jpg" alt="Noteweave" width={32} height={32} className="object-cover" />
             </div>
             <div className="mt-3 flex flex-col items-center gap-1">
@@ -720,7 +721,11 @@ export default function ResearchIDEPage() {
                 <IconBtn key={t.id} tip={t.tip}
                   active={sidebarTab === t.id}
                   onClick={() => { setSidebarTab(t.id); setSidebarOpen(true); }}>
-                  <t.icon className="h-4 w-4" />
+                  {(() => {
+                    const active = sidebarTab === t.id;
+                    const Icon = t.icon;
+                    return <Icon className="h-5 w-5" weight={active ? "fill" : "regular"} />;
+                  })()}
                 </IconBtn>
               ))}
               <IconBtn tip="New chat" onClick={handleNewChat}>
@@ -730,16 +735,16 @@ export default function ResearchIDEPage() {
             <div className="mt-auto">
               <UserMenu name={user.name} email={user.email}
                 avatarUrl={user.avatar_url} plan={user.plan}
-                onLogout={handleLogout} collapsed />
+                collapsed />
             </div>
           </aside>
         )}
 
         {sidebarOpen && (
-          <aside className="flex w-[248px] shrink-0 flex-col border-r border-neutral-200/80 bg-[#F2F0EC]">
+          <aside className="flex w-[220px] shrink-0 flex-col bg-[#F1F1F1]">
             {/* Top: logo + collapse */}
-            <div className="flex items-center justify-between px-3 pt-3 pb-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg overflow-hidden shadow-sm">
+            <div className="flex items-center justify-between px-3 pt-3 pb-3">
+              <div className="flex h-8 w-8 items-center justify-center rounded-[8px] overflow-hidden">
                 <NextImage src="/noteweave-symbol.jpg" alt="Noteweave" width={32} height={32} className="object-cover" />
               </div>
               <IconBtn tip="Collapse sidebar" onClick={() => setSidebarOpen(false)}>
@@ -748,85 +753,114 @@ export default function ResearchIDEPage() {
             </div>
 
             {/* Workspace switcher */}
-            <div className="px-2 pb-1">
+            <div className="flex items-center gap-1 px-3 pb-3">
+              <div className="min-w-0 flex-1">
               <WorkspaceSwitcher
                 workspace={activeWorkspace}
                 workspaces={workspaces}
                 loading={workspacesLoading}
                 onSelect={handleSelectWorkspace}
                 onNew={() => setNewWsDialogOpen(true)}
+                onLogout={handleLogout}
               />
+              </div>
+              <IconBtn
+                tip="Search chats"
+                onClick={() => setSearchOpen(true)}
+                className="h-8 w-8">
+                <Search className="h-4 w-4" />
+              </IconBtn>
             </div>
 
             {/* 3-tab bar */}
-            <div className="px-2 pb-2">
-              <div className="flex items-center gap-0.5 rounded-xl bg-neutral-200/60 p-1">
+            <div className="px-3 pb-2">
+              <div className="flex w-full items-center gap-1 rounded-[8px] bg-white p-1 ring-1 ring-neutral-200/70">
                 {TAB_ICONS.map(t => (
-                  <button key={t.id} onClick={() => setSidebarTab(t.id)}
-                    className={cn(
-                      "flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-[12px] font-medium transition-colors",
-                      sidebarTab === t.id
-                        ? "bg-white text-neutral-900 shadow-sm"
-                        : "text-neutral-500 hover:text-neutral-700",
-                    )}>
-                    <t.icon className="h-3.5 w-3.5 shrink-0" />
-                    <span>{t.tip}</span>
-                  </button>
+                  (() => {
+                    const active = sidebarTab === t.id;
+                    const Icon = t.icon;
+                    return (
+                      <Tooltip.Root key={t.id}>
+                        <Tooltip.Trigger asChild>
+                          <button onClick={() => setSidebarTab(t.id)}
+                            className={cn(
+                              "flex h-8 items-center gap-1.5 rounded-[6px] text-[14px] leading-5 font-medium transition-colors",
+                              active
+                                ? "min-w-0 flex-1 justify-center bg-neutral-200 px-2 text-neutral-950"
+                                : "w-8 shrink-0 justify-center text-neutral-500 hover:bg-neutral-200/70 hover:text-neutral-800",
+                            )}>
+                            <Icon className="h-5 w-5 shrink-0" weight={active ? "fill" : "regular"} />
+                            {active && <span className="truncate text-[14px] leading-5">{t.tip}</span>}
+                          </button>
+                        </Tooltip.Trigger>
+                        <Tooltip.Portal>
+                          <Tooltip.Content side="bottom" sideOffset={6} className={RI_UI.tooltip}>
+                            {t.tip}
+                            <Tooltip.Arrow className="fill-neutral-800" />
+                          </Tooltip.Content>
+                        </Tooltip.Portal>
+                      </Tooltip.Root>
+                    );
+                  })()
                 ))}
               </div>
             </div>
 
-            <Separator.Root className="mx-3 mb-2 h-px bg-neutral-200/80" />
+            <Separator.Root className="mx-3 mb-0 h-px bg-transparent" />
 
             {/* ── Chats tab ── */}
             {sidebarTab === "chats" && (
               <>
-                <div className="px-2 pb-1.5 space-y-0.5">
-                  <button onClick={handleNewChat}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-[7px] text-[13px] text-neutral-600 hover:bg-neutral-200/50 transition-colors">
-                    <PenSquare className="h-3.5 w-3.5 shrink-0" /> New chat
-                  </button>
-                  <button onClick={() => setSearchOpen(true)}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-[7px] text-[13px] text-neutral-600 hover:bg-neutral-200/50 transition-colors">
-                    <Search className="h-3.5 w-3.5 shrink-0" /> Search
-                    <kbd className="ml-auto text-[10px] text-neutral-400 font-mono">⌘K</kbd>
-                  </button>
-                </div>
-                <div className="px-3 pb-1 text-[11px] font-medium text-neutral-400 uppercase tracking-wide">
-                  All chats
+                <div className="px-3 pb-2">
+                  <div className={RI_UI.sidebarSection}>
+                    <button
+                      type="button"
+                      className={RI_UI.sidebarDisclosure}>
+                      <span className="truncate">All chats</span>
+                      <ChevronDown className={RI_UI.sidebarDisclosureIcon} />
+                    </button>
+                    <span className="flex justify-end">
+                      <IconBtn
+                        tip="New chat"
+                        onClick={handleNewChat}
+                        className="h-7 w-7">
+                        <Plus className="h-4 w-4" />
+                      </IconBtn>
+                    </span>
+                  </div>
                 </div>
                 <ScrollArea.Root className="flex-1 overflow-hidden">
-                  <ScrollArea.Viewport className="h-full w-full px-2">
+                  <ScrollArea.Viewport className="h-full w-full px-3">
                     <div className="space-y-0.5 pb-2">
                       {chatsLoading ? (
                         <div className="flex justify-center py-4"><Loader2 className="h-4 w-4 animate-spin text-neutral-300" /></div>
                       ) : chats.length === 0 ? (
-                        <div className="px-2.5 py-4 text-[12px] text-neutral-400">
-                          {activeWorkspace ? "No chats yet." : "Select a workspace."}
+                        <div className="px-0 py-4 text-[13px] leading-5 text-neutral-400">
+                          No item
                         </div>
                       ) : chats.map(c => (
                         <div key={c.id} className={cn(
-                          "group flex w-full items-center rounded-lg text-[13px] transition-colors",
+                          "group grid min-h-8 w-full grid-cols-[minmax(0,1fr)_auto] items-center rounded-[8px] text-sm transition-colors",
                           c.id === activeChat?.id
-                            ? "bg-neutral-200/70 font-medium text-neutral-900"
-                            : "text-neutral-600 hover:bg-neutral-200/50",
+                            ? "bg-neutral-100 font-medium text-neutral-950"
+                            : "text-neutral-600 hover:bg-neutral-200/70",
                         )}>
                           <button onClick={() => openChatById(c)}
-                            className="flex-1 truncate px-2.5 py-[7px] text-left min-w-0">
+                            className="min-w-0 truncate px-2 py-[7px] text-left">
                             {c.title ?? "New chat"}
                           </button>
                           <DropdownMenu.Root>
                             <DropdownMenu.Trigger asChild>
-                              <button className="mr-1 flex h-5 w-5 shrink-0 items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-neutral-300/60 transition-all outline-none">
+                              <button className="mr-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-[8px] opacity-0 group-hover:opacity-100 hover:bg-neutral-300/60 transition-all outline-none">
                                 <MoreHorizontal className="h-3 w-3" />
                               </button>
                             </DropdownMenu.Trigger>
                             <DropdownMenu.Portal>
                               <DropdownMenu.Content align="end" sideOffset={4}
-                                className="z-50 min-w-[140px] rounded-xl border border-neutral-200 bg-white py-1 shadow-lg">
+                                className={`${RI_UI.menu} min-w-[140px]`}>
                                 <DropdownMenu.Item
                                   onSelect={() => handleDeleteChat(c)}
-                                  className="flex cursor-pointer items-center gap-2 px-3 py-2 text-[13px] text-red-600 hover:bg-red-50 outline-none">
+                                  className={RI_UI.menuDangerItem}>
                                   <Trash2 className="h-3.5 w-3.5 shrink-0" />
                                   Delete
                                 </DropdownMenu.Item>
@@ -838,7 +872,7 @@ export default function ResearchIDEPage() {
                     </div>
                   </ScrollArea.Viewport>
                   <ScrollArea.Scrollbar orientation="vertical" className="flex w-1.5 touch-none select-none p-0.5">
-                    <ScrollArea.Thumb className="flex-1 rounded-full bg-neutral-300" />
+                    <ScrollArea.Thumb className="flex-1 rounded-[8px] bg-neutral-300" />
                   </ScrollArea.Scrollbar>
                 </ScrollArea.Root>
               </>
@@ -847,20 +881,23 @@ export default function ResearchIDEPage() {
             {/* ── Files tab (artifacts tree) ── */}
             {sidebarTab === "files" && (
               <ScrollArea.Root className="flex-1 overflow-hidden">
-                <ScrollArea.Viewport className="h-full w-full px-2">
+                <ScrollArea.Viewport className="h-full w-full px-3">
                   <div className="pb-2">
-                    <div className="flex items-center justify-between px-1 py-1.5">
-                      <span className="text-[12px] font-semibold text-neutral-600">All files</span>
-                      <div className="flex items-center gap-0.5">
+                    <div className={RI_UI.sidebarSection}>
+                      <button type="button" className={RI_UI.sidebarDisclosure}>
+                        <span className="truncate">All files</span>
+                        <ChevronDown className={RI_UI.sidebarDisclosureIcon} />
+                      </button>
+                      <div className="flex justify-end gap-1">
                         <Tooltip.Root>
                           <Tooltip.Trigger asChild>
                             <button onClick={() => fileInputRef.current?.click()}
-                              className="flex h-6 w-6 items-center justify-center rounded text-neutral-400 hover:text-neutral-700 hover:bg-neutral-200/60 transition-colors">
-                              <Upload className="h-3.5 w-3.5" />
+                              className={RI_UI.iconSm}>
+                              <Upload className="h-4 w-4" />
                             </button>
                           </Tooltip.Trigger>
                           <Tooltip.Portal>
-                            <Tooltip.Content sideOffset={4} className="z-50 rounded-md bg-neutral-800 px-2 py-1 text-[11px] text-white shadow-md">
+                            <Tooltip.Content side="bottom" sideOffset={4} className={RI_UI.tooltip}>
                               Upload file <Tooltip.Arrow className="fill-neutral-800" />
                             </Tooltip.Content>
                           </Tooltip.Portal>
@@ -868,12 +905,12 @@ export default function ResearchIDEPage() {
                         <Tooltip.Root>
                           <Tooltip.Trigger asChild>
                             <button onClick={() => setNewFileOpen(true)}
-                              className="flex h-6 w-6 items-center justify-center rounded text-neutral-400 hover:text-neutral-700 hover:bg-neutral-200/60 transition-colors">
-                              <Plus className="h-3.5 w-3.5" />
+                              className={RI_UI.iconSm}>
+                              <Plus className="h-4 w-4" />
                             </button>
                           </Tooltip.Trigger>
                           <Tooltip.Portal>
-                            <Tooltip.Content sideOffset={4} className="z-50 rounded-md bg-neutral-800 px-2 py-1 text-[11px] text-white shadow-md">
+                            <Tooltip.Content side="bottom" sideOffset={4} className={RI_UI.tooltip}>
                               New file <Tooltip.Arrow className="fill-neutral-800" />
                             </Tooltip.Content>
                           </Tooltip.Portal>
@@ -898,12 +935,12 @@ export default function ResearchIDEPage() {
                       />
                     ))}
                     {chats.length === 0 && (
-                      <div className="px-2 py-4 text-[12px] text-neutral-400">No files yet.</div>
+                      <div className="px-0 py-4 text-[13px] leading-5 text-neutral-400">No item</div>
                     )}
                   </div>
                 </ScrollArea.Viewport>
                 <ScrollArea.Scrollbar orientation="vertical" className="flex w-1.5 touch-none select-none p-0.5">
-                  <ScrollArea.Thumb className="flex-1 rounded-full bg-neutral-300" />
+                  <ScrollArea.Thumb className="flex-1 rounded-[8px] bg-neutral-300" />
                 </ScrollArea.Scrollbar>
               </ScrollArea.Root>
             )}
@@ -911,7 +948,7 @@ export default function ResearchIDEPage() {
             {/* ── Assets tab ── */}
             {sidebarTab === "assets" && (
               <ScrollArea.Root className="flex-1 overflow-hidden">
-                <ScrollArea.Viewport className="h-full w-full px-2">
+                <ScrollArea.Viewport className="h-full w-full px-3">
                   <div className="pb-4 space-y-3">
                     {ASSET_GROUPS.map(g => {
                       const items = assetsByType[g.key] ?? [];
@@ -934,48 +971,50 @@ export default function ResearchIDEPage() {
                   </div>
                 </ScrollArea.Viewport>
                 <ScrollArea.Scrollbar orientation="vertical" className="flex w-1.5 touch-none select-none p-0.5">
-                  <ScrollArea.Thumb className="flex-1 rounded-full bg-neutral-300" />
+                  <ScrollArea.Thumb className="flex-1 rounded-[8px] bg-neutral-300" />
                 </ScrollArea.Scrollbar>
               </ScrollArea.Root>
             )}
 
+            <div className="mt-auto px-3 pb-3">
+              <button className="flex h-8 w-full items-center justify-center gap-1.5 rounded-[8px] border border-[#F1D4C8] bg-gradient-to-r from-[#FFE0DA] via-[#FFE9D3] to-[#FFF48F] px-3 text-sm font-semibold text-neutral-800 transition-colors hover:border-[#E8BFAF] hover:from-[#FFD6CC] hover:via-[#FFE2C6] hover:to-[#FFF06E]">
+                Upgrade to pro <span aria-hidden="true">↗</span>
+              </button>
+            </div>
+
             {/* User footer */}
-            <div className="border-t border-neutral-200/80 p-2">
+            <div className="border-t border-neutral-200/80 px-3 py-2">
               <UserMenu
                 name={user.name} email={user.email}
                 avatarUrl={user.avatar_url} plan={user.plan}
-                onLogout={handleLogout}
               />
             </div>
           </aside>
         )}
 
         {/* ── Main column ── */}
-        <div className="flex flex-1 flex-col min-w-0">
+        <div className="flex flex-1 flex-col min-w-0 bg-[#F1F1F1]">
           {/* Header */}
-          <header className="flex h-12 shrink-0 items-center justify-between border-b border-neutral-200/80 px-4">
+          <header className="flex h-[52px] shrink-0 items-center justify-between px-4">
             <div className="flex items-center gap-2.5 min-w-0">
-              <span className="truncate text-sm font-medium text-neutral-800">
+              <span className="truncate text-base font-semibold text-neutral-800">
                 {activeChat?.title ?? (activeWorkspace?.name ?? "Research IDE")}
               </span>
             </div>
             <div className="flex items-center gap-1">
-              <IconBtn tip="New chat" onClick={handleNewChat}>
-                <PenSquare className="h-4 w-4" />
-              </IconBtn>
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild>
-                  <button className="flex h-7 w-7 items-center justify-center rounded-lg text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800 transition-colors outline-none">
+                  <button className={`${RI_UI.iconMd} outline-none`}>
                     <MoreHorizontal className="h-4 w-4" />
                   </button>
                 </DropdownMenu.Trigger>
                 <DropdownMenu.Portal>
                   <DropdownMenu.Content align="end" sideOffset={4}
-                    className="z-50 min-w-[160px] rounded-xl border border-neutral-200 bg-white py-1 shadow-lg">
+                    className={`${RI_UI.menu} min-w-[160px]`}>
                     {activeChat && (
                       <DropdownMenu.Item
                         onSelect={() => handleDeleteChat(activeChat)}
-                        className="flex cursor-pointer items-center gap-2 px-3 py-2 text-[13px] text-red-600 hover:bg-red-50 outline-none">
+                        className={RI_UI.menuDangerItem}>
                         <Trash2 className="h-3.5 w-3.5 shrink-0" />
                         Delete chat
                       </DropdownMenu.Item>
@@ -987,7 +1026,7 @@ export default function ResearchIDEPage() {
           </header>
 
           {/* Body */}
-          <div className="flex flex-1 min-h-0">
+          <div className={`flex flex-1 min-h-0 overflow-hidden border border-neutral-200/80 border-r-0 border-b-0 bg-white ${RI_UI.canvasRadius}`}>
 
             {/* Centre file viewer — shown once first artifact arrives */}
             {filesCreated && centreArtifact && (
@@ -1018,17 +1057,17 @@ export default function ResearchIDEPage() {
             {filesCreated && (
               <div
                 onMouseDown={onResizeStart}
-                className="w-1 shrink-0 cursor-col-resize hover:bg-[#B75D57]/30 transition-colors border-l border-neutral-200/80"
+                className="w-1 shrink-0 cursor-col-resize hover:bg-neutral-300 transition-colors border-l border-neutral-200/80"
                 style={{ userSelect: "none" }}
               />
             )}
             <main
-              className={cn("flex flex-col min-w-0", filesCreated ? "shrink-0 bg-[#F7F6F3]" : "flex-1 items-center justify-center px-6 min-h-0")}
+              className={cn("flex flex-col min-w-0", filesCreated ? "shrink-0 bg-white" : "flex-1 items-center justify-center px-6 min-h-0")}
               style={filesCreated ? { width: chatPanelWidth } : undefined}>
               {!activeChat && !filesCreated ? (
                 /* Welcome state — only when no active chat AND no files open */
-                <div className="w-full max-w-3xl flex flex-col items-center">
-                  <h1 className="mb-8 text-center text-[34px] leading-tight font-semibold tracking-tight text-neutral-800">
+                <div className="w-full max-w-[720px] -mt-8 flex flex-col items-center">
+                  <h1 className="mb-9 text-center text-[28px] leading-tight font-medium tracking-[-0.02em] text-neutral-700">
                     {firstName}, what&rsquo;s your research goal?
                   </h1>
                   <Composer
@@ -1040,13 +1079,12 @@ export default function ResearchIDEPage() {
                     onDetachFile={slug => setAttachedFiles(prev => prev.filter(f => f.slug !== slug))}
                     artifactOptions={allChatArtifacts}
                     assetOptions={assets}
-                    token={token ?? undefined}
                   />
-                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                  <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
                     {QUICK_ACTIONS.map(a => (
                       <button key={a.id}
                         onClick={() => { setInput(a.label + " — "); }}
-                        className="flex items-center gap-1.5 rounded-lg bg-white border border-neutral-200/80 px-3 py-1.5 text-[13px] text-neutral-600 shadow-sm hover:border-neutral-300 hover:text-neutral-800 transition-colors">
+                        className="flex h-8 items-center gap-2 rounded-[8px] bg-[#FFFAFA] px-3 text-sm font-medium text-[#B75D57] ring-1 ring-[#F4E4E2] hover:bg-[#F8E7E5] transition-colors">
                         <a.icon className={cn("h-3.5 w-3.5", a.color)} />
                         {a.label}
                       </button>
@@ -1060,8 +1098,8 @@ export default function ResearchIDEPage() {
                   <div ref={chatScrollRef} className="flex-1 overflow-y-auto py-4 px-4">
                     {chatItems.length === 0 ? (
                       <div className="flex flex-col items-center gap-3 text-center py-20">
-                        <div className="h-10 w-10 rounded-xl bg-[#FBF0EF] flex items-center justify-center">
-                          <FlaskConical className="h-5 w-5 text-[#B75D57]" />
+                        <div className="h-10 w-10 rounded-[8px] bg-neutral-100 flex items-center justify-center">
+                          <FlaskConical className="h-5 w-5 text-neutral-500" />
                         </div>
                         <p className="text-[14px] text-neutral-500">
                           {filesCreated ? "Chat history loading…" : "What would you like to research?"}
@@ -1111,13 +1149,13 @@ export default function ResearchIDEPage() {
                     filesCreated ? "px-4" : "px-0 max-w-3xl mx-auto",
                   )}>
                     {pipelineActive ? (
-                      <div className="w-full rounded-2xl border border-neutral-200 bg-white shadow-sm px-4 py-3 flex items-center justify-between">
-                        <span className="flex items-center gap-2 text-[13px] text-neutral-500">
+                      <div className="w-full rounded-[8px] border border-neutral-200 bg-white px-4 py-3 flex items-center justify-between">
+                        <span className="flex items-center gap-2 text-sm text-neutral-500">
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           {AGENT_LABEL[currentAgent] ?? "Agent"} is working…
                         </span>
                         <button onClick={() => { sendStop2(); setPipelineActive(false); setCurrentAgent(""); }}
-                          className="flex items-center gap-1.5 rounded-xl bg-neutral-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-neutral-700 transition-colors">
+                          className="flex items-center gap-1.5 rounded-[8px] bg-neutral-900 px-3 py-1.5 text-sm font-medium text-neutral-50 hover:bg-neutral-700 transition-colors">
                           <Square className="h-3 w-3 fill-current" /> Stop
                         </button>
                       </div>

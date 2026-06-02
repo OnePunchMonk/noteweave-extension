@@ -14,15 +14,15 @@ export function AgentThinking({ agent }: { agent: string }) {
   const dot = AGENT_DOT_COLOR[agent] ?? "bg-neutral-400";
   return (
     <div className="flex items-center gap-2 px-4 py-2">
-      <div className={cn("h-2 w-2 shrink-0 rounded-full animate-pulse", dot)} />
+      <div className={cn("h-2 w-2 shrink-0 rounded-[8px] animate-pulse", dot)} />
       <span
-        className="text-[13px] text-neutral-500 transition-opacity duration-300"
+        className="text-sm text-neutral-500 transition-opacity duration-300"
         style={{ opacity: fade ? 0 : 1 }}>
         {phrase}
       </span>
       <span className="flex gap-0.5 ml-0.5">
         {[0,1,2].map(i => (
-          <span key={i} className="h-1 w-1 rounded-full bg-neutral-300 animate-bounce"
+          <span key={i} className="h-1 w-1 rounded-[8px] bg-neutral-300 animate-bounce"
             style={{ animationDelay: `${i * 150}ms`, animationDuration: "1s" }} />
         ))}
       </span>
@@ -55,18 +55,18 @@ function ToolCallBubble({ tool, args, result }: {
   return (
     <div className="my-0.5">
       <button type="button" onClick={() => setOpen(o => !o)}
-        className="flex items-center gap-2 px-3 py-1 rounded-lg hover:bg-neutral-100 transition-colors text-left w-full group">
+        className="flex items-center gap-2 px-3 py-1 rounded-[8px] hover:bg-neutral-200/70 transition-colors text-left w-full group">
         {isDone
-          ? <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+          ? <CheckCircle2 className="h-3 w-3 shrink-0 text-neutral-500" />
           : <Loader2 className="h-3 w-3 shrink-0 text-neutral-400 animate-spin" />}
-        <span className="text-[12px] text-neutral-500">{label}</span>
-        {subject && <span className="text-[12px] text-neutral-400 truncate max-w-[200px]">— {subject}</span>}
+        <span className="text-sm text-neutral-500">{label}</span>
+        {subject && <span className="text-sm text-neutral-400 truncate max-w-[200px]">— {subject}</span>}
         {(result || args) && (
           <ChevronRight className={cn("h-3 w-3 text-neutral-300 transition-transform ml-auto opacity-0 group-hover:opacity-100 shrink-0", open && "rotate-90")} />
         )}
       </button>
       {open && (
-        <div className="mx-3 mb-1 rounded-lg border border-neutral-200 bg-neutral-50 text-[11px] font-mono divide-y divide-neutral-200 overflow-hidden">
+        <div className="mx-3 mb-1 rounded-[8px] border border-neutral-200 bg-neutral-50 text-sm font-mono divide-y divide-neutral-200 overflow-hidden">
           <pre className="px-3 py-2 whitespace-pre-wrap text-neutral-600 max-h-24 overflow-auto">
             {JSON.stringify(parsed, null, 2)}
           </pre>
@@ -89,8 +89,8 @@ function AskUserBubble({ item, onSubmit }: {
   const [submitted, setSubmitted] = useState(item.answered ?? false);
 
   if (submitted) return (
-    <div className="mx-6 my-1 flex items-center gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-2.5 text-[13px] text-neutral-500">
-      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+    <div className="mx-6 my-1 flex items-center gap-2 rounded-[8px] border border-neutral-200 bg-neutral-50 px-4 py-2.5 text-sm text-neutral-500">
+      <CheckCircle2 className="h-3.5 w-3.5 text-neutral-500 shrink-0" />
       Answers submitted
     </div>
   );
@@ -103,30 +103,30 @@ function AskUserBubble({ item, onSubmit }: {
   });
 
   return (
-    <div className="mx-6 my-2 rounded-2xl border border-blue-100 bg-blue-50 p-4">
+    <div className="mx-6 my-2 rounded-[8px] border border-neutral-200 bg-neutral-50 p-4">
       <div className="flex items-center gap-2 mb-3">
-        <Brain className="h-4 w-4 text-blue-500 shrink-0" />
-        <span className="text-[13px] font-semibold text-blue-700">
+        <Brain className="h-4 w-4 text-neutral-500 shrink-0" />
+        <span className="text-sm font-semibold text-neutral-800">
           {AGENT_LABEL[item.agent] ?? item.agent} has a few questions
         </span>
       </div>
       <div className="flex flex-col gap-4">
         {item.questions.map(q => (
           <div key={q.id}>
-            <div className="text-[13px] font-medium text-neutral-700 mb-2">
-              {q.label}{q.optional && <span className="ml-1 text-neutral-400 text-[11px]">(optional)</span>}
+            <div className="text-sm font-medium text-neutral-700 mb-2">
+              {q.label}{q.optional && <span className="ml-1 text-neutral-400 text-sm">(optional)</span>}
             </div>
             {q.type === "text" ? (
               <input type="text" value={(answers[q.id] as string) ?? ""}
                 onChange={e => setAnswers(p => ({ ...p, [q.id]: e.target.value }))}
                 placeholder="Type your answer…"
-                className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-[13px] text-neutral-800 outline-none focus:border-[#B75D57]" />
+                className="w-full rounded-[8px] border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-800 outline-none focus:border-neutral-400" />
             ) : q.type === "textarea" ? (
               <textarea value={(answers[q.id] as string) ?? ""}
                 onChange={e => setAnswers(p => ({ ...p, [q.id]: e.target.value }))}
                 placeholder="Optional — leave blank to skip"
                 rows={3}
-                className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-[13px] text-neutral-800 outline-none focus:border-[#B75D57] resize-none" />
+                className="w-full rounded-[8px] border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-800 outline-none focus:border-neutral-400 resize-none" />
             ) : (
               <div className="flex flex-wrap gap-2">
                 {(q.options ?? []).map(opt => {
@@ -143,9 +143,9 @@ function AskUserBubble({ item, onSubmit }: {
                           setAnswers(p => ({ ...p, [q.id]: opt }));
                         }
                       }}
-                      className={cn("rounded-lg border px-3 py-1.5 text-[13px] font-medium transition-colors",
-                        sel ? "border-[#B75D57] bg-[#B75D57] text-white"
-                            : "border-neutral-200 bg-white text-neutral-700 hover:border-[#E6A3A6]")}>
+                      className={cn("rounded-[8px] border px-3 py-1.5 text-sm font-medium transition-colors",
+                        sel ? "border-neutral-900 bg-neutral-900 text-neutral-50"
+                            : "border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300")}>
                       {opt}
                     </button>
                   );
@@ -157,7 +157,7 @@ function AskUserBubble({ item, onSubmit }: {
       </div>
       <button type="button" disabled={!allAnswered}
         onClick={() => { setSubmitted(true); onSubmit(item.id, answers); }}
-        className="mt-4 rounded-xl bg-[#B75D57] px-4 py-2 text-[13px] font-semibold text-white hover:bg-[#9f4f4a] disabled:opacity-40 transition-colors">
+        className="mt-4 rounded-[8px] bg-neutral-900 px-4 py-2 text-sm font-semibold text-neutral-50 hover:bg-neutral-700 disabled:opacity-40 transition-colors">
         Submit →
       </button>
     </div>
@@ -172,10 +172,10 @@ export function ChatBubble({ item, onPermission, onAskUser }: {
   if (item.kind === "user") return (
     <div className="flex justify-end px-6 py-1.5">
       <div className="flex items-end gap-2 max-w-[75%]">
-        <div className="rounded-2xl rounded-br-sm bg-[#B75D57] px-4 py-2.5 text-[14px] text-white leading-relaxed">
+        <div className="rounded-[8px] bg-neutral-900 px-4 py-2.5 text-sm text-neutral-50 leading-relaxed">
           {item.text}
         </div>
-        <div className="mb-0.5 h-6 w-6 shrink-0 rounded-full bg-neutral-200 flex items-center justify-center">
+        <div className="mb-0.5 h-6 w-6 shrink-0 rounded-[8px] bg-neutral-200 flex items-center justify-center">
           <User className="h-3.5 w-3.5 text-neutral-500" />
         </div>
       </div>
@@ -184,9 +184,9 @@ export function ChatBubble({ item, onPermission, onAskUser }: {
 
   if (item.kind === "agent_switch") return (
     <div className="flex items-center gap-3 px-6 pt-4 pb-1.5">
-      <div className={cn("h-2 w-2 shrink-0 rounded-full", AGENT_DOT_COLOR[item.agent] ?? "bg-neutral-400")} />
+      <div className={cn("h-2 w-2 shrink-0 rounded-[8px]", AGENT_DOT_COLOR[item.agent] ?? "bg-neutral-400")} />
       <div className="flex flex-col min-w-0">
-        <span className={cn("text-[13px] font-semibold leading-tight", AGENT_COLOR[item.agent] ?? "text-neutral-700")}>
+        <span className={cn("text-sm font-semibold leading-tight", AGENT_COLOR[item.agent] ?? "text-neutral-700")}>
           {AGENT_LABEL[item.agent] ?? item.agent}
         </span>
       </div>
@@ -194,7 +194,7 @@ export function ChatBubble({ item, onPermission, onAskUser }: {
   );
 
   if (item.kind === "thought") return (
-    <p className="px-4 py-0.5 text-[12px] text-neutral-400 italic leading-relaxed">{item.text}</p>
+    <p className="px-4 py-0.5 text-sm text-neutral-400 italic leading-relaxed">{item.text}</p>
   );
 
   if (item.kind === "stream") {
@@ -202,10 +202,10 @@ export function ChatBubble({ item, onPermission, onAskUser }: {
     if (!text && !item.done) return null;
     return (
       <div className="px-2 py-1">
-        <div className="rounded-xl border border-neutral-200/80 bg-white shadow-sm overflow-hidden">
+        <div className="rounded-[8px] border border-neutral-200/80 bg-white overflow-hidden">
           <MarkdownContent content={text} />
           {!item.done && (
-            <span className="inline-block w-1.5 h-3.5 bg-[#B75D57] animate-pulse ml-5 mb-3 align-middle rounded-sm" />
+            <span className="inline-block w-1.5 h-3.5 bg-neutral-700 animate-pulse ml-5 mb-3 align-middle rounded-[8px]" />
           )}
         </div>
       </div>
@@ -222,26 +222,26 @@ export function ChatBubble({ item, onPermission, onAskUser }: {
 
   if (item.kind === "permission") {
     if (item.resolved) return (
-      <div className="mx-6 my-1 flex items-center gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-2 text-[12px] text-neutral-500">
-        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+      <div className="mx-6 my-1 flex items-center gap-2 rounded-[8px] border border-neutral-200 bg-neutral-50 px-4 py-2 text-sm text-neutral-500">
+        <CheckCircle2 className="h-3.5 w-3.5 text-neutral-500" />
         Allowed: <span className="font-mono">{item.tool}</span>
       </div>
     );
     return (
-      <div className="mx-6 my-2 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+      <div className="mx-6 my-2 rounded-[8px] border border-neutral-200 bg-neutral-50 p-4">
         <div className="flex items-start gap-2 mb-3">
-          <Lock className="h-4 w-4 text-amber-500 mt-0.5 shrink-0" />
+          <Lock className="h-4 w-4 text-neutral-500 mt-0.5 shrink-0" />
           <div>
-            <div className="text-[13px] font-semibold text-neutral-800">Permission required</div>
-            <div className="text-[12px] text-neutral-500 mt-0.5">{item.summary}</div>
+            <div className="text-sm font-semibold text-neutral-800">Permission required</div>
+            <div className="text-sm text-neutral-500 mt-0.5">{item.summary}</div>
           </div>
         </div>
         <div className="flex gap-2">
           {[["Allow", false, false], ["Allow always", true, false], ["Deny", false, true]].map(([l, rem, deny]) => (
             <button key={l as string} type="button"
               onClick={() => onPermission(!deny as boolean, item.tool, rem as boolean)}
-              className={cn("rounded-xl px-3 py-1.5 text-[12px] font-medium transition-colors",
-                !deny ? "bg-[#B75D57] text-white hover:bg-[#9f4f4a]"
+              className={cn("rounded-[8px] px-3 py-1.5 text-sm font-medium transition-colors",
+                !deny ? "bg-neutral-900 text-neutral-50 hover:bg-neutral-700"
                       : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200")}>
               {l as string}
             </button>
@@ -253,13 +253,13 @@ export function ChatBubble({ item, onPermission, onAskUser }: {
 
   if (item.kind === "done") return (
     <div className="flex items-center gap-2 px-6 py-2">
-      <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
-      <span className="text-[12px] text-neutral-500">{item.message || "Done"}</span>
+      <CheckCircle2 className="h-4 w-4 text-neutral-500 shrink-0" />
+      <span className="text-sm text-neutral-500">{item.message || "Done"}</span>
     </div>
   );
 
   if (item.kind === "error") return (
-    <div className="mx-6 my-1.5 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-[13px] text-red-700">
+    <div className="mx-6 my-1.5 flex items-start gap-2 rounded-[8px] border border-neutral-200 bg-neutral-50 px-4 py-2.5 text-sm text-neutral-700">
       <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
       {item.message}
     </div>
@@ -309,26 +309,26 @@ export function AgentGroupBlock({
     <div className="mt-3 mb-1">
       {/* Agent status row — rotating word when active, static label when done */}
       <div className="flex items-center gap-2 px-3 py-1">
-        <div className={cn("h-2 w-2 shrink-0 rounded-full", dot, isActive && "animate-pulse")} />
+        <div className={cn("h-2 w-2 shrink-0 rounded-[8px]", dot, isActive && "animate-pulse")} />
         {isActive ? (
-          <span className="text-[12px] text-neutral-500 transition-opacity duration-300" style={{ opacity: fade ? 0 : 1 }}>
+          <span className="text-sm text-neutral-500 transition-opacity duration-300" style={{ opacity: fade ? 0 : 1 }}>
             {phrase}
           </span>
         ) : (
-          <span className={cn("text-[12px] font-medium", AGENT_COLOR[group.agent] ?? "text-neutral-500")}>
+          <span className={cn("text-sm font-medium", AGENT_COLOR[group.agent] ?? "text-neutral-500")}>
             {AGENT_LABEL[group.agent] ?? group.agent}
           </span>
         )}
         {isActive && (
           <span className="flex gap-0.5">
             {[0,1,2].map(i => (
-              <span key={i} className="h-1 w-1 rounded-full bg-neutral-300 animate-bounce"
+              <span key={i} className="h-1 w-1 rounded-[8px] bg-neutral-300 animate-bounce"
                 style={{ animationDelay: `${i * 150}ms`, animationDuration: "1s" }} />
             ))}
           </span>
         )}
         {group.done && group.items.some(i => i.kind === "stream") && (
-          <CheckCircle2 className="h-3 w-3 text-emerald-400 ml-auto shrink-0" />
+          <CheckCircle2 className="h-3 w-3 text-neutral-500 ml-auto shrink-0" />
         )}
       </div>
 

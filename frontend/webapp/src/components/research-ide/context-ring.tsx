@@ -1,14 +1,12 @@
 // Circular context-usage indicator shown in the composer.
 import * as Tooltip from "@radix-ui/react-tooltip";
+import { RI_UI } from "./ui";
 
 export function ContextRing({ pct }: { pct: number }) {
   const r = 8;
   const circ = 2 * Math.PI * r; // ~50.27
   const filled = circ * Math.min(pct / 100, 1);
-  const color =
-    pct >= 60 ? "#ef4444"   // red
-    : pct >= 45 ? "#f59e0b" // amber
-    : "#a3a3a3";             // neutral
+  const color = pct >= 60 ? "#525252" : pct >= 45 ? "#737373" : "#a3a3a3";
   const label = `${Math.round(pct)}%`;
 
   return (
@@ -23,14 +21,14 @@ export function ContextRing({ pct }: { pct: number }) {
               style={{ transition: "stroke-dasharray 0.4s ease" }}
             />
           </svg>
-          <span className="absolute text-[6px] font-bold text-neutral-500 rotate-90 leading-none">
+          <span className="absolute text-sm font-bold text-neutral-500 rotate-90 leading-none">
             {pct >= 10 ? `${Math.round(pct)}` : ""}
           </span>
         </div>
       </Tooltip.Trigger>
       <Tooltip.Portal>
-        <Tooltip.Content sideOffset={6}
-          className="z-50 rounded-md bg-neutral-800 px-2 py-1 text-[11px] text-white shadow-md">
+        <Tooltip.Content side="bottom" sideOffset={6}
+          className={RI_UI.tooltip}>
           Context: {label} used
           <Tooltip.Arrow className="fill-neutral-800" />
         </Tooltip.Content>

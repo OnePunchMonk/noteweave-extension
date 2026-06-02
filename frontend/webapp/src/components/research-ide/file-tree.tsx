@@ -12,11 +12,12 @@ import {
 import { cn } from "@/lib/utils";
 import type { PaperGroupData } from "@/lib/research-ide-types";
 import { artifactIcon, isUserVisibleArtifact } from "@/lib/research-ide-utils";
+import { RI_UI } from "./ui";
 
 export function SafetyBadge({ status }: { status: string }) {
-  if (status === "safe")    return <ShieldCheck className="h-3 w-3 text-emerald-500 shrink-0" />;
-  if (status === "blocked") return <ShieldAlert className="h-3 w-3 text-red-500 shrink-0" />;
-  if (status === "pending") return <Clock className="h-3 w-3 text-amber-400 shrink-0 animate-pulse" />;
+  if (status === "safe")    return <ShieldCheck className="h-3 w-3 text-neutral-500 shrink-0" />;
+  if (status === "blocked") return <ShieldAlert className="h-3 w-3 text-neutral-500 shrink-0" />;
+  if (status === "pending") return <Clock className="h-3 w-3 text-neutral-400 shrink-0 animate-pulse" />;
   return null;
 }
 
@@ -34,29 +35,31 @@ export function AssetGroup({
   const [open, setOpen] = useState(true);
   return (
     <div>
-      <div className="flex items-center gap-1 px-1 py-1">
+      <div className={RI_UI.sidebarSection}>
         <button onClick={() => setOpen(o => !o)}
-          className="flex flex-1 items-center gap-1.5 text-[12px] font-medium text-neutral-500 hover:text-neutral-700 transition-colors">
-          {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-          {label}
+          className={RI_UI.sidebarDisclosure}>
+          <span className="truncate">{label}</span>
+          {open
+            ? <ChevronDown className={RI_UI.sidebarDisclosureIcon} />
+            : <ChevronRight className={RI_UI.sidebarDisclosureIcon} />}
         </button>
         <button onClick={onUpload}
-          className="flex h-5 w-5 items-center justify-center rounded text-neutral-400 hover:text-neutral-700 hover:bg-neutral-200/60 transition-colors">
-          <Plus className="h-3.5 w-3.5" />
+          className={RI_UI.iconSm}>
+          <Plus className="h-4 w-4" />
         </button>
       </div>
       {open && (
-        <div className="space-y-0.5 ml-1">
+        <div className="space-y-0.5 pl-2">
           {items.length === 0 ? (
-            <div className="px-2 py-1 text-[11px] text-neutral-400">None yet</div>
+            <div className="-ml-2 px-0 py-1 text-[13px] leading-5 text-neutral-400">No item</div>
           ) : items.map(a => (
             <div key={a.id}
-              className="group flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-neutral-200/50 transition-colors cursor-default">
+              className={`group flex items-center gap-2 ${RI_UI.radius} px-2 py-1.5 hover:bg-neutral-200/70 transition-colors cursor-default`}>
               <Icon className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-              <span className="flex-1 truncate text-[13px] text-neutral-700">{a.name}</span>
+              <span className="flex-1 truncate text-sm text-neutral-700">{a.name}</span>
               <SafetyBadge status={a.safety_status} />
               <button onClick={() => onDelete(a.id)}
-                className="hidden group-hover:flex h-5 w-5 items-center justify-center rounded text-neutral-400 hover:text-red-500 transition-colors">
+                className={`hidden group-hover:flex h-5 w-5 items-center justify-center ${RI_UI.radius} text-neutral-400 hover:text-neutral-700 transition-colors`}>
                 <Trash2 className="h-3 w-3" />
               </button>
             </div>
@@ -91,7 +94,7 @@ function ArtifactRow({ icon, label, onClick, onDelete, onAddToAssets }: {
   return (
     <DropdownMenu.Root open={open} onOpenChange={handleOpenChange} modal={false}>
       <div
-        className="group flex w-full items-center gap-1 rounded-lg px-2 py-1 text-[12px] text-neutral-600 hover:bg-neutral-200/50 transition-colors"
+        className={`group flex w-full items-center gap-1 ${RI_UI.radius} px-2 py-1 text-sm text-neutral-600 hover:bg-neutral-200/70 transition-colors`}
         onContextMenu={e => { e.preventDefault(); setOpen(true); }}>
         <button onClick={handleFileClick} className="flex flex-1 items-center gap-2 min-w-0">
           {icon}
@@ -101,7 +104,8 @@ function ArtifactRow({ icon, label, onClick, onDelete, onAddToAssets }: {
           <button
             onClick={e => { e.stopPropagation(); setOpen(true); }}
             className={cn(
-              "flex h-5 w-5 shrink-0 items-center justify-center rounded text-neutral-400 hover:text-neutral-700 hover:bg-neutral-200 transition-all outline-none",
+              "flex h-5 w-5 shrink-0 items-center justify-center text-neutral-400 hover:text-neutral-700 hover:bg-neutral-300/60 transition-all outline-none",
+              RI_UI.radius,
               open ? "opacity-100" : "opacity-0 group-hover:opacity-100",
             )}>
             <MoreHorizontal className="h-3 w-3" />
@@ -111,17 +115,17 @@ function ArtifactRow({ icon, label, onClick, onDelete, onAddToAssets }: {
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={4}
           onCloseAutoFocus={e => e.preventDefault()}
-          className="z-50 min-w-[140px] rounded-xl border border-neutral-200 bg-white py-1 shadow-lg">
+          className={`${RI_UI.menu} min-w-[140px]`}>
           {onAddToAssets && (
             <DropdownMenu.Item
               onSelect={onAddToAssets}
-              className="flex cursor-pointer items-center gap-2 px-3 py-2 text-[13px] text-neutral-700 hover:bg-neutral-50 outline-none">
-              <Star className="h-3.5 w-3.5 shrink-0 text-amber-500" /> Add to Assets
+              className={RI_UI.menuItem}>
+              <Star className="h-3.5 w-3.5 shrink-0 text-neutral-500" /> Add to Assets
             </DropdownMenu.Item>
           )}
           <DropdownMenu.Item
             onSelect={onDelete}
-            className="flex cursor-pointer items-center gap-2 px-3 py-2 text-[13px] text-red-600 hover:bg-red-50 outline-none">
+            className={RI_UI.menuDangerItem}>
             <Trash2 className="h-3.5 w-3.5 shrink-0" /> Delete
           </DropdownMenu.Item>
         </DropdownMenu.Content>
@@ -153,9 +157,9 @@ function PaperGroupRow({ group, token, chatId, onOpenArtifact, onDeleteArtifact,
   return (
     <div className="mb-0.5">
       <button onClick={() => setOpen(o => !o)}
-        className="flex w-full items-center gap-1.5 rounded-lg px-1 py-1 text-[12px] font-medium text-neutral-700 hover:bg-neutral-200/40 transition-colors">
+        className={`flex w-full items-center gap-1.5 ${RI_UI.radius} px-1 py-1 text-sm font-medium text-neutral-700 hover:bg-neutral-200/70 transition-colors`}>
         {open ? <ChevronDown className="h-3 w-3 text-neutral-400 shrink-0" /> : <ChevronRight className="h-3 w-3 text-neutral-400 shrink-0" />}
-        <FileText className="h-3.5 w-3.5 text-[#B75D57] shrink-0" />
+        <FileText className="h-3.5 w-3.5 text-neutral-500 shrink-0" />
         <span className="flex-1 truncate text-left">{group.title}</span>
       </button>
       {open && (
@@ -239,18 +243,18 @@ export function ChatArtifactTree({
   return (
     <div className="mb-0.5">
       <button onClick={handleToggle}
-        className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] font-medium text-neutral-700 hover:bg-neutral-200/50 transition-colors">
+        className={`flex w-full items-center gap-1.5 ${RI_UI.radius} px-2 py-1.5 text-sm font-medium text-neutral-700 hover:bg-neutral-200/70 transition-colors`}>
         {open ? <ChevronDown className="h-3.5 w-3.5 text-neutral-400" /> : <ChevronRight className="h-3.5 w-3.5 text-neutral-400" />}
         <span className="flex-1 truncate text-left">{chat.title ?? "New chat"}</span>
       </button>
       <div className={cn("ml-4 space-y-0.5 overflow-hidden transition-all duration-150", open ? "opacity-100" : "h-0 opacity-0 pointer-events-none")}>
         {loading ? (
-          <div className="py-1 text-[11px] text-neutral-400 px-2 flex items-center gap-1">
+          <div className="py-1 text-sm text-neutral-400 px-2 flex items-center gap-1">
             <Loader2 className="h-3 w-3 animate-spin" /> Loading…
           </div>
         ) : (() => {
           const visible = artifacts.filter(a => isUserVisibleArtifact(a.slug));
-          if (visible.length === 0) return <div className="py-1 text-[11px] text-neutral-400 px-2">No files</div>;
+          if (visible.length === 0) return <div className="py-1 text-sm text-neutral-400 px-2">No files</div>;
 
           // Group paper.pdf + analysis.md + metadata.json under their paper title
           // Slug format: papers_<paper-slug>_paper.pdf / papers_<paper-slug>_analysis.md

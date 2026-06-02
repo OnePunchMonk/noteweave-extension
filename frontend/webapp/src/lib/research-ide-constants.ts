@@ -11,8 +11,8 @@ export const MODELS = [
 ];
 
 export const QUICK_ACTIONS = [
-  { id: "lit", label: "Analyse literature", icon: BookOpen,    color: "text-blue-500" },
-  { id: "hyp", label: "Create hypothesis",  icon: FileText,    color: "text-emerald-500" },
+  { id: "lit", label: "Analyse literature", icon: BookOpen,    color: "text-[#B75D57]" },
+  { id: "hyp", label: "Create hypothesis",  icon: FileText,    color: "text-[#B75D57]" },
   { id: "exp", label: "Run experiment",     icon: FlaskConical, color: "text-[#B75D57]" },
 ];
 
@@ -33,16 +33,16 @@ export const AGENT_LABEL: Record<string, string> = {
   exploration: "Exploring",
 };
 export const AGENT_DOT_COLOR: Record<string, string> = {
-  lead: "bg-[#B75D57]", orchestrator: "bg-[#B75D57]",
-  scoping: "bg-amber-500", search_sub: "bg-blue-500",
-  analyze_sub: "bg-purple-500", writer_sub: "bg-emerald-500",
-  exploration: "bg-teal-500",
+  lead: "bg-neutral-500", orchestrator: "bg-neutral-500",
+  scoping: "bg-neutral-500", search_sub: "bg-neutral-500",
+  analyze_sub: "bg-neutral-500", writer_sub: "bg-neutral-500",
+  exploration: "bg-neutral-500",
 };
 export const AGENT_COLOR: Record<string, string> = {
-  lead: "text-[#B75D57]", orchestrator: "text-[#B75D57]",
-  scoping: "text-amber-600", search_sub: "text-blue-600",
-  analyze_sub: "text-purple-600", writer_sub: "text-emerald-600",
-  exploration: "text-teal-600",
+  lead: "text-neutral-700", orchestrator: "text-neutral-700",
+  scoping: "text-neutral-700", search_sub: "text-neutral-700",
+  analyze_sub: "text-neutral-700", writer_sub: "text-neutral-700",
+  exploration: "text-neutral-700",
 };
 // Tool name → human label shown in status pill
 export const TOOL_LABEL: Record<string, string> = {

@@ -1,8 +1,9 @@
 // Model selection dropdown for the composer.
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { ChevronDown, Sparkles } from "lucide-react";
+import { ChevronDown, LoaderCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { MODELS } from "@/lib/research-ide-constants";
+import { RI_UI } from "./ui";
 
 export function ModelPicker({
   model, onSelect,
@@ -13,25 +14,25 @@ export function ModelPicker({
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
-        <button className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] text-neutral-600 hover:bg-neutral-100 transition-colors outline-none">
-          <Sparkles className="h-3.5 w-3.5 text-[#B75D57]" />
+        <button className="flex items-center gap-1.5 rounded-[8px] bg-neutral-100/80 px-2.5 py-1.5 text-sm font-medium text-neutral-800 hover:bg-neutral-200/70 transition-colors outline-none">
+          <LoaderCircle className="h-3.5 w-3.5 text-neutral-500" />
           {model.label}
           <ChevronDown className="h-3 w-3 text-neutral-400" />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="start" sideOffset={6}
-          className="z-50 w-[240px] rounded-xl border border-neutral-200 bg-white p-1 shadow-lg">
+          className={`${RI_UI.menu} w-[220px]`}>
           {MODELS.map(m => (
             <DropdownMenu.Item key={m.id} onSelect={() => onSelect(m)}
               className={cn(
-                "flex cursor-pointer flex-col gap-0.5 rounded-md px-2.5 py-2 outline-none data-[highlighted]:bg-[#FBF0EF]",
-                m.id === model.id && "bg-[#FBF0EF]",
+                "flex min-h-11 cursor-pointer flex-col justify-center gap-0.5 rounded-[8px] px-2.5 py-1.5 outline-none transition-colors data-[highlighted]:bg-neutral-200/60",
+                m.id === model.id && "bg-neutral-100",
               )}>
-              <span className={cn("text-[13px] font-medium", m.id === model.id ? "text-[#B75D57]" : "text-neutral-800")}>
+              <span className={cn(RI_UI.menuRowText, m.id === model.id ? "text-neutral-950" : "text-neutral-800")}>
                 {m.label}
               </span>
-              <span className="text-[11px] text-neutral-400">{m.desc}</span>
+              <span className={RI_UI.menuRowSubtext}>{m.desc}</span>
             </DropdownMenu.Item>
           ))}
         </DropdownMenu.Content>

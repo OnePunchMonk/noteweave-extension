@@ -46,7 +46,7 @@ export function ArtifactsPanel({
               <Loader2 className="h-5 w-5 animate-spin text-neutral-300" />
             </div>
           ) : artifacts.length === 0 ? (
-            <div className="py-8 text-center text-[13px] text-neutral-400">
+            <div className="py-8 text-center text-sm text-neutral-400">
               {chatId ? "No artifacts yet." : "Select a chat to see artifacts."}
             </div>
           ) : (
@@ -56,19 +56,19 @@ export function ArtifactsPanel({
                 const size = a.content_length ?? a.file_size;
                 return (
                   <button key={a.slug} onClick={() => onOpen(a.slug)}
-                    className="group flex w-full items-center gap-3 rounded-xl border border-neutral-200/80 bg-white p-3 text-left transition-colors hover:border-[#E6A3A6] hover:bg-[#FBF6EF]">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-neutral-500 group-hover:bg-[#FBF0EF] group-hover:text-[#B75D57]">
+                    className="group flex w-full items-center gap-3 rounded-[8px] border border-neutral-200/80 bg-white p-3 text-left transition-colors hover:border-neutral-300 hover:bg-neutral-200/70">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-neutral-100 text-neutral-500 group-hover:bg-neutral-200 group-hover:text-neutral-700">
                       <Icon className="h-4 w-4" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[13px] font-medium text-neutral-800">
+                      <div className="truncate text-sm font-medium text-neutral-800">
                         {a.title ?? a.slug}
                       </div>
-                      <div className="truncate text-[11px] text-neutral-400">
+                      <div className="truncate text-sm text-neutral-400">
                         {a.artifact_type}{size ? ` · ${formatBytes(size)}` : ""} · {relTime(a.updated_at)}
                       </div>
                     </div>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-neutral-300 group-hover:text-[#B75D57]" />
+                    <ChevronRight className="h-4 w-4 shrink-0 text-neutral-300 group-hover:text-neutral-700" />
                   </button>
                 );
               })}
@@ -76,7 +76,7 @@ export function ArtifactsPanel({
           )}
         </ScrollArea.Viewport>
         <ScrollArea.Scrollbar orientation="vertical" className="flex w-1.5 touch-none select-none p-0.5">
-          <ScrollArea.Thumb className="flex-1 rounded-full bg-neutral-300" />
+          <ScrollArea.Thumb className="flex-1 rounded-[8px] bg-neutral-300" />
         </ScrollArea.Scrollbar>
       </ScrollArea.Root>
     </aside>
@@ -103,11 +103,11 @@ export function ArtifactViewer({
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end">
-      <div className="absolute inset-0 bg-black/10 animate-in fade-in" onClick={onClose} />
-      <div className="relative flex h-full w-[560px] max-w-[90vw] flex-col border-l border-neutral-200 bg-white shadow-2xl animate-in slide-in-from-right duration-200">
+      <div className="absolute inset-0 bg-neutral-950/10 animate-in fade-in" onClick={onClose} />
+      <div className="relative flex h-full w-[560px] max-w-[90vw] flex-col border-l border-neutral-200 bg-white animate-in slide-in-from-right duration-200">
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-neutral-200/80 px-4">
           <div className="flex items-center gap-2 min-w-0">
-            <Icon className="h-4 w-4 shrink-0 text-[#B75D57]" />
+            <Icon className="h-4 w-4 shrink-0 text-neutral-500" />
             <span className="truncate text-sm font-medium text-neutral-800">
               {artifact?.title ?? slug}
             </span>
@@ -122,7 +122,7 @@ export function ArtifactViewer({
           </div>
         </div>
         {artifact && (
-          <div className="flex items-center gap-2 border-b border-neutral-100 px-4 py-1.5 text-[11px] text-neutral-400">
+          <div className="flex items-center gap-2 border-b border-neutral-100 px-4 py-1.5 text-sm text-neutral-400">
             {artifact.artifact_type}
             {(artifact.content_length ?? artifact.file_size) ? ` · ${formatBytes(artifact.content_length ?? artifact.file_size)}` : ""}
             {` · edited ${relTime(artifact.updated_at)}`}
@@ -137,11 +137,11 @@ export function ArtifactViewer({
             ) : artifact ? (
               <ArtifactContent artifact={artifact} slug={slug} />
             ) : (
-              <div className="px-5 py-4 text-[13px] text-neutral-400">No content available.</div>
+              <div className="px-5 py-4 text-sm text-neutral-400">No content available.</div>
             )}
           </ScrollArea.Viewport>
           <ScrollArea.Scrollbar orientation="vertical" className="flex w-1.5 touch-none select-none p-0.5">
-            <ScrollArea.Thumb className="flex-1 rounded-full bg-neutral-300" />
+            <ScrollArea.Thumb className="flex-1 rounded-[8px] bg-neutral-300" />
           </ScrollArea.Scrollbar>
         </ScrollArea.Root>
       </div>
@@ -181,10 +181,10 @@ export function CentreArtifactViewer({
             return (
               <div key={a.slug}
                 className={cn(
-                  "group flex shrink-0 items-center gap-1 rounded-lg pl-2.5 pr-1 py-1 text-[12px] transition-colors",
+                  "group flex shrink-0 items-center gap-1 rounded-[8px] pl-2.5 pr-1 py-1 text-sm transition-colors",
                   active
-                    ? "bg-[#FBF0EF] text-[#B75D57] font-medium"
-                    : "text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800",
+                    ? "bg-neutral-100 text-neutral-900 font-medium"
+                    : "text-neutral-500 hover:bg-neutral-200/70 hover:text-neutral-800",
                 )}>
                 <button onClick={() => onSelect(a.slug)} className="flex items-center gap-1.5">
                   <AIcon className="h-3.5 w-3.5 shrink-0" />
@@ -196,9 +196,9 @@ export function CentreArtifactViewer({
                     onCloseTab(a.slug);
                   }}
                   className={cn(
-                    "ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded transition-colors",
+                    "ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-[8px] transition-colors",
                     active
-                      ? "text-[#B75D57] hover:bg-[#f0c4c2]"
+                      ? "text-neutral-700 hover:bg-neutral-200"
                       : "text-neutral-300 hover:text-neutral-600 hover:bg-neutral-200 opacity-0 group-hover:opacity-100",
                   )}>
                   <X className="h-2.5 w-2.5" />
@@ -211,7 +211,7 @@ export function CentreArtifactViewer({
       {/* Viewer header */}
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-neutral-100 px-4">
         <div className="flex items-center gap-2 min-w-0">
-          <Icon className="h-4 w-4 shrink-0 text-[#B75D57]" />
+          <Icon className="h-4 w-4 shrink-0 text-neutral-500" />
           <span className="truncate text-sm font-medium text-neutral-800">{artifactLabel(slug, artifact?.title ?? null)}</span>
         </div>
         {artifact?.text_content && (
@@ -235,11 +235,11 @@ export function CentreArtifactViewer({
             {artifact ? (
               <ArtifactContent artifact={artifact} slug={slug} />
             ) : (
-              <div className="px-5 py-4 text-[13px] text-neutral-400">No content available.</div>
+              <div className="px-5 py-4 text-sm text-neutral-400">No content available.</div>
             )}
           </ScrollArea.Viewport>
           <ScrollArea.Scrollbar orientation="vertical" className="flex w-1.5 touch-none select-none p-0.5">
-            <ScrollArea.Thumb className="flex-1 rounded-full bg-neutral-300" />
+            <ScrollArea.Thumb className="flex-1 rounded-[8px] bg-neutral-300" />
           </ScrollArea.Scrollbar>
         </ScrollArea.Root>
       )}
@@ -323,8 +323,8 @@ export function ChatSearchOverlay({
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh]">
-      <div className="absolute inset-0 bg-black/30" onClick={onClose} />
-      <div className="relative w-full max-w-[560px] mx-4 rounded-2xl border border-neutral-200/80 bg-[#1C1C1E] shadow-2xl overflow-hidden">
+      <div className="absolute inset-0 bg-neutral-950/30" onClick={onClose} />
+      <div className="relative w-full max-w-[560px] mx-4 rounded-[8px] border border-neutral-200/80 bg-neutral-900 overflow-hidden">
         {/* Search input */}
         <div className="flex items-center gap-3 px-4 py-3.5">
           <Search className="h-4 w-4 shrink-0 text-neutral-500" />
@@ -334,12 +334,12 @@ export function ChatSearchOverlay({
             onChange={e => setQuery(e.target.value)}
             onKeyDown={handleKey}
             placeholder="Search chats…"
-            className="flex-1 bg-transparent text-[15px] text-white placeholder:text-neutral-500 outline-none"
+            className="flex-1 bg-transparent text-[15px] text-neutral-50 placeholder:text-neutral-500 outline-none"
           />
           {loading
             ? <Loader2 className="h-3.5 w-3.5 animate-spin text-neutral-500 shrink-0" />
             : <button onClick={onClose}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:text-neutral-300 transition-colors">
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[8px] text-neutral-500 hover:text-neutral-300 transition-colors">
                 <X className="h-4 w-4" />
               </button>
           }
@@ -352,23 +352,23 @@ export function ChatSearchOverlay({
           {isSearching ? (
             /* Search results */
             searchResults.length === 0 && !loading ? (
-              <div className="px-4 py-8 text-center text-[13px] text-neutral-500">No chats found for &ldquo;{query}&rdquo;</div>
+              <div className="px-4 py-8 text-center text-sm text-neutral-500">No chats found for &ldquo;{query}&rdquo;</div>
             ) : (
               searchResults.map((r, i) => (
                 <button key={r.id} onClick={() => onOpen(r.id)} onMouseEnter={() => setActive(i)}
                   className={cn(
                     "flex w-full items-start gap-3 px-4 py-2.5 text-left transition-colors",
-                    i === active ? "bg-neutral-700/60" : "hover:bg-neutral-700/40",
+                    i === active ? "bg-neutral-700/60" : "hover:bg-neutral-700/50",
                   )}>
                   <MessageSquare className="h-4 w-4 mt-0.5 shrink-0 text-neutral-500" />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[13px] text-white">{r.title ?? "Untitled chat"}</div>
+                    <div className="truncate text-sm text-neutral-50">{r.title ?? "Untitled chat"}</div>
                     {r.snippet && (
-                      <div className="mt-0.5 text-[12px] text-neutral-400 line-clamp-1"
+                      <div className="mt-0.5 text-sm text-neutral-400 line-clamp-1"
                         dangerouslySetInnerHTML={{ __html: r.snippet }} />
                     )}
                   </div>
-                  <span className="shrink-0 text-[11px] text-neutral-500">{relTime(r.updated_at)}</span>
+                  <span className="shrink-0 text-sm text-neutral-500">{relTime(r.updated_at)}</span>
                 </button>
               ))
             )
@@ -378,17 +378,17 @@ export function ChatSearchOverlay({
               {/* New chat shortcut */}
               <button
                 onClick={() => { onClose(); }}
-                className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-neutral-700/40 transition-colors rounded-lg mx-0">
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-neutral-700">
+                className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-neutral-700/50 transition-colors rounded-[8px] mx-0">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-neutral-700">
                   <PenSquare className="h-3.5 w-3.5 text-neutral-300" />
                 </div>
-                <span className="text-[13px] text-white font-medium">New chat</span>
+                <span className="text-sm text-neutral-50 font-medium">New chat</span>
               </button>
 
               <div className="h-px bg-neutral-700/40 mx-4 my-1.5" />
 
               {grouped.length === 0 ? (
-                <div className="px-4 py-4 text-[13px] text-neutral-500">No chats yet.</div>
+                <div className="px-4 py-4 text-[13px] leading-5 text-neutral-500">No item</div>
               ) : (
                 grouped.map(g => {
                   let flatOffset = 0;
@@ -398,7 +398,7 @@ export function ChatSearchOverlay({
                   }
                   return (
                     <div key={g.label}>
-                      <div className="px-4 py-1.5 text-[11px] font-medium text-neutral-500 uppercase tracking-wide">
+                      <div className="px-4 py-1.5 text-sm font-medium text-neutral-500">
                         {g.label}
                       </div>
                       {g.chats.map((c, ci) => {
@@ -407,10 +407,10 @@ export function ChatSearchOverlay({
                           <button key={c.id} onClick={() => onOpen(c.id)} onMouseEnter={() => setActive(fi)}
                             className={cn(
                               "flex w-full items-center gap-3 px-4 py-2 text-left transition-colors",
-                              fi === active && !isSearching ? "bg-neutral-700/60" : "hover:bg-neutral-700/40",
+                              fi === active && !isSearching ? "bg-neutral-700/60" : "hover:bg-neutral-700/50",
                             )}>
                             <MessageSquare className="h-4 w-4 shrink-0 text-neutral-500" />
-                            <span className="flex-1 truncate text-[13px] text-neutral-100">
+                            <span className="flex-1 truncate text-sm text-neutral-100">
                               {c.title ?? "Untitled chat"}
                             </span>
                           </button>

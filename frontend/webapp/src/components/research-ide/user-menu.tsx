@@ -2,78 +2,74 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Avatar from "@radix-ui/react-avatar";
 import {
-  MoreHorizontal, Settings, CreditCard, HelpCircle, LogOut,
+  MoreHorizontal, Settings, HelpCircle, Sparkles,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { initials } from "@/lib/research-ide-utils";
+import { RI_UI } from "./ui";
 
 export function UserMenu({
-  name, email, avatarUrl, plan, onLogout, collapsed,
+  name, email, avatarUrl, plan, collapsed,
 }: {
   name: string; email: string; avatarUrl?: string;
-  plan: string; onLogout: () => void; collapsed?: boolean;
+  plan: string; collapsed?: boolean;
 }) {
   const router = useRouter();
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
         {collapsed ? (
-          <button className="flex items-center justify-center rounded-lg p-0.5 hover:bg-neutral-200/60 transition-colors outline-none">
-            <Avatar.Root className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#6B7159] text-white">
+          <button className={`flex items-center justify-center ${RI_UI.radius} p-0.5 hover:bg-neutral-200/80 transition-colors outline-none`}>
+            <Avatar.Root className={`${RI_UI.avatarMd} bg-neutral-700 text-neutral-50`}>
               <Avatar.Image src={avatarUrl ?? ""} className="h-full w-full rounded-full object-cover" />
-              <Avatar.Fallback className="text-xs font-semibold">{initials(name || email)}</Avatar.Fallback>
+              <Avatar.Fallback className="text-sm font-semibold">{initials(name || email)}</Avatar.Fallback>
             </Avatar.Root>
           </button>
         ) : (
-          <button className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left hover:bg-neutral-200/60 transition-colors outline-none">
-            <Avatar.Root className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#6B7159] text-white">
+          <button className={`group grid min-h-8 w-full grid-cols-[32px_minmax(0,1fr)_32px] items-center gap-2 ${RI_UI.radius} text-left transition-colors outline-none`}>
+            <Avatar.Root className={`${RI_UI.avatarSm} bg-[#818251] text-neutral-50`}>
               <Avatar.Image src={avatarUrl ?? ""} className="h-full w-full rounded-full object-cover" />
-              <Avatar.Fallback className="text-xs font-semibold">{initials(name || email)}</Avatar.Fallback>
+              <Avatar.Fallback>{initials(name || email)}</Avatar.Fallback>
             </Avatar.Root>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[13px] font-medium text-neutral-800">{name || email}</div>
-              <div className="truncate text-[11px] text-neutral-400">{email}</div>
+              <div className="truncate text-sm leading-5 font-semibold text-neutral-800">{name || email}</div>
+              <div className="truncate text-[13px] leading-4 text-neutral-500">{email}</div>
             </div>
-            <MoreHorizontal className="h-4 w-4 shrink-0 text-neutral-400" />
+            <span className={`${RI_UI.iconMd} group-hover:bg-neutral-200/70 group-hover:text-neutral-950`}>
+              <MoreHorizontal className="h-4 w-4" />
+            </span>
           </button>
         )}
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content side="top" align="start" sideOffset={6}
-          className="z-50 w-[220px] rounded-xl border border-neutral-200 bg-white p-1 shadow-lg">
+          className={`${RI_UI.menu} w-[280px] overflow-hidden`}>
           {/* Profile header */}
-          <div className="px-2 py-2 mb-1">
-            <div className="flex items-center gap-2">
-              <Avatar.Root className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#6B7159] text-white">
+          <div className={RI_UI.menuHeader}>
+              <Avatar.Root className={`${RI_UI.avatarLg} bg-[#818251] text-neutral-50`}>
                 <Avatar.Image src={avatarUrl ?? ""} className="h-full w-full rounded-full object-cover" />
-                <Avatar.Fallback className="text-xs font-semibold">{initials(name || email)}</Avatar.Fallback>
+                <Avatar.Fallback>{initials(name || email)}</Avatar.Fallback>
               </Avatar.Root>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px] font-medium text-neutral-900">{name || email}</div>
-                <div className="truncate text-[11px] text-neutral-400">{email}</div>
+                <div className={RI_UI.menuRowText}>{name || email}</div>
+                <div className={RI_UI.menuRowSubtext}>{email}</div>
               </div>
-              <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold capitalize bg-neutral-100 text-neutral-600">
-                {plan}
+              <span className={`${RI_UI.badge} bg-[#4D7EB1] text-white`}>
+                {plan || "Free"}
               </span>
-            </div>
           </div>
-          <DropdownMenu.Separator className="my-1 h-px bg-neutral-100" />
+          <DropdownMenu.Separator className={RI_UI.menuSeparator} />
           <DropdownMenu.Item onSelect={() => router.push("/dashboard/settings")}
-            className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-neutral-700 outline-none data-[highlighted]:bg-neutral-100">
-            <Settings className="h-3.5 w-3.5 text-neutral-400" /> Settings
-          </DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={() => router.push("/dashboard/billing")}
-            className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-neutral-700 outline-none data-[highlighted]:bg-neutral-100">
-            <CreditCard className="h-3.5 w-3.5 text-neutral-400" /> Billing
+            className={RI_UI.menuRow}>
+            <Settings className="h-4 w-4 text-neutral-600" /> Settings
           </DropdownMenu.Item>
           <DropdownMenu.Item
-            className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-neutral-700 outline-none data-[highlighted]:bg-neutral-100">
-            <HelpCircle className="h-3.5 w-3.5 text-neutral-400" /> Help & support
+            className={RI_UI.menuRow}>
+            <Sparkles className="h-4 w-4 text-neutral-600" /> Feedback
           </DropdownMenu.Item>
-          <DropdownMenu.Separator className="my-1 h-px bg-neutral-100" />
-          <DropdownMenu.Item onSelect={onLogout}
-            className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-red-600 outline-none data-[highlighted]:bg-red-50">
-            <LogOut className="h-3.5 w-3.5" /> Log out
+          <DropdownMenu.Item
+            className={RI_UI.menuRow}>
+            <HelpCircle className="h-4 w-4 text-neutral-600" /> Help
           </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
