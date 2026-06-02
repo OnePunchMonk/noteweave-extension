@@ -15,7 +15,7 @@ import { useRouter } from "next/navigation";
 import NextImage from "next/image";
 import { useAuth } from "@/lib/auth-context";
 import {
-  listWorkspaces, createChat, listChats, updateChat, deleteChat,
+  listWorkspaces, createWorkspace, createChat, listChats, updateChat, deleteChat,
   listArtifacts, deleteArtifact, upsertArtifact, listMessages,
   listAssets, uploadAsset, deleteAsset,
   type Workspace, type Chat, type ArtifactMeta, type WorkspaceAsset, type AssetType,
@@ -557,11 +557,9 @@ export default function ResearchIDEPage() {
   async function handleSend() {
     const rawText = input.trim();
     if (!rawText || !token || pipelineActive) return;
-    setInput("");
     // Prepend file reference markers for any attached files
     const fileRefs = attachedFiles.map(f => `[file: ${f.slug}]`).join(" ");
     const text = fileRefs ? `${fileRefs}\n${rawText}` : rawText;
-    setAttachedFiles([]);
 
     // Build model overrides — only needed when user picks non-default model
     const overrides: Record<string, string> = {};
@@ -570,22 +568,43 @@ export default function ResearchIDEPage() {
         overrides[a] = model.id;
     }
 
-    // If no chat, create one first
-    if (!activeChat && activeWorkspace) {
-      const chat = await createChat(token, activeWorkspace.id, { title: text.slice(0, 60) });
-      setChats(prev => [chat, ...prev]);
-      openChatById(chat);
-      // openChatById sets a new sessionId — socket will connect, session_snapshot fires,
-      // then pendingMsgRef is flushed. Store message now.
-      pendingMsgRef.current = text;
+    try {
+      setInput("");
+      setAttachedFiles([]);
+
+      let workspace = activeWorkspace;
+      if (!workspace) {
+        workspace = await createWorkspace(token, "My workspace");
+        setWorkspaces(prev => [workspace!, ...prev]);
+        setActiveWorkspace(workspace);
+      }
+
+      // If no chat, create one first
+      if (!activeChat) {
+        const chat = await createChat(token, workspace.id, { title: text.slice(0, 60) });
+        setChats(prev => [chat, ...prev]);
+        openChatById(chat);
+        // openChatById sets a new sessionId — socket will connect, session_snapshot fires,
+        // then pendingMsgRef is flushed. Store message now.
+        pendingMsgRef.current = text;
+        setPipelineActive(true);
+        setChatItems(prev => [...prev, { kind: "user", text, id: uuidv4() }]);
+        return;
+      }
+
       setPipelineActive(true);
       setChatItems(prev => [...prev, { kind: "user", text, id: uuidv4() }]);
-      return;
+      sendMsg2(text, Object.keys(overrides).length ? overrides : undefined);
+    } catch (err) {
+      setPipelineActive(false);
+      setCurrentAgent("");
+      setInput(rawText);
+      setChatItems(prev => [...prev, {
+        kind: "error",
+        message: err instanceof Error ? err.message : "Unable to send message.",
+        id: uuidv4(),
+      }]);
     }
-
-    setPipelineActive(true);
-    setChatItems(prev => [...prev, { kind: "user", text, id: uuidv4() }]);
-    sendMsg2(text, Object.keys(overrides).length ? overrides : undefined);
   }
 
   // ── Permission + ask_user handlers ────────────────────────────────────────
@@ -724,7 +743,7 @@ export default function ResearchIDEPage() {
                   {(() => {
                     const active = sidebarTab === t.id;
                     const Icon = t.icon;
-                    return <Icon className="h-5 w-5" weight={active ? "fill" : "regular"} />;
+                    return <Icon className="h-4 w-4" weight={active ? "fill" : "regular"} />;
                   })()}
                 </IconBtn>
               ))}
@@ -789,7 +808,7 @@ export default function ResearchIDEPage() {
                                 ? "min-w-0 flex-1 justify-center bg-neutral-200 px-2 text-neutral-950"
                                 : "w-8 shrink-0 justify-center text-neutral-500 hover:bg-neutral-200/70 hover:text-neutral-800",
                             )}>
-                            <Icon className="h-5 w-5 shrink-0" weight={active ? "fill" : "regular"} />
+                            <Icon className="h-4 w-4 shrink-0" weight={active ? "fill" : "regular"} />
                             {active && <span className="truncate text-[14px] leading-5">{t.tip}</span>}
                           </button>
                         </Tooltip.Trigger>
