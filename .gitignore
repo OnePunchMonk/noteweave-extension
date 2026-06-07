@@ -34,6 +34,14 @@ frontend/main_webapp/dist-prod/
 frontend/main_webapp/scripts/node_modules/
 frontend/main_webapp/downloads/
 
+# Labs site (labs.noteweave.io) — AEO build deps + generated-in-place artifacts
+frontend/Labs_page/scripts/node_modules/
+frontend/Labs_page/index.md
+frontend/Labs_page/llms.txt
+frontend/Labs_page/sitemap.xml
+frontend/Labs_page/robots.txt
+frontend/Labs_page/aeo-tokens.map
+
 # OS
 .DS_Store
 Thumbs.db

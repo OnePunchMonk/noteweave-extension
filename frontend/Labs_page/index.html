@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f7f6f3" />
+  <link rel="icon" href="assets/favicon.svg?v=2" type="image/svg+xml" data-themed-favicon />
+  <title>Noteweave | AI Lab</title>
+  <meta name="description" content="Noteweave Labs builds custom AI models, autonomous agents, document intelligence, and computer vision systems on your data — backed by published research in crowd counting, audio transformers, respiratory screening, and automated research critique." />
+  <meta name="keywords" content="noteweave labs, AI lab, custom AI models, autonomous agents, document intelligence, computer vision, crowd counting, audio spectrogram transformer, respiratory screening, research critique, applied AI, R&D" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Noteweave Labs" />
+  <meta property="og:title" content="Noteweave | AI Lab" />
+  <meta property="og:description" content="Custom AI models, autonomous agents, document intelligence, and computer vision — research-backed systems built on your data." />
+  <meta property="og:url" content="https://labs.noteweave.io/" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Noteweave | AI Lab" />
+  <meta name="twitter:description" content="Custom AI models, autonomous agents, document intelligence, and computer vision — research-backed systems built on your data." />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('nw-theme');
+        if (t === 'dark' || (t !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css?v=20260607teal" />
+  <link rel="stylesheet" href="css/machine.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "@paper-design/shaders": "https://esm.sh/@paper-design/shaders@0.0.71"
+      }
+    }
+  </script>
+</head>
+<body>
+
+  <div id="warp-bg" aria-hidden="true"></div>
+
+  <div class="paper-sheet">
+
+  <header class="site-header" aria-label="Primary navigation">
+    <nav class="site-nav">
+      <a class="site-nav__brand" href="#" aria-label="Noteweave home">
+        <img class="brand-logo site-nav__logo" src="assets/footer-logo.svg" data-src-dark="assets/footer-logo-dark.svg" alt="Noteweave" width="333" height="50">
+      </a>
+      <div class="site-nav__end">
+        <div class="site-nav__links" aria-label="Primary">
+          <a href="#hub">Work</a>
+          <a href="#services">Services</a>
+          <a href="#team">Team</a>
+          <a href="#contact">Contact</a>
+        </div>
+        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to dark theme" title="Dark mode">
+          <svg class="theme-toggle__icon theme-toggle__icon--moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+          <svg class="theme-toggle__icon theme-toggle__icon--sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+          </svg>
+        </button>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+
+    <section class="hero intro">
+      <div class="container hero__inner">
+        <h1 class="display intro__headline" data-reveal>
+          Independent AI lab <span class="display__muted">turning research into working systems</span>
+        </h1>
+        <div class="hero__body">
+          <p class="lead intro__bio" data-reveal>
+            We study academic AI research, reproduce the methods, and adapt them into systems that improve real business workflows. Our work spans retrieval, document intelligence, agentic research tools, and vision pipelines, with emphasis on measurable utility over generic wrappers.
+          </p>
+          <div class="hero__viz" id="hero-duck" aria-hidden="true"></div>
+        </div>
+
+        <p class="intro__cta" data-reveal>
+          <a class="site-nav__cta site-nav__cta--hero" href="https://app.cal.com/yashwardhanc/30min" target="_blank" rel="noopener">Book a call &rarr;</a>
+        </p>
+
+        <div class="backed-by backed-by--hero" aria-label="Supported by">
+          <p class="backed-by__label">Supported by</p>
+          <div class="backed-by__row">
+            <div class="backed-by__item">
+              <img class="backed-by__logo" src="assets/svgs/partners/aws-logo.svg" data-src-dark="assets/svgs/partners/dark/aws-logo.svg" alt="Amazon Web Services" loading="lazy">
+              <p class="backed-by__caption">AWS Activate</p>
+            </div>
+            <div class="backed-by__item">
+              <img class="backed-by__logo" src="assets/svgs/partners/anthropic-logo.svg" data-src-dark="assets/svgs/partners/dark/anthropic-logo.svg" alt="Anthropic" loading="lazy">
+              <p class="backed-by__caption">for startups</p>
+            </div>
+            <div class="backed-by__item">
+              <img class="backed-by__logo backed-by__logo--invert" src="assets/images/grok-logo.png" alt="Grok" loading="lazy">
+              <p class="backed-by__caption">for startups</p>
+            </div>
+            <div class="backed-by__item">
+              <img class="backed-by__logo" src="assets/svgs/partners/microsoft-logo.svg" data-src-dark="assets/svgs/partners/dark/microsoft-logo.svg" alt="Microsoft" loading="lazy">
+              <p class="backed-by__caption">for startups</p>
+            </div>
+            <div class="backed-by__item">
+              <img class="backed-by__logo" src="assets/svgs/partners/openai-logo.svg" data-src-dark="assets/svgs/partners/dark/openai-logo.svg" alt="OpenAI" loading="lazy">
+              <p class="backed-by__caption">for startups</p>
+            </div>
+            <div class="backed-by__item">
+              <img class="backed-by__logo" src="assets/svgs/partners/founders-inc-logo.svg" data-src-dark="assets/svgs/partners/dark/founders-inc-logo.svg" alt="Founders Inc" loading="lazy">
+              <p class="backed-by__caption">Canopy 2026</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="content-glass">
+
+    <section class="hub" id="hub">
+      <div class="container hub__inner">
+
+        <div class="view-toggle" role="tablist" aria-label="Projects and research" data-reveal>
+          <button type="button" class="view-toggle__btn is-active" role="tab" aria-selected="true" aria-controls="panel-projects" id="tab-projects" data-panel="projects">Projects</button>
+          <button type="button" class="view-toggle__btn" role="tab" aria-selected="false" aria-controls="panel-research" id="tab-research" data-panel="research">Research</button>
+        </div>
+
+        <!-- Research panel -->
+        <div class="view-panel" id="panel-research" role="tabpanel" aria-labelledby="tab-research" hidden data-reveal>
+          <article class="work-block">
+            <header class="work-block__header">
+              <h2 class="section-title work-block__title">Research</h2>
+              <p class="body work-block__desc">Published work from the lab: crowd counting, audio transformers, respiratory screening, and automated research critique.</p>
+              <p class="link"><a href="https://scholar.google.com/citations?user=VV2eC_gAAAAJ&amp;hl=en" target="_blank" rel="noopener"><strong>Google Scholar &rarr;</strong></a></p>
+            </header>
+
+            <ul class="research-papers">
+              <li class="research-paper">
+                <figure class="research-paper__figure">
+                  <div class="research-paper__media">
+                    <a class="research-paper__media-link" href="https://arxiv.org/abs/2401.05968" target="_blank" rel="noopener">
+                      <img src="assets/images/research/crowd-counting.jpg" alt="Lightweight Feature Fusion crowd counting architecture" loading="lazy" decoding="async">
+                    </a>
+                  </div>
+                </figure>
+                <div class="research-paper__body">
+                  <p class="research-item__title"><a href="https://arxiv.org/abs/2401.05968" target="_blank" rel="noopener">Lightweight Feature Fusion for Crowd Counting</a></p>
+                  <p class="research-item__meta">arXiv 2401.05968 &middot; Computer Vision &middot; 2024</p>
+                  <p class="research-paper__abstract body">Crowd counting finds direct applications in real-world situations, making computational efficiency and performance crucial. Most previous methods rely on a heavy backbone and complex downstream architecture that restricts deployment. We introduce two lightweight models with MobileNet and MobileViT backbones, using Adjacent Feature Fusion to extract diverse scale features from a pre-trained model.</p>
+                  <p class="link research-paper__more"><a href="https://arxiv.org/abs/2401.05968" target="_blank" rel="noopener"><strong>Read more &rarr;</strong></a></p>
+                </div>
+              </li>
+              <li class="research-paper">
+                <figure class="research-paper__figure">
+                  <div class="research-paper__media">
+                    <a class="research-paper__media-link" href="https://arxiv.org/abs/2407.18927" target="_blank" rel="noopener">
+                      <img src="assets/images/research/asgir.jpg" alt="ASGIR audio spectrogram transformer workflow" loading="lazy" decoding="async">
+                    </a>
+                  </div>
+                </figure>
+                <div class="research-paper__body">
+                  <p class="research-item__title"><a href="https://arxiv.org/abs/2407.18927" target="_blank" rel="noopener">ASGIR: Audio Spectrogram Transformer for Birds</a></p>
+                  <p class="research-item__meta">Interspeech 2024 &middot; Audio / NLP</p>
+                  <p class="research-paper__abstract body">Recognition and interpretation of bird vocalizations are pivotal in ornithological research and ecological conservation. This paper presents ASGIR, an audio spectrogram-guided classification framework for improved bird sound recognition and information retrieval, with a two-step system that uses location and bird sounds to retrieve relevant information.</p>
+                  <p class="link research-paper__more"><a href="https://arxiv.org/abs/2407.18927" target="_blank" rel="noopener"><strong>Read more &rarr;</strong></a></p>
+                </div>
+              </li>
+              <li class="research-paper">
+                <figure class="research-paper__figure">
+                  <div class="research-paper__media">
+                    <a class="research-paper__media-link" href="https://arxiv.org/abs/2407.06110" target="_blank" rel="noopener">
+                      <img src="assets/images/research/fga.jpg" alt="FGA Fourier-guided attention module" loading="lazy" decoding="async">
+                    </a>
+                  </div>
+                </figure>
+                <div class="research-paper__body">
+                  <p class="research-item__title"><a href="https://arxiv.org/abs/2407.06110" target="_blank" rel="noopener">FGA: Fourier-Guided Attention Crowd Counting</a></p>
+                  <p class="research-item__meta">IJCNN 2024 &middot; Computer Vision</p>
+                  <p class="research-paper__abstract body">Crowd counting is gaining societal relevance in urban planning, crowd management, and public safety. We introduce Fourier-guided attention (FGA), a novel mechanism that efficiently captures multi-scale global patterns via FFT, spatial attention, and channel-wise attention. FGA improves CSRNet and CANNet across ShanghaiTech, UCF-CC-50, and JHU++ benchmarks.</p>
+                  <p class="link research-paper__more"><a href="https://arxiv.org/abs/2407.06110" target="_blank" rel="noopener"><strong>Read more &rarr;</strong></a></p>
+                </div>
+              </li>
+              <li class="research-paper">
+                <figure class="research-paper__figure">
+                  <div class="research-paper__media">
+                    <a class="research-paper__media-link" href="https://arxiv.org/abs/2407.18926" target="_blank" rel="noopener">
+                      <img src="assets/images/research/voxmed.jpg" alt="VoxMed respiratory screening architecture" loading="lazy" decoding="async">
+                    </a>
+                  </div>
+                </figure>
+                <div class="research-paper__body">
+                  <p class="research-item__title"><a href="https://arxiv.org/abs/2407.18926" target="_blank" rel="noopener">VoxMed: Respiratory Disease from Stethoscope Audio</a></p>
+                  <p class="research-item__meta">Interspeech 2024 &middot; Healthcare Audio</p>
+                  <p class="research-paper__abstract body">As respiratory illnesses become more common, quick and accurate detection is crucial for patient care. VoxMed is a UI-assisted one-step classifier using digital stethoscope recordings, with an Audio Spectrogram Transformer for feature extraction and a 1-D CNN to classify respiratory diseases in seconds.</p>
+                  <p class="link research-paper__more"><a href="https://arxiv.org/abs/2407.18926" target="_blank" rel="noopener"><strong>Read more &rarr;</strong></a></p>
+                </div>
+              </li>
+              <li class="research-paper research-paper--chart">
+                <figure class="research-paper__figure">
+                  <div class="research-paper__media">
+                    <a class="research-paper__media-link" href="https://arxiv.org/abs/2605.27072" target="_blank" rel="noopener">
+                      <img src="assets/images/research/e3-critique.jpg" alt="E3 issue-level backtesting severity chart" loading="lazy" decoding="async">
+                    </a>
+                  </div>
+                </figure>
+                <div class="research-paper__body">
+                  <p class="research-item__title"><a href="https://arxiv.org/abs/2605.27072" target="_blank" rel="noopener">E3: Issue-Level Backtesting for Automated Research Critique</a></p>
+                  <p class="research-item__meta">arXiv 2605.27072 &middot; Research AI &middot; 2026</p>
+                  <p class="research-paper__abstract body">We present E3, an automated review assistant that identifies decision-relevant technical concerns in research papers: unsupported claims, missing ablations, weak baselines, and threats to validity. To evaluate without contamination confounds, we adopt issue-level backtesting on papers postdating every model&rsquo;s training cutoff.</p>
+                  <p class="link research-paper__more"><a href="https://arxiv.org/abs/2605.27072" target="_blank" rel="noopener"><strong>Read more &rarr;</strong></a></p>
+                </div>
+              </li>
+            </ul>
+          </article>
+        </div>
+
+        <!-- Projects panel -->
+        <div class="view-panel is-active" id="panel-projects" role="tabpanel" aria-labelledby="tab-projects" data-reveal>
+          <article class="work-block">
+            <header class="work-block__header">
+              <h2 class="section-title work-block__title">Projects</h2>
+              <p class="body work-block__desc">Shipped prototypes and production pilots on client data. Screen recordings come from live pipelines, not mockups.</p>
+              <p class="link"><a href="https://app.cal.com/yashwardhanc/30min" target="_blank" rel="noopener"><strong>Book a free call &rarr;</strong></a></p>
+            </header>
+
+            <div class="project-grid" id="project-grid" aria-label="Projects"></div>
+          </article>
+        </div>
+
+      </div>
+    </section>
+
+    <section class="services" id="services">
+      <div class="container">
+        <article class="work-block" data-reveal>
+          <header class="work-block__header">
+            <h2 class="section-title work-block__title">Services</h2>
+            <p class="body work-block__desc">We turn proven research and your data into systems that ship fast and pay for themselves. Every engagement is scoped to a clear business outcome, not a science project.</p>
+          </header>
+
+          <div class="services-grid">
+            <article class="service-card" data-service="Custom AI models" role="button" tabindex="0">
+              <span class="service-card__num" aria-hidden="true">01</span>
+              <span class="service-card__tag">Models</span>
+              <h3 class="service-card__title">Custom AI models</h3>
+              <p class="service-card__body body">Models trained on your data and tuned to your use case. You get an edge competitors cannot copy, plus full ownership instead of a per-call API bill that grows with you.</p>
+              <span class="service-card__arrow" aria-hidden="true">↗</span>
+            </article>
+            <article class="service-card" data-service="Autonomous agents" role="button" tabindex="0">
+              <span class="service-card__num" aria-hidden="true">02</span>
+              <span class="service-card__tag">Agents</span>
+              <h3 class="service-card__title">Autonomous agents</h3>
+              <p class="service-card__body body">Agents that run your repetitive, multi-step workflows end to end, inside the tools you already use. Cut hours of manual work and scale output without scaling headcount.</p>
+              <span class="service-card__arrow" aria-hidden="true">↗</span>
+            </article>
+            <article class="service-card" data-service="Document intelligence" role="button" tabindex="0">
+              <span class="service-card__num" aria-hidden="true">03</span>
+              <span class="service-card__tag">Retrieval</span>
+              <h3 class="service-card__title">Document intelligence</h3>
+              <p class="service-card__body body">Turn your contracts, reports, and PDFs into instant answers. Your team stops digging through files and gets cited results in seconds, so decisions move faster.</p>
+              <span class="service-card__arrow" aria-hidden="true">↗</span>
+            </article>
+            <article class="service-card" data-service="Computer vision" role="button" tabindex="0">
+              <span class="service-card__num" aria-hidden="true">04</span>
+              <span class="service-card__tag">Vision</span>
+              <h3 class="service-card__title">Computer vision</h3>
+              <p class="service-card__body body">Put your existing cameras to work detecting objects, crowds, and safety risks in real time. No new hardware and no cloud fees, and your footage never leaves your premises.</p>
+              <span class="service-card__arrow" aria-hidden="true">↗</span>
+            </article>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="work" id="team">
+      <div class="container">
+        <article class="work-block" data-reveal>
+          <header class="work-block__header">
+            <h2 class="section-title work-block__title">Meet the team</h2>
+            <p class="link"><a href="https://app.cal.com/yashwardhanc/30min" target="_blank" rel="noopener"><strong>Book a free call &rarr;</strong></a></p>
+          </header>
+
+          <div class="team-grid">
+            <article class="team-card">
+              <div class="team-card__frame">
+                <img class="team-card__photo team-card__photo--yash" src="assets/images/team/yashwardhan.jpeg" alt="Yashwardhan Chaudhuri" loading="lazy">
+              </div>
+              <div class="team-card__footer">
+                <div>
+                  <p class="team-card__name">Yashwardhan Chaudhuri</p>
+                  <p class="team-card__role">Co-Founder, CEO</p>
+                </div>
+                <a class="team-card__social" href="https://www.linkedin.com/in/yashwardhan-chaudhuri" target="_blank" rel="noopener" aria-label="Yashwardhan Chaudhuri on LinkedIn">
+                  <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,24H40A16,16,0,0,0,24,40V216a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V40A16,16,0,0,0,216,24Zm0,192H40V40H216V216ZM96,112v64a8,8,0,0,1-16,0V112a8,8,0,0,1,16,0Zm88,28v36a8,8,0,0,1-16,0V140a20,20,0,0,0-40,0v36a8,8,0,0,1-16,0V112a8,8,0,0,1,15.79-1.78A36,36,0,0,1,184,140ZM100,84A12,12,0,1,1,88,72,12,12,0,0,1,100,84Z"/></svg>
+                </a>
+              </div>
+            </article>
+            <article class="team-card">
+              <div class="team-card__frame">
+                <img class="team-card__photo" src="assets/images/team/w-paridhi.jpeg" alt="Paridhi Mundra" loading="lazy">
+              </div>
+              <div class="team-card__footer">
+                <div>
+                  <p class="team-card__name">Paridhi Mundra</p>
+                  <p class="team-card__role">Co-Founder, CPO</p>
+                </div>
+                <a class="team-card__social" href="https://www.linkedin.com/in/paridhi-mundra-1ba31622b" target="_blank" rel="noopener" aria-label="Paridhi Mundra on LinkedIn">
+                  <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,24H40A16,16,0,0,0,24,40V216a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V40A16,16,0,0,0,216,24Zm0,192H40V40H216V216ZM96,112v64a8,8,0,0,1-16,0V112a8,8,0,0,1,16,0Zm88,28v36a8,8,0,0,1-16,0V140a20,20,0,0,0-40,0v36a8,8,0,0,1-16,0V112a8,8,0,0,1,15.79-1.78A36,36,0,0,1,184,140ZM100,84A12,12,0,1,1,88,72,12,12,0,0,1,100,84Z"/></svg>
+                </a>
+              </div>
+            </article>
+            <article class="team-card">
+              <div class="team-card__frame">
+                <img class="team-card__photo" src="assets/images/team/w-sanyam.jpeg" alt="Sanyam Jain" loading="lazy">
+              </div>
+              <div class="team-card__footer">
+                <div>
+                  <p class="team-card__name">Sanyam Jain</p>
+                  <p class="team-card__role">Co-Founder, CTO</p>
+                </div>
+                <a class="team-card__social" href="https://www.linkedin.com/in/sanyamjain2002" target="_blank" rel="noopener" aria-label="Sanyam Jain on LinkedIn">
+                  <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,24H40A16,16,0,0,0,24,40V216a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V40A16,16,0,0,0,216,24Zm0,192H40V40H216V216ZM96,112v64a8,8,0,0,1-16,0V112a8,8,0,0,1,16,0Zm88,28v36a8,8,0,0,1-16,0V140a20,20,0,0,0-40,0v36a8,8,0,0,1-16,0V112a8,8,0,0,1,15.79-1.78A36,36,0,0,1,184,140ZM100,84A12,12,0,1,1,88,72,12,12,0,0,1,100,84Z"/></svg>
+                </a>
+              </div>
+            </article>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="contact" id="contact">
+      <div class="container">
+        <h2 class="display contact__title" data-reveal>Turn operational problems into intelligent systems with us</h2>
+        <p class="lead contact__body" data-reveal>
+          Open to partnerships with ambitious companies.
+        </p>
+        <a class="site-nav__cta site-nav__cta--hero contact__cta" id="book-call-cta" data-reveal href="https://app.cal.com/yashwardhanc/30min" target="_blank" rel="noopener">Book a call &rarr;</a>
+      </div>
+    </section>
+
+    </div>
+
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer__grid">
+        <a class="footer__brand" href="https://www.noteweave.io" target="_blank" rel="noopener" aria-label="Noteweave home">
+          <img class="brand-logo footer__logo" src="assets/footer-logo.svg" data-src-dark="assets/footer-logo-dark.svg" alt="Noteweave" width="333" height="50">
+        </a>
+        <div class="footer__links">
+          <a href="https://www.noteweave.io" target="_blank" rel="noopener">Main website</a>
+          <a href="#hub" data-set-panel="research">Research</a>
+          <a href="https://www.linkedin.com/company/noteweave/" target="_blank" rel="noopener">LinkedIn</a>
+          <a href="https://x.com/noteweave_" target="_blank" rel="noopener">Twitter</a>
+          <a href="https://discord.gg/5yr9S7q9N" target="_blank" rel="noopener">Discord</a>
+        </div>
+        <p class="footer__copy">&copy; Noteweave 2026</p>
+      </div>
+    </div>
+  </footer>
+
+  <section class="humans-scene" aria-hidden="true">
+    <div id="humans-canvas"></div>
+  </section>
+
+  </div>
+
+  <!-- ===== HUMAN/MACHINE TOGGLE (css/machine.css + js/machine.js) ===== -->
+  <div class="mode-toggle" role="group" aria-label="Display mode">
+    <button type="button" data-mode="human" aria-pressed="true">
+      <span class="dot" aria-hidden="true"></span>HUMAN
+    </button>
+    <button type="button" data-mode="machine" aria-pressed="false">
+      <span class="dot" aria-hidden="true"></span>MACHINE
+    </button>
+  </div>
+  <div class="machine-overlay" aria-hidden="false">
+    <button type="button" class="machine-copy" aria-label="Copy machine-readable content">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+      <span class="label">Copy</span>
+    </button>
+    <article class="machine-doc">
+<h1>Noteweave Labs</h1>
+<p>The applied AI lab at Noteweave. We turn proven research and your data into intelligent systems that ship fast and pay for themselves.</p>
+<p>Noteweave Labs builds custom AI models, autonomous agents, document intelligence, and computer vision systems — every engagement scoped to a clear business outcome, not a science project. Our work is grounded in peer-reviewed research published by the team.</p>
+
+<h2>Site Map</h2>
+<ul>
+  <li><a href="https://labs.noteweave.io/">Labs Home</a> — https://labs.noteweave.io/</li>
+  <li><a href="https://noteweave.io/">Noteweave (main site)</a> — https://noteweave.io/</li>
+  <li><a href="https://apps.noteweave.io/">Web app (Log in)</a> — https://apps.noteweave.io/</li>
+  <li><a href="https://marketplace.visualstudio.com/items?itemName=noteweave.noteweave">VS Code Extension</a> — https://marketplace.visualstudio.com/items?itemName=noteweave.noteweave</li>
+</ul>
+
+<h2>Services</h2>
+<p>We turn proven research and your data into systems that ship fast and pay for themselves. Every engagement is scoped to a clear business outcome, not a science project.</p>
+<h3>Custom AI models</h3>
+<p>Models trained on your data and tuned to your use case. You get an edge competitors cannot copy, plus full ownership instead of a per-call API bill that grows with you.</p>
+<h3>Autonomous agents</h3>
+<p>Agents that run your repetitive, multi-step workflows end to end, inside the tools you already use. Cut hours of manual work and scale output without scaling headcount.</p>
+<h3>Document intelligence</h3>
+<p>Turn your contracts, reports, and PDFs into instant answers. Your team stops digging through files and gets cited results in seconds, so decisions move faster.</p>
+<h3>Computer vision</h3>
+<p>Put your existing cameras to work detecting objects, crowds, and safety risks in real time. No new hardware and no cloud fees, and your footage never leaves your premises.</p>
+
+<h2>Projects</h2>
+<p>Shipped prototypes and production pilots on client data. Screen recordings come from live pipelines, not mockups.</p>
+
+<h2>Research</h2>
+<p>Published work from the lab: crowd counting, audio transformers, respiratory screening, and automated research critique. <a href="https://scholar.google.com/citations?user=VV2eC_gAAAAJ&amp;hl=en">Google Scholar</a>.</p>
+<h3>Lightweight Feature Fusion for Crowd Counting (arXiv 2401.05968, Computer Vision, 2024)</h3>
+<p>Crowd counting finds direct applications in real-world situations, making computational efficiency and performance crucial. Most previous methods rely on a heavy backbone and complex downstream architecture that restricts deployment. We introduce two lightweight models with MobileNet and MobileViT backbones, using Adjacent Feature Fusion to extract diverse scale features from a pre-trained model. <a href="https://arxiv.org/abs/2401.05968">arxiv.org/abs/2401.05968</a></p>
+<h3>ASGIR: Audio Spectrogram-Guided Classification &amp; Information Retrieval (arXiv 2407.18927)</h3>
+<p>Recognition and interpretation of bird vocalizations are pivotal in ornithological research and ecological conservation. This paper presents ASGIR, an audio spectrogram-guided classification framework for improved bird sound recognition and information retrieval, with a two-step system that uses location and bird sounds to retrieve relevant information. <a href="https://arxiv.org/abs/2407.18927">arxiv.org/abs/2407.18927</a></p>
+<h3>FGA: Fourier-Guided Attention for Crowd Counting (arXiv 2407.06110)</h3>
+<p>Crowd counting is gaining societal relevance in urban planning, crowd management, and public safety. We introduce Fourier-guided attention (FGA), a novel mechanism that efficiently captures multi-scale global patterns via FFT, spatial attention, and channel-wise attention. FGA improves CSRNet and CANNet across ShanghaiTech, UCF-CC-50, and JHU++ benchmarks. <a href="https://arxiv.org/abs/2407.06110">arxiv.org/abs/2407.06110</a></p>
+<h3>VoxMed: One-Step Respiratory Screening (arXiv 2407.18926)</h3>
+<p>As respiratory illnesses become more common, quick and accurate detection is crucial for patient care. VoxMed is a UI-assisted one-step classifier using digital stethoscope recordings, with an Audio Spectrogram Transformer for feature extraction and a 1-D CNN to classify respiratory diseases in seconds. <a href="https://arxiv.org/abs/2407.18926">arxiv.org/abs/2407.18926</a></p>
+<h3>E3: Automated Research Critique (arXiv 2605.27072, Research AI, 2026)</h3>
+<p>We present E3, an automated review assistant that identifies decision-relevant technical concerns in research papers: unsupported claims, missing ablations, weak baselines, and threats to validity. To evaluate without contamination confounds, we adopt issue-level backtesting on papers postdating every model's training cutoff. <a href="https://arxiv.org/abs/2605.27072">arxiv.org/abs/2605.27072</a></p>
+
+<h2>Team</h2>
+<ul>
+  <li><a href="https://www.linkedin.com/in/yashwardhan-chaudhuri">Yashwardhan Chaudhuri</a> — Co-Founder, CEO</li>
+  <li><a href="https://www.linkedin.com/in/paridhi-mundra-1ba31622b">Paridhi Mundra</a> — Co-Founder, CPO</li>
+  <li><a href="https://www.linkedin.com/in/sanyamjain2002">Sanyam Jain</a> — Co-Founder, CTO</li>
+</ul>
+
+<h2>Backed By</h2>
+<ul>
+  <li>AWS Activate</li>
+  <li>Anthropic for Startups</li>
+  <li>xAI / Grok for Startups</li>
+  <li>Microsoft for Startups</li>
+  <li>OpenAI for Startups</li>
+  <li>Founders Inc</li>
+</ul>
+
+<h2>Contact</h2>
+<ul>
+  <li>Email: <a href="https://mail.google.com/mail/?view=cm&amp;fs=1&amp;to=contact%40noteweave.io">contact@noteweave.io</a></li>
+  <li>Book a 30-minute call: <a href="https://app.cal.com/yashwardhanc/30min">cal.com/yashwardhanc/30min</a></li>
+  <li>X / Twitter: <a href="https://x.com/noteweave_">@noteweave_</a></li>
+</ul>
+
+<h2>Meta</h2>
+<p>Copyright © 2026 Noteweave. All rights reserved. Turn operational problems into intelligent systems with us.</p>
+<p>Press <code>/</code> to toggle MACHINE mode. Press <code>Esc</code> to return to HUMAN.</p>
+    </article>
+  </div>
+
+  <script src="js/perf-lite.js?v=1"></script>
+  <script src="js/theme.js?v=5"></script>
+  <script type="module" src="js/warp-bg.js?v=6"></script>
+  <script src="js/footer-scene-loader.js?v=1"></script>
+  <script type="module" src="js/hero-duck.js?v=7"></script>
+  <script src="js/scroll-glass.js?v=4"></script>
+  <script src="js/case-study-data.js?v=20260607stack2"></script>
+  <script src="js/project-tiles.js?v=20260606links"></script>
+  <script src="js/service-cards.js?v=3"></script>
+  <script>
+    (function () {
+      var els = document.querySelectorAll('[data-reveal]');
+      if (!els.length) return;
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        els.forEach(function (el) { el.classList.add('is-visible'); });
+        return;
+      }
+      var io = new IntersectionObserver(function (entries, obs) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          entry.target.classList.add('is-visible');
+          obs.unobserve(entry.target);
+        });
+      }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+      els.forEach(function (el) { io.observe(el); });
+    })();
+
+    (function () {
+      var buttons = document.querySelectorAll('.view-toggle__btn');
+      var panels = {
+        research: document.getElementById('panel-research'),
+        projects: document.getElementById('panel-projects')
+      };
+
+      function revealPanel(panel) {
+        if (!panel) return;
+        panel.classList.add('is-visible');
+      }
+
+      function setPanel(name) {
+        buttons.forEach(function (btn) {
+          var on = btn.dataset.panel === name;
+          btn.classList.toggle('is-active', on);
+          btn.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        Object.keys(panels).forEach(function (key) {
+          var on = key === name;
+          panels[key].classList.toggle('is-active', on);
+          panels[key].hidden = !on;
+        });
+        requestAnimationFrame(function () {
+          revealPanel(panels[name]);
+        });
+      }
+
+      buttons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          setPanel(btn.dataset.panel);
+        });
+      });
+
+      document.querySelectorAll('[data-set-panel]').forEach(function (el) {
+        el.addEventListener('click', function (e) {
+          e.preventDefault();
+          setPanel(el.dataset.setPanel);
+          document.getElementById('hub').scrollIntoView({ behavior: 'smooth' });
+        });
+      });
+
+      var panelParam = new URLSearchParams(window.location.search).get('panel');
+      if (panelParam === 'research') {
+        setPanel('research');
+      } else {
+        setPanel('projects');
+      }
+    })();
+  </script>
+  <script src="js/machine.js"></script>
+
+</body>
+</html>
