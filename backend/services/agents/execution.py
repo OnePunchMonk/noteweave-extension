@@ -1168,13 +1168,16 @@ class ExecutionAgent:
         # A stage can exit 0 yet emit `{"success": true}` (or nothing) to the
         # result JSON, so the schema check is what makes metrics reliable.
         artifact_reason = ""
+        artifacts_valid = True
         if result.get("exit_code", 0) == 0:
+            artifacts_valid = False
             for cycle in range(ARTIFACT_VERIFY_MAX_CYCLES):
                 ok_art, artifact_reason = await self._verify_stage_artifacts(
                     stage, state.get("spec") or {}
                 )
                 if ok_art:
                     artifact_reason = ""
+                    artifacts_valid = True
                     break
                 log.warning(
                     "execution.stage.artifact_check_failed",
@@ -1212,11 +1215,17 @@ class ExecutionAgent:
                     # User aborted or max turns hit — stop looping; fall through
                     # to the normal exit-code-based branch below.
                     break
-            else:
+            if not artifacts_valid:
+                # Revalidate after the debug loop: the last patch attempt may
+                # have fixed the artifacts without a passing check (e.g. the
+                # loop was aborted before re-verifying).
                 ok_art, artifact_reason = await self._verify_stage_artifacts(
                     stage, state.get("spec") or {}
                 )
-                if not ok_art:
+                artifacts_valid = ok_art
+                if ok_art:
+                    artifact_reason = ""
+                else:
                     log.warning(
                         "execution.stage.artifact_check_exhausted",
                         stage=stage,
@@ -1225,8 +1234,8 @@ class ExecutionAgent:
                     await self.session.send_stream(
                         self.name,
                         f"Artifact check for `{stage}` still failing after "
-                        f"{ARTIFACT_VERIFY_MAX_CYCLES} patch attempts. Continuing — "
-                        "the report may flag missing metrics.\n",
+                        f"patch attempts — marking stage failed.\n"
+                        f"> {artifact_reason[:300]}\n",
                     )
 
         exit_code = result.get("exit_code", 0)
@@ -1236,30 +1245,41 @@ class ExecutionAgent:
         if stdout_out:
             await self.session.send_stream(self.name, f"```\n{stdout_out}\n```\n")
 
-        if exit_code != 0:
+        if exit_code != 0 or not artifacts_valid:
+            if exit_code != 0:
+                fail_msg = f"{stage} failed after debug loop: {stderr_out[:400]}"
+                fail_summary = stderr_out[:200]
+                await self.session.send_stream(
+                    self.name,
+                    f"`{stage}` failed (exit {exit_code}):\n```\n{stderr_out}\n```\n",
+                )
+            else:
+                fail_msg = (
+                    f"{stage} failed: required artifacts invalid or missing: "
+                    f"{artifact_reason[:400]}"
+                )
+                fail_summary = f"artifacts incomplete: {artifact_reason[:180]}"
+                await self.session.send_stream(
+                    self.name,
+                    f"`{stage}` failed: required artifacts invalid or missing.\n"
+                    f"> {artifact_reason[:400]}\n",
+                )
             log.error(
                 "execution.stage.failed",
                 stage=stage,
                 exit_code=exit_code,
                 stderr_tail=stderr_out[:400],
-            )
-            await self.session.send_stream(
-                self.name,
-                f"`{stage}` failed (exit {exit_code}):\n```\n{stderr_out}\n```\n",
+                artifact_reason=artifact_reason[:300],
             )
             up_fail = await self._mark_execution_stage(
                 state,
                 stage,
                 "failed",
                 exit_code=exit_code,
-                error_summary=stderr_out[:200],
+                error_summary=fail_summary,
             )
             return {
-                **self._fail(
-                    state,
-                    stage,
-                    f"{stage} failed after debug loop: {stderr_out[:400]}",
-                ),
+                **self._fail(state, stage, fail_msg),
                 **up_fail,
             }
 
@@ -1271,14 +1291,7 @@ class ExecutionAgent:
             stderr_chars=len(result.get("stderr", "")),
         )
         done_note = ""
-        if artifact_reason:
-            done_note = f"artifacts incomplete: {artifact_reason[:180]}"
-            await self.session.send_stream(
-                self.name,
-                f"`{stage}` finished (exit 0) but required result JSON is incomplete.\n",
-            )
-        else:
-            await self.session.send_stream(self.name, f"`{stage}` finished successfully.\n")
+        await self.session.send_stream(self.name, f"`{stage}` finished successfully.\n")
         up_done = await self._mark_execution_stage(
             state, stage, "done", exit_code=0, error_summary=done_note
         )
